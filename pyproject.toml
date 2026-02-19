@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sage"
+version = "0.0.0"
+description = "Smart Automated Guardian Engine (SAGE)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Proprietary"}
+authors = [{name = "SAGE Team"}]
+
+[project.scripts]
+sage = "sage.app.cli:main"
