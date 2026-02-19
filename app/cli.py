@@ -1,7 +1,11 @@
 import argparse
+import json
 import sys
+from pathlib import Path
 
 from sage.core.orchestrator import SAGECoreOrchestrator
+from sage.core.verifier import VerificationJudge
+from sage.app.tui import run_tui
 from sage.registry.loader import load_tools_manifest
 from sage.utils.logger import get_logger
 
@@ -13,8 +17,23 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p = sub.add_parser("run", help="run a target workflow")
     run_p.add_argument("target", help="target hostname or URL")
     run_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
+    run_p.add_argument("--force", action="store_true", help="allow destructive/high-risk steps")
+    run_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
+    run_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
+    run_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
+
+    verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
+    verify_p.add_argument("target", help="target hostname or URL")
+    verify_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
+    verify_p.add_argument("--min-score", type=int, default=70, help="minimum score threshold")
+    verify_p.add_argument("--force", action="store_true", help="allow destructive/high-risk steps")
+    verify_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
+    verify_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
+    verify_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
 
     sub.add_parser("tools", help="list registered tools")
+    tui_p = sub.add_parser("tui", help="open local terminal dashboard")
+    tui_p.add_argument("target", nargs="?", default="localhost", help="target to inspect artifacts")
     return parser
 
 
@@ -32,7 +51,44 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         orch = SAGECoreOrchestrator(profile=args.profile)
         log.info("starting session", extra={"target": args.target, "profile": args.profile})
-        orch.run(target=args.target)
+        orch.run(
+            target=args.target,
+            force=args.force,
+            resume=args.resume,
+            scenario=args.scenario,
+            scope_allowlist=args.scope,
+        )
+        return 0
+
+    if args.command == "verify":
+        orch = SAGECoreOrchestrator(profile=args.profile)
+        log.info("starting verification session", extra={"target": args.target, "profile": args.profile})
+        run_result = orch.run(
+            target=args.target,
+            force=args.force,
+            resume=args.resume,
+            scenario=args.scenario,
+            scope_allowlist=args.scope,
+        )
+        judge = VerificationJudge()
+        verification = judge.evaluate(
+            target=args.target,
+            profile=args.profile,
+            report_md=run_result.get("report_md", ""),
+            evidence=orch.evidence,
+            kg=orch.kg,
+        )
+        paths = judge.write_outputs(
+            target=args.target,
+            result=verification,
+            project_root=Path(run_result.get("project_root", ".")),
+        )
+        print(json.dumps({"verification": verification, "paths": paths}, indent=2, ensure_ascii=True))
+        score = int(verification.get("final_score", 0))
+        return 0 if score >= args.min_score else 2
+
+    if args.command == "tui":
+        run_tui(target=args.target)
         return 0
 
     return 1

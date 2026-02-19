@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
+import json
+import time
+from pathlib import Path
 
 from sage.execution.local_runner import LocalRunner
 from sage.execution.container_runner import ContainerRunner
 from sage.execution.remote_runner import RemoteRunner
+from sage.utils.io import read_text, write_text
 
 
 @dataclass
@@ -12,6 +17,38 @@ class ExecutionRuntime:
     local: LocalRunner = LocalRunner()
     container: ContainerRunner = ContainerRunner()
     remote: RemoteRunner = RemoteRunner()
+    cache_enabled: bool = True
+    cache_ttl_sec: int = 3600
+
+    @staticmethod
+    def _project_root() -> Path:
+        return Path(__file__).resolve().parents[1]
+
+    def _cache_path(self) -> Path:
+        return self._project_root() / ".sage_cache" / "results.json"
+
+    def _load_cache(self) -> dict:
+        path = self._cache_path()
+        if not path.exists():
+            return {}
+        try:
+            return json.loads(read_text(str(path)))
+        except Exception:
+            return {}
+
+    def _save_cache(self, cache: dict) -> None:
+        write_text(str(self._cache_path()), json.dumps(cache, ensure_ascii=True))
+
+    @staticmethod
+    def _cache_key(step: dict, tool: dict) -> str:
+        payload = {
+            "tool": step.get("tool"),
+            "target": step.get("target"),
+            "params": step.get("params", {}),
+            "timeout_sec": step.get("timeout_sec"),
+            "runner_cfg": tool.get("runners", {}),
+        }
+        return sha256(json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
 
     def execute(self, step: dict, manifest: dict) -> dict:
         tool_name = step.get("tool")
@@ -25,6 +62,22 @@ class ExecutionRuntime:
             **step,
             "timeout_sec": step.get("timeout_sec", tool.get("timeout_sec", default_timeout)),
         }
+        cache_ttl = int(
+            manifest.get("settings", {})
+            .get("execution", {})
+            .get("cache_ttl_sec", self.cache_ttl_sec)
+        )
+        if self.cache_enabled:
+            cache = self._load_cache()
+            ckey = self._cache_key(step=step, tool=tool)
+            cached = cache.get(ckey)
+            now = time.time()
+            if cached and (now - float(cached.get("ts", 0))) <= cache_ttl:
+                result = dict(cached.get("result", {}))
+                result.setdefault("runner", "cache")
+                result["cached"] = True
+                return result
+
         runners = tool.get("runners", {})
         run_order = (
             manifest.get("settings", {})
@@ -52,6 +105,11 @@ class ExecutionRuntime:
             if exit_code in (127, 124):
                 continue
             result["attempts"] = attempts
+            if self.cache_enabled:
+                cache = self._load_cache()
+                ckey = self._cache_key(step=step, tool=tool)
+                cache[ckey] = {"ts": time.time(), "result": result}
+                self._save_cache(cache)
             return result
 
         if attempts:
@@ -63,6 +121,11 @@ class ExecutionRuntime:
                 "runner": attempts[-1]["runner"],
                 "attempts": attempts,
             }
+            if self.cache_enabled:
+                cache = self._load_cache()
+                ckey = self._cache_key(step=step, tool=tool)
+                cache[ckey] = {"ts": time.time(), "result": fallback}
+                self._save_cache(cache)
             return fallback
 
         return {

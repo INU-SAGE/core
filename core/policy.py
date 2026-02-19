@@ -5,12 +5,18 @@ from dataclasses import dataclass
 
 @dataclass
 class SafetyApprovalGate:
-    """Policy gate: stub for destructive action approval."""
+    """Policy gate for destructive or high-risk steps."""
 
-    def allow(self, step: dict, profile: str) -> bool:
+    def allow(self, step: dict, profile: str, force: bool = False) -> bool:
         destructive = step.get("destructive", False)
+        high_risk = step.get("high_risk", False)
+        if (destructive or high_risk) and not force:
+            return False
+        if force:
+            return True
+
         if profile == "exploit":
             return True
         if profile == "normal":
             return not destructive
-        return not destructive
+        return not destructive and not high_risk

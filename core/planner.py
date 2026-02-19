@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from sage.registry.loader import load_scenarios_manifest
+
 
 @dataclass
 class AdaptivePlannerSelfCorrection:
@@ -19,7 +21,7 @@ class AdaptivePlannerSelfCorrection:
         }
     )
 
-    def bootstrap_plan(self, target: str) -> list[dict]:
+    def bootstrap_plan(self, target: str, scenario: str = "default") -> list[dict]:
         is_http_target = target.startswith("http://") or target.startswith("https://")
         parsed = urlparse(target if is_http_target else f"http://{target}")
         host = parsed.hostname or target
@@ -27,21 +29,39 @@ class AdaptivePlannerSelfCorrection:
 
         web_target = target if is_http_target else f"http://{target}"
 
+        scenarios = load_scenarios_manifest().get("scenarios", {})
+        scenario_steps = scenarios.get(scenario, {}).get("steps", [])
         plan: list[dict] = []
         if not is_local and "." in host:
             plan.append({"tool": "subfinder", "target": host, "params": {}})
-        plan.extend(
-            [
-                {"tool": "naabu", "target": host, "params": {}},
-                {"tool": "httpx", "target": web_target, "params": {}},
-                {"tool": "whatweb", "target": web_target, "params": {}},
-                {"tool": "katana", "target": web_target, "params": {}},
-                {"tool": "ffuf", "target": web_target, "params": {"wordlist": "/usr/share/seclists/Discovery/Web-Content/common.txt"}},
-                {"tool": "dalfox", "target": web_target, "params": {}},
-                {"tool": "tplmap", "target": web_target, "params": {}},
-                {"tool": "testssl", "target": host, "params": {}},
-            ]
-        )
+        if scenario_steps:
+            for step in scenario_steps:
+                tool = step.get("tool")
+                if tool == "subfinder":
+                    if not is_local and "." in host:
+                        plan.append({"tool": "subfinder", "target": host, "params": {}})
+                    continue
+                if tool == "naabu":
+                    plan.append({"tool": "naabu", "target": host, "params": {}})
+                elif tool in {"testssl"}:
+                    plan.append({"tool": tool, "target": host, "params": {}})
+                elif tool in {"ffuf"}:
+                    plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": "/usr/share/seclists/Discovery/Web-Content/common.txt"}, "time_based": True})
+                else:
+                    plan.append({"tool": tool, "target": web_target, "params": {}, "time_based": True})
+        else:
+            plan.extend(
+                [
+                    {"tool": "naabu", "target": host, "params": {}, "time_based": True},
+                    {"tool": "httpx", "target": web_target, "params": {}, "time_based": True},
+                    {"tool": "whatweb", "target": web_target, "params": {}, "time_based": True},
+                    {"tool": "katana", "target": web_target, "params": {}, "time_based": True},
+                    {"tool": "ffuf", "target": web_target, "params": {"wordlist": "/usr/share/seclists/Discovery/Web-Content/common.txt"}, "time_based": True},
+                    {"tool": "dalfox", "target": web_target, "params": {}, "time_based": True},
+                    {"tool": "tplmap", "target": web_target, "params": {}, "time_based": True},
+                    {"tool": "testssl", "target": host, "params": {}, "time_based": True},
+                ]
+            )
 
         return plan
 

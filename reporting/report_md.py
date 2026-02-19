@@ -36,4 +36,11 @@ def build_markdown_report(target: str, kg: KnowledgeGraph, evidence: EvidenceSto
             f"- `{item.get('evidence_id')}` tool={tool} runner={item.get('runner')} "
             f"exit_code={item.get('exit_code')} observations={len(item.get('observations', []))}"
         )
+    lines.append("")
+    lines.append("## Claims")
+    for claim in evidence.claims_list():
+        lines.append(
+            f"- `{claim.get('claim_id')}` {claim.get('statement')} "
+            f"confidence={claim.get('confidence')} evidence={','.join(claim.get('evidence_links', []))}"
+        )
     return "\n".join(lines)

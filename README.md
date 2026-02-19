@@ -23,9 +23,24 @@ cd ..
 python3 -m sage.app.main --help
 python3 -m sage.app.main tools
 python3 -m sage.app.main run localhost --profile safe
+python3 -m sage.app.main verify localhost --profile safe --min-score 70
+python3 -m sage.app.main run localhost --profile safe --resume --scenario default --scope localhost
+python3 -m sage.app.main tui localhost
 ```
 
 Reports are written to `artifacts/<target>/report.md` and `artifacts/<target>/report.html`.
+Verification outputs are written to `artifacts/<target>/verification.json` and `artifacts/<target>/verification.md`.
+Snapshots and run logs are written to `artifacts/<target>/snapshot.json`, `runlog.json`, and `runlog.summary.md`.
+
+## Local AI Verifier (Qwen2.5-Coder)
+
+SAGE can use a local OpenAI-compatible endpoint for autonomous verification.
+
+```bash
+export SAGE_LLM_BASE_URL="http://127.0.0.1:8000/v1"
+export SAGE_LLM_MODEL="qwen2.5-coder"
+export SAGE_LLM_API_KEY=""
+```
 
 ## GitHub Upload
 

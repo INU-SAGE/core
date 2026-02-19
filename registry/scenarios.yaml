@@ -1,0 +1,21 @@
+version: 1
+scenarios:
+  default:
+    summary: "Recon -> validate -> report"
+    steps:
+      - tool: naabu
+      - tool: httpx
+      - tool: whatweb
+      - tool: katana
+      - tool: ffuf
+      - tool: dalfox
+      - tool: tplmap
+      - tool: testssl
+  recon_only:
+    summary: "Fast reconnaissance and service mapping"
+    steps:
+      - tool: subfinder
+      - tool: naabu
+      - tool: httpx
+      - tool: whatweb
+      - tool: katana

@@ -3,9 +3,11 @@ settings:
   execution:
     prefer: [local, container, remote]
     default_timeout_sec: 600
+    cache_ttl_sec: 1800
   safety:
     destructive_requires_force: true
     max_concurrency: 3
+    allowlist: []
   parsing:
     store_raw_stdout: true
     store_raw_stderr: true
@@ -125,6 +127,7 @@ tools:
     parser: "parsers.web.sqlmap"
     policy:
       destructive: false
+      high_risk: true
     outputs:
       - type: "vuln"
         field: "sqli"
@@ -285,6 +288,7 @@ tools:
     parser: "parsers.privesc.linpeas"
     policy:
       destructive: false
+      high_risk: true
     outputs:
       - type: "privesc_hint"
         field: "finding"
