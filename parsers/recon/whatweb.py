@@ -1,0 +1,11 @@
+from __future__ import annotations
+
+
+def parse(stdout: str, stderr: str) -> dict:
+    observations = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        observations.append({"type": "service", "value": line, "confidence": 0.7})
+    return {"observations": observations, "stdout": stdout, "stderr": stderr}

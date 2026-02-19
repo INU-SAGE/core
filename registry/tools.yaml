@@ -1,0 +1,291 @@
+version: 1
+settings:
+  execution:
+    prefer: [local, container, remote]
+    default_timeout_sec: 600
+  safety:
+    destructive_requires_force: true
+    max_concurrency: 3
+  parsing:
+    store_raw_stdout: true
+    store_raw_stderr: true
+
+registries:
+  docker:
+    default_runtime: "docker"
+    pull_policy: "lazy"
+
+categories:
+  recon:
+    description: "Asset discovery and surface mapping"
+  web:
+    description: "Web app vulnerability tests"
+  api:
+    description: "GraphQL and API checks"
+  infra:
+    description: "Network and TLS checks"
+  privesc:
+    description: "Privilege escalation helpers"
+
+tools:
+  subfinder:
+    category: recon
+    summary: "Subdomain discovery"
+    runners:
+      local:
+        command: "subfinder"
+        args: ["-d", "{target}", "-silent"]
+      container:
+        image: "projectdiscovery/subfinder:latest"
+        command: "subfinder"
+        args: ["-d", "{target}", "-silent"]
+    parser: "parsers.recon.subfinder"
+    outputs:
+      - type: "domain"
+        field: "subdomain"
+        confidence: 0.7
+
+  naabu:
+    category: recon
+    summary: "Fast port scan"
+    runners:
+      local:
+        command: "naabu"
+        args: ["-host", "{target}", "-silent", "-top-ports", "100"]
+      container:
+        image: "projectdiscovery/naabu:latest"
+        command: "naabu"
+        args: ["-host", "{target}", "-silent", "-top-ports", "100"]
+    parser: "parsers.recon.naabu"
+    outputs:
+      - type: "port"
+        field: "open_port"
+        confidence: 0.8
+
+  httpx:
+    category: recon
+    summary: "HTTP probing"
+    runners:
+      local:
+        command: "httpx"
+        args: ["-u", "{target}", "-title", "-status-code", "-tech-detect", "-silent"]
+      container:
+        image: "projectdiscovery/httpx:latest"
+        command: "httpx"
+        args: ["-u", "{target}", "-title", "-status-code", "-tech-detect", "-silent"]
+    parser: "parsers.recon.httpx"
+    outputs:
+      - type: "service"
+        field: "tech"
+        confidence: 0.75
+
+  dalfox:
+    category: web
+    summary: "XSS scan"
+    runners:
+      local:
+        command: "dalfox"
+        args: ["url", "{target}", "--silent"]
+      container:
+        image: "hahwul/dalfox:latest"
+        command: "dalfox"
+        args: ["url", "{target}", "--silent"]
+    parser: "parsers.web.dalfox"
+    requires:
+      - "http"
+    policy:
+      destructive: false
+    outputs:
+      - type: "vuln"
+        field: "xss"
+        confidence: 0.7
+
+  xsstrike:
+    category: web
+    summary: "XSS parameter analysis"
+    runners:
+      local:
+        command: "xsstrike"
+        args: ["-u", "{target}"]
+    parser: "parsers.web.xsstrike"
+    policy:
+      destructive: false
+    outputs:
+      - type: "vuln"
+        field: "xss"
+        confidence: 0.65
+
+  sqlmap:
+    category: web
+    summary: "SQL injection diagnostic scan"
+    runners:
+      local:
+        command: "sqlmap"
+        args: ["-u", "{target}", "--batch", "--level", "1", "--risk", "1", "--smart", "--threads", "1"]
+    parser: "parsers.web.sqlmap"
+    policy:
+      destructive: false
+    outputs:
+      - type: "vuln"
+        field: "sqli"
+        confidence: 0.7
+
+  tplmap:
+    category: web
+    summary: "SSTI detection"
+    runners:
+      local:
+        command: "tplmap"
+        args: ["-u", "{target}"]
+      container:
+        image: "tplmap/tplmap:latest"
+        command: "python"
+        args: ["/tplmap/tplmap.py", "-u", "{target}"]
+    parser: "parsers.web.tplmap"
+    policy:
+      destructive: false
+    outputs:
+      - type: "vuln"
+        field: "ssti"
+        confidence: 0.65
+
+  ffuf:
+    category: web
+    summary: "Path and file discovery"
+    runners:
+      local:
+        command: "ffuf"
+        args: ["-u", "{target}/FUZZ", "-w", "{wordlist}", "-mc", "200,204,301,302,307,401,403", "-s"]
+    parser: "parsers.web.ffuf"
+    policy:
+      destructive: false
+    outputs:
+      - type: "endpoint"
+        field: "path"
+        confidence: 0.65
+
+  dirsearch:
+    category: web
+    summary: "Directory brute force discovery"
+    runners:
+      local:
+        command: "dirsearch"
+        args: ["-u", "{target}", "--plain-text-report=-", "--quiet-mode"]
+    parser: "parsers.web.dirsearch"
+    policy:
+      destructive: false
+    outputs:
+      - type: "endpoint"
+        field: "path"
+        confidence: 0.65
+
+  katana:
+    category: recon
+    summary: "Web crawling for endpoint discovery"
+    runners:
+      local:
+        command: "katana"
+        args: ["-u", "{target}", "-silent"]
+    parser: "parsers.recon.katana"
+    policy:
+      destructive: false
+    outputs:
+      - type: "endpoint"
+        field: "url"
+        confidence: 0.6
+
+  whatweb:
+    category: recon
+    summary: "Tech stack fingerprinting"
+    runners:
+      local:
+        command: "whatweb"
+        args: ["{target}", "--log-brief=-", "--quiet"]
+    parser: "parsers.recon.whatweb"
+    policy:
+      destructive: false
+    outputs:
+      - type: "service"
+        field: "fingerprint"
+        confidence: 0.7
+
+  linkfinder:
+    category: recon
+    summary: "JavaScript endpoint extraction"
+    runners:
+      local:
+        command: "linkfinder"
+        args: ["-i", "{target}", "-o", "cli"]
+    parser: "parsers.recon.linkfinder"
+    policy:
+      destructive: false
+    outputs:
+      - type: "endpoint"
+        field: "js_endpoint"
+        confidence: 0.6
+
+  inql:
+    category: api
+    summary: "GraphQL introspection checks"
+    runners:
+      local:
+        command: "inql"
+        args: ["-t", "{target}"]
+    parser: "parsers.api.inql"
+    policy:
+      destructive: false
+    outputs:
+      - type: "api_finding"
+        field: "graphql"
+        confidence: 0.6
+
+  clairvoyance:
+    category: api
+    summary: "GraphQL schema inference"
+    runners:
+      local:
+        command: "clairvoyance"
+        args: ["-o", "-", "{target}"]
+    parser: "parsers.api.clairvoyance"
+    policy:
+      destructive: false
+    outputs:
+      - type: "api_finding"
+        field: "graphql_schema"
+        confidence: 0.6
+
+  testssl:
+    category: infra
+    summary: "TLS misconfig scan"
+    runners:
+      local:
+        command: "testssl.sh"
+        args: ["--quiet", "{target}"]
+      container:
+        image: "drwetter/testssl.sh:latest"
+        command: "testssl.sh"
+        args: ["--quiet", "{target}"]
+    parser: "parsers.infra.testssl"
+    outputs:
+      - type: "finding"
+        field: "tls_issue"
+        confidence: 0.6
+
+  linpeas:
+    category: privesc
+    summary: "Linux privilege escalation hints"
+    runners:
+      local:
+        command: "linpeas.sh"
+        args: ["-a"]
+      container:
+        image: "peass-ng/linpeas:latest"
+        command: "linpeas.sh"
+        args: ["-a"]
+    parser: "parsers.privesc.linpeas"
+    policy:
+      destructive: false
+    outputs:
+      - type: "privesc_hint"
+        field: "finding"
+        confidence: 0.6
