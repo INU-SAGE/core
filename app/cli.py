@@ -17,6 +17,8 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p = sub.add_parser("run", help="run a target workflow")
     run_p.add_argument("target", help="target hostname or URL")
     run_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
+    run_p.add_argument("--scan-mode", default="balanced", choices=["quick", "balanced", "deep"], help="scan depth mode")
+    run_p.add_argument("--instruction", default="", help="operator instruction to steer adaptive planning")
     run_p.add_argument("--force", action="store_true", help="allow destructive/high-risk steps")
     run_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     run_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
@@ -26,6 +28,8 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("target", help="target hostname or URL")
     verify_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
     verify_p.add_argument("--min-score", type=int, default=70, help="minimum score threshold")
+    verify_p.add_argument("--scan-mode", default="balanced", choices=["quick", "balanced", "deep"], help="scan depth mode")
+    verify_p.add_argument("--instruction", default="", help="operator instruction to steer adaptive planning")
     verify_p.add_argument("--force", action="store_true", help="allow destructive/high-risk steps")
     verify_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     verify_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
@@ -57,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
             resume=args.resume,
             scenario=args.scenario,
             scope_allowlist=args.scope,
+            scan_mode=args.scan_mode,
+            instruction=args.instruction,
         )
         return 0
 
@@ -69,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
             resume=args.resume,
             scenario=args.scenario,
             scope_allowlist=args.scope,
+            scan_mode=args.scan_mode,
+            instruction=args.instruction,
         )
         judge = VerificationJudge()
         verification = judge.evaluate(

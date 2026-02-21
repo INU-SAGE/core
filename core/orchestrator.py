@@ -114,6 +114,8 @@ class SAGECoreOrchestrator:
         resume: bool = False,
         scenario: str = "default",
         scope_allowlist: list[str] | None = None,
+        scan_mode: str = "balanced",
+        instruction: str = "",
     ) -> dict:
         log = get_logger(__name__)
         manifest = load_tools_manifest()
@@ -135,15 +137,27 @@ class SAGECoreOrchestrator:
             plan, run_logs = self._load_resume_state(snapshot_path=snapshot_path)
             log.info("session_resumed", extra={"remaining_steps": len(plan)})
         else:
-            planned = self.planner.bootstrap_plan(target=target, scenario=scenario)
+            planned = self.planner.bootstrap_plan(
+                target=target,
+                scenario=scenario,
+                scan_mode=scan_mode,
+                instruction=instruction,
+                profile=self.profile,
+                force=force,
+            )
             planned = self.scheduler.schedule(planned, profile=self.profile)
             plan = deque(planned)
             run_logs = []
+
+        completed_tools = {str(item.get("tool", "")) for item in run_logs if item.get("tool")}
+        pending_tools = {str(item.get("tool", "")) for item in plan if item.get("tool")}
 
         self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
         while plan:
             step = plan.popleft()
             tool_name = step.get("tool")
+            if tool_name:
+                pending_tools.discard(str(tool_name))
             tool_meta = manifest.get("tools", {}).get(tool_name, {})
             destructive = bool(tool_meta.get("policy", {}).get("destructive", False))
             high_risk = bool(tool_meta.get("policy", {}).get("high_risk", False))
@@ -164,6 +178,8 @@ class SAGECoreOrchestrator:
             if not self.policy.allow(gated_step, profile=self.profile, force=force):
                 log.warning("policy_blocked", extra={"step": step})
                 run_logs.append({"tool": tool_name, "exit_code": 403, "reason": "policy_blocked", "rationale": rationale})
+                if tool_name:
+                    completed_tools.add(str(tool_name))
                 continue
             result = self.runtime.execute(step, manifest=manifest)
             observations = self.planner.ingest_result(step, result)
@@ -190,11 +206,29 @@ class SAGECoreOrchestrator:
             evidence_item = self.evidence.add(step, result, observations)
             claims = self._build_claims(step, evidence_item["evidence_id"], observations)
             self.evidence.add_claims(claims)
-            next_steps = self.planner.self_correct(step, result)
+            if tool_name:
+                completed_tools.add(str(tool_name))
+            next_steps = self.planner.self_correct(
+                step,
+                result,
+                observations=observations,
+                profile=self.profile,
+                completed_tools=completed_tools,
+                pending_tools=pending_tools,
+                scan_mode=scan_mode,
+                instruction=instruction,
+                force=force,
+            )
             next_steps = self.scheduler.schedule(next_steps, profile=self.profile)
             for next_step in next_steps:
+                next_tool = str(next_step.get("tool", ""))
+                if not next_tool:
+                    continue
+                if next_tool in completed_tools or next_tool in pending_tools:
+                    continue
                 log.info("self_correct_append", extra={"step": next_step})
                 plan.append(next_step)
+                pending_tools.add(next_tool)
             self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
 
         report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
