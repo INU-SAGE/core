@@ -29,10 +29,19 @@ categories:
   privesc:
     description: "Privilege escalation helpers"
 
+wordlists:
+  common:
+    url: "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/Web-Content/common.txt"
+    system_path: "/usr/share/seclists/Discovery/Web-Content/common.txt"
+    local_path: ".tools/wordlists/common.txt"
+
 tools:
   subfinder:
     category: recon
     summary: "Subdomain discovery"
+    install:
+      method: go
+      package: "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"
     runners:
       local:
         command: "subfinder"
@@ -50,6 +59,9 @@ tools:
   naabu:
     category: recon
     summary: "Fast port scan"
+    install:
+      method: go
+      package: "github.com/projectdiscovery/naabu/v2/cmd/naabu@latest"
     runners:
       local:
         command: "naabu"
@@ -67,6 +79,9 @@ tools:
   httpx:
     category: recon
     summary: "HTTP probing"
+    install:
+      method: go
+      package: "github.com/projectdiscovery/httpx/cmd/httpx@latest"
     runners:
       local:
         command: "httpx"
@@ -81,9 +96,70 @@ tools:
         field: "tech"
         confidence: 0.75
 
+  katana:
+    category: recon
+    summary: "Web crawling for endpoint discovery"
+    install:
+      method: go
+      package: "github.com/projectdiscovery/katana/cmd/katana@latest"
+    runners:
+      local:
+        command: "katana"
+        args: ["-u", "{target}", "-silent"]
+    parser: "parsers.recon.katana"
+    policy:
+      destructive: false
+    outputs:
+      - type: "endpoint"
+        field: "url"
+        confidence: 0.6
+
+  whatweb:
+    category: recon
+    summary: "Tech stack fingerprinting"
+    install:
+      method: apt
+      package: "whatweb"
+      fallback:
+        method: gem
+        package: "whatweb"
+    runners:
+      local:
+        command: "whatweb"
+        args: ["{target}", "--log-brief=-", "--quiet"]
+    parser: "parsers.recon.whatweb"
+    policy:
+      destructive: false
+    outputs:
+      - type: "service"
+        field: "fingerprint"
+        confidence: 0.7
+
+  linkfinder:
+    category: recon
+    summary: "JavaScript endpoint extraction"
+    install:
+      method: pip
+      package: "LinkFinder"
+      bin: "linkfinder"
+    runners:
+      local:
+        command: "linkfinder"
+        args: ["-i", "{target}", "-o", "cli"]
+    parser: "parsers.recon.linkfinder"
+    policy:
+      destructive: false
+    outputs:
+      - type: "endpoint"
+        field: "js_endpoint"
+        confidence: 0.6
+
   dalfox:
     category: web
     summary: "XSS scan"
+    install:
+      method: go
+      package: "github.com/hahwul/dalfox/v2@latest"
     runners:
       local:
         command: "dalfox"
@@ -105,6 +181,9 @@ tools:
   xsstrike:
     category: web
     summary: "XSS parameter analysis"
+    install:
+      method: pip
+      package: "xsstrike"
     runners:
       local:
         command: "xsstrike"
@@ -120,6 +199,9 @@ tools:
   sqlmap:
     category: web
     summary: "SQL injection diagnostic scan"
+    install:
+      method: pip
+      package: "sqlmap"
     runners:
       local:
         command: "sqlmap"
@@ -136,6 +218,12 @@ tools:
   tplmap:
     category: web
     summary: "SSTI detection"
+    install:
+      method: git
+      repo: "https://github.com/epinna/tplmap.git"
+      requirements: "requirements.txt"
+      bin: "tplmap"
+      entrypoint: "tplmap.py"
     runners:
       local:
         command: "tplmap"
@@ -155,6 +243,9 @@ tools:
   ffuf:
     category: web
     summary: "Path and file discovery"
+    install:
+      method: go
+      package: "github.com/ffuf/ffuf/v2@latest"
     runners:
       local:
         command: "ffuf"
@@ -170,6 +261,9 @@ tools:
   dirsearch:
     category: web
     summary: "Directory brute force discovery"
+    install:
+      method: pip
+      package: "dirsearch"
     runners:
       local:
         command: "dirsearch"
@@ -182,54 +276,12 @@ tools:
         field: "path"
         confidence: 0.65
 
-  katana:
-    category: recon
-    summary: "Web crawling for endpoint discovery"
-    runners:
-      local:
-        command: "katana"
-        args: ["-u", "{target}", "-silent"]
-    parser: "parsers.recon.katana"
-    policy:
-      destructive: false
-    outputs:
-      - type: "endpoint"
-        field: "url"
-        confidence: 0.6
-
-  whatweb:
-    category: recon
-    summary: "Tech stack fingerprinting"
-    runners:
-      local:
-        command: "whatweb"
-        args: ["{target}", "--log-brief=-", "--quiet"]
-    parser: "parsers.recon.whatweb"
-    policy:
-      destructive: false
-    outputs:
-      - type: "service"
-        field: "fingerprint"
-        confidence: 0.7
-
-  linkfinder:
-    category: recon
-    summary: "JavaScript endpoint extraction"
-    runners:
-      local:
-        command: "linkfinder"
-        args: ["-i", "{target}", "-o", "cli"]
-    parser: "parsers.recon.linkfinder"
-    policy:
-      destructive: false
-    outputs:
-      - type: "endpoint"
-        field: "js_endpoint"
-        confidence: 0.6
-
   inql:
     category: api
     summary: "GraphQL introspection checks"
+    install:
+      method: pip
+      package: "inql"
     runners:
       local:
         command: "inql"
@@ -245,6 +297,9 @@ tools:
   clairvoyance:
     category: api
     summary: "GraphQL schema inference"
+    install:
+      method: pip
+      package: "clairvoyance"
     runners:
       local:
         command: "clairvoyance"
@@ -260,6 +315,10 @@ tools:
   testssl:
     category: infra
     summary: "TLS misconfig scan"
+    install:
+      method: download
+      url: "https://raw.githubusercontent.com/drwetter/testssl.sh/3.2/testssl.sh"
+      bin: "testssl.sh"
     runners:
       local:
         command: "testssl.sh"
@@ -277,6 +336,10 @@ tools:
   linpeas:
     category: privesc
     summary: "Linux privilege escalation hints"
+    install:
+      method: download
+      url: "https://github.com/peass-ng/PEASS-ng/releases/latest/download/linpeas.sh"
+      bin: "linpeas.sh"
     runners:
       local:
         command: "linpeas.sh"

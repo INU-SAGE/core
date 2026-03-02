@@ -69,8 +69,7 @@ class AdaptivePlannerSelfCorrection:
             return not destructive
         return not destructive and not high_risk
 
-    @staticmethod
-    def _render_step(tool_name: str, target: str, params: dict | None = None) -> dict:
+    def _render_step(self, tool_name: str, target: str, params: dict | None = None) -> dict:
         payload = {
             "tool": tool_name,
             "target": target,
@@ -78,7 +77,7 @@ class AdaptivePlannerSelfCorrection:
             "time_based": True,
         }
         if tool_name == "ffuf":
-            payload["params"] = {"wordlist": "/usr/share/seclists/Discovery/Web-Content/common.txt"}
+            payload["params"] = {"wordlist": self._default_wordlist()}
         return payload
 
     def _normalize_llm_steps(
@@ -185,6 +184,14 @@ class AdaptivePlannerSelfCorrection:
             self._llm_usable = False
             return []
 
+    @staticmethod
+    def _default_wordlist() -> str:
+        import os
+        from pathlib import Path
+        _seclists = "/usr/share/seclists/Discovery/Web-Content/common.txt"
+        _local = str(Path(__file__).resolve().parents[1] / ".tools" / "wordlists" / "common.txt")
+        return _seclists if os.path.isfile(_seclists) else _local
+
     def bootstrap_plan(
         self,
         target: str,
@@ -219,7 +226,7 @@ class AdaptivePlannerSelfCorrection:
             if "api" in tags:
                 plan.append({"tool": "inql", "target": web_target, "params": {}, "time_based": True})
             if "discovery" in tags and scan_mode != "quick":
-                plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": "/usr/share/seclists/Discovery/Web-Content/common.txt"}, "time_based": True})
+                plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": self._default_wordlist()}, "time_based": True})
             if "xss" in tags:
                 plan.append({"tool": "dalfox", "target": web_target, "params": {}, "time_based": True})
             if "sqli" in tags and scan_mode in {"balanced", "deep"}:
@@ -253,7 +260,7 @@ class AdaptivePlannerSelfCorrection:
                 elif tool in {"testssl"}:
                     plan.append({"tool": tool, "target": host, "params": {}})
                 elif tool in {"ffuf"}:
-                    plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": "/usr/share/seclists/Discovery/Web-Content/common.txt"}, "time_based": True})
+                    plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": self._default_wordlist()}, "time_based": True})
                 else:
                     plan.append({"tool": tool, "target": web_target, "params": {}, "time_based": True})
         else:

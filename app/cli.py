@@ -5,6 +5,7 @@ from pathlib import Path
 
 from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.verifier import VerificationJudge
+from sage.app.installer import install_all, check_all
 from sage.app.tui import run_tui
 from sage.registry.loader import load_tools_manifest
 from sage.utils.logger import get_logger
@@ -36,6 +37,12 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
 
     sub.add_parser("tools", help="list registered tools")
+
+    install_p = sub.add_parser("install", help="install tools defined in tools.yaml")
+    install_p.add_argument("tool", nargs="*", help="specific tool names to install (default: all)")
+
+    sub.add_parser("check", help="check which tools are installed")
+
     tui_p = sub.add_parser("tui", help="open local terminal dashboard")
     tui_p.add_argument("target", nargs="?", default="localhost", help="target to inspect artifacts")
     return parser
@@ -94,6 +101,26 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"verification": verification, "paths": paths}, indent=2, ensure_ascii=True))
         score = int(verification.get("final_score", 0))
         return 0 if score >= args.min_score else 2
+
+    if args.command == "install":
+        tools = args.tool or None
+        results = install_all(tools=tools)
+        for name, status in results.items():
+            mark = "✓" if status in ("ok", "skip") else "✗"
+            print(f"  {mark} {name}: {status}")
+        failed = [k for k, v in results.items() if v == "fail"]
+        return 1 if failed else 0
+
+    if args.command == "check":
+        status = check_all()
+        for name, installed in status.items():
+            mark = "✓" if installed else "✗"
+            print(f"  {mark} {name}")
+        missing = [k for k, v in status.items() if not v]
+        if missing:
+            print(f"\n  missing: {', '.join(missing)}")
+            print("  run: sage install")
+        return 0
 
     if args.command == "tui":
         run_tui(target=args.target)
