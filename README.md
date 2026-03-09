@@ -34,12 +34,30 @@ Snapshots and run logs are written to `artifacts/<target>/snapshot.json`, `runlo
 
 ## Local AI Verifier (Qwen2.5-Coder)
 
-SAGE can use a local OpenAI-compatible endpoint for autonomous verification.
+SAGE can use either an OpenAI-compatible local endpoint or Ollama's native local API.
+
+Ollama (recommended for local Qwen2.5-Coder):
 
 ```bash
+export SAGE_LLM_PROVIDER="ollama"
+export SAGE_LLM_BASE_URL="http://127.0.0.1:11434"
+export SAGE_LLM_MODEL="qwen2.5-coder"
+export SAGE_LLM_API_KEY=""
+```
+
+OpenAI-compatible local endpoint (vLLM / LM Studio / etc):
+
+```bash
+export SAGE_LLM_PROVIDER="openai"
 export SAGE_LLM_BASE_URL="http://127.0.0.1:8000/v1"
 export SAGE_LLM_MODEL="qwen2.5-coder"
 export SAGE_LLM_API_KEY=""
+```
+
+Quick connectivity check:
+
+```bash
+python3 -m sage.app.main llm-check
 ```
 
 ## GitHub Upload

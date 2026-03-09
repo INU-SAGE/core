@@ -7,6 +7,7 @@ from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.verifier import VerificationJudge
 from sage.app.installer import install_all, check_all
 from sage.app.tui import run_tui
+from sage.llm.client import LLMClient, LLMClientError
 from sage.registry.loader import load_tools_manifest
 from sage.utils.logger import get_logger
 
@@ -42,6 +43,7 @@ def _build_parser() -> argparse.ArgumentParser:
     install_p.add_argument("tool", nargs="*", help="specific tool names to install (default: all)")
 
     sub.add_parser("check", help="check which tools are installed")
+    sub.add_parser("llm-check", help="check local LLM connectivity and JSON output")
 
     tui_p = sub.add_parser("tui", help="open local terminal dashboard")
     tui_p.add_argument("target", nargs="?", default="localhost", help="target to inspect artifacts")
@@ -121,6 +123,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\n  missing: {', '.join(missing)}")
             print("  run: sage install")
         return 0
+
+    if args.command == "llm-check":
+        client = LLMClient()
+        try:
+            result = client.generate_json(
+                system_prompt=(
+                    "You are a strict JSON generator. "
+                    "Always reply with one JSON object only."
+                ),
+                user_prompt=(
+                    "Return JSON with keys: ok (boolean), model (string), "
+                    "provider (string)."
+                ),
+            )
+            print(json.dumps({"ok": True, "response": result}, indent=2, ensure_ascii=True))
+            return 0
+        except LLMClientError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=True))
+            return 2
 
     if args.command == "tui":
         run_tui(target=args.target)
