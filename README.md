@@ -1,76 +1,87 @@
 # SAGE
 
-Smart Automated Guardian Engine (SAGE) scaffold based on the architecture notes in `vs/` and `agents/tool_reports/`.
+Smart Automated Guardian Engine (SAGE) is a local-first web security exploration tool with a terminal UI.
 
-Goals:
-- Lightweight install, deep analysis.
-- Local-first execution with on-demand containers.
-- Evidence-backed knowledge graph and reporting.
+## Current Flow
 
-This directory provides a minimal, runnable skeleton so the rest of the implementation can be filled in.
+- Run `sage` to open the TUI.
+- Enter a local file path or a web target such as `http://localhost:5001/`.
+- SAGE explores the target, revisits discovered endpoints, records evidence, and writes reports under `artifacts/`.
+- You can use the built-in chat panel to ask the local LLM about the current run state.
 
-## Current Status
-
-- Implemented: CLI run loop, tool registry, local/container execution path, evidence ledger, basic adaptive fallback planning, markdown/html reporting.
-- In progress: richer parsers, stronger policy engine, full TUI, deeper test coverage.
-
-## Quick Start (dev)
+## Setup
 
 Run from the parent directory of this folder:
 
 ```bash
-cd ..
+cd ~/Documents/졸작
 python3 -m sage.app.main --help
-python3 -m sage.app.main tools
-python3 -m sage.app.main run localhost --profile safe
-python3 -m sage.app.main verify localhost --profile safe --min-score 70
-python3 -m sage.app.main run localhost --profile safe --resume --scenario default --scope localhost
-python3 -m sage.app.main tui localhost
 ```
 
-Reports are written to `artifacts/<target>/report.md` and `artifacts/<target>/report.html`.
-Verification outputs are written to `artifacts/<target>/verification.json` and `artifacts/<target>/verification.md`.
-Snapshots and run logs are written to `artifacts/<target>/snapshot.json`, `runlog.json`, and `runlog.summary.md`.
-
-## Local AI Verifier (Qwen2.5-Coder)
-
-SAGE can use either an OpenAI-compatible local endpoint or Ollama's native local API.
-
-Ollama (recommended for local Qwen2.5-Coder):
+To make `sage` open this project TUI directly, add this alias to `~/.zshrc`:
 
 ```bash
-export SAGE_LLM_PROVIDER="ollama"
-export SAGE_LLM_BASE_URL="http://127.0.0.1:11434"
-export SAGE_LLM_MODEL="qwen2.5-coder"
-export SAGE_LLM_API_KEY=""
+alias sage='cd ~/Documents/졸작 && python3 -m sage.app.main'
 ```
 
-OpenAI-compatible local endpoint (vLLM / LM Studio / etc):
+Then reload your shell:
 
 ```bash
-export SAGE_LLM_PROVIDER="openai"
-export SAGE_LLM_BASE_URL="http://127.0.0.1:8000/v1"
-export SAGE_LLM_MODEL="qwen2.5-coder"
-export SAGE_LLM_API_KEY=""
+source ~/.zshrc
 ```
 
-Quick connectivity check:
+## Usage
+
+Start the UI:
 
 ```bash
+sage
+```
+
+Inside the TUI:
+
+- `Target>`: enter a file path or `http://...` target, then press `Enter`
+- `Tab`: switch between target input and chat input
+- `Chat>`: ask questions about the current run
+- `j` / `k`: scroll chat when the chat input is empty
+- `q`: quit
+
+You can still run the CLI directly if needed:
+
+```bash
+cd ~/Documents/졸작
+python3 -m sage.app.main run "http://localhost:5001/"
+python3 -m sage.app.main verify "http://localhost:5001/"
 python3 -m sage.app.main llm-check
 ```
 
-## GitHub Upload
+## Local LLM
 
-```bash
-git init
-git add .
-git commit -m "feat: initial SAGE 70-percent implementation"
-git branch -M main
-git remote add origin <YOUR_GITHUB_REPO_URL>
-git push -u origin main
+SAGE auto-detects a local LLM endpoint at:
+
+- `http://127.0.0.1:11434` for Ollama
+- `http://127.0.0.1:8000/v1` for an OpenAI-compatible server
+
+If Ollama is installed, SAGE will try to start it automatically. If no local endpoint is reachable, verification and chat fall back or show an unavailable message.
+
+## Output
+
+Each run is written under a target-specific directory:
+
+```text
+artifacts/<target>/run-001
+artifacts/<target>/run-002
+artifacts/<target>/latest
 ```
 
-## Structure
+`latest` is what the TUI reads while a scan is running.
 
-See `docs/ARCHITECTURE.md` and `docs/TOOLING.md`.
+Typical files:
+
+- `report.md`
+- `report.html`
+- `runlog.json`
+- `runlog.summary.md`
+- `snapshot.json`
+- `verification.json`
+- `verification.md`
