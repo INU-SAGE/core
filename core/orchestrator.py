@@ -36,6 +36,43 @@ class SAGECoreOrchestrator:
     def _safe_target(target: str) -> str:
         return target.replace("://", "_").replace("/", "_").replace(":", "_")
 
+    @classmethod
+    def _target_root_dir(cls, project_root: Path, target: str) -> Path:
+        return project_root / "artifacts" / cls._safe_target(target)
+
+    @staticmethod
+    def _next_run_dir(target_root: Path) -> Path:
+        existing = []
+        for child in target_root.iterdir() if target_root.exists() else []:
+            if not child.is_dir() or not child.name.startswith("run-"):
+                continue
+            try:
+                existing.append(int(child.name.split("-")[-1]))
+            except ValueError:
+                continue
+        next_idx = (max(existing) + 1) if existing else 1
+        return target_root / f"run-{next_idx:03d}"
+
+    @staticmethod
+    def _latest_run_dir(target_root: Path) -> Path | None:
+        latest = target_root / "latest"
+        if latest.exists():
+            return latest
+        runs = sorted(
+            [child for child in target_root.iterdir() if child.is_dir() and child.name.startswith("run-")],
+            key=lambda item: item.name,
+        ) if target_root.exists() else []
+        return runs[-1] if runs else None
+
+    @staticmethod
+    def _sync_latest_dir(target_root: Path, out_dir: Path, file_names: list[str]) -> None:
+        latest_path = target_root / "latest"
+        write_text(str(latest_path / "pointer.txt"), out_dir.name)
+        for name in file_names:
+            src = out_dir / name
+            if src.exists():
+                write_text(str(latest_path / name), read_text(str(src)))
+
     @staticmethod
     def _build_claims(step: dict, evidence_id: str, observations: list[dict]) -> list[dict]:
         claims: list[dict] = []
@@ -53,6 +90,21 @@ class SAGECoreOrchestrator:
                 }
             )
         return claims
+
+    @staticmethod
+    def _step_signature(step: dict) -> str:
+        tool = str(step.get("tool", ""))
+        target = str(step.get("target", ""))
+        params = step.get("params", {})
+        try:
+            params_text = json.dumps(params, sort_keys=True, ensure_ascii=True)
+        except TypeError:
+            params_text = str(params)
+        return f"{tool}|{target}|{params_text}"
+
+    @staticmethod
+    def _is_multi_instance_tool(tool_name: str) -> bool:
+        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell"}
 
     @staticmethod
     def _summarize_run_logs(run_logs: list[dict]) -> str:
@@ -128,9 +180,12 @@ class SAGECoreOrchestrator:
             raise RuntimeError(f"target out of scope: {target}")
 
         project_root = Path(__file__).resolve().parents[1]
-        safe_target = self._safe_target(target)
-        out_dir = project_root / "artifacts" / safe_target
-        out_dir.mkdir(parents=True, exist_ok=True)
+        target_root = self._target_root_dir(project_root=project_root, target=target)
+        target_root.mkdir(parents=True, exist_ok=True)
+        out_dir = self._latest_run_dir(target_root) if resume else None
+        if out_dir is None:
+            out_dir = self._next_run_dir(target_root)
+            out_dir.mkdir(parents=True, exist_ok=True)
         snapshot_path = out_dir / "snapshot.json"
 
         if resume and snapshot_path.exists():
@@ -151,13 +206,25 @@ class SAGECoreOrchestrator:
 
         completed_tools = {str(item.get("tool", "")) for item in run_logs if item.get("tool")}
         pending_tools = {str(item.get("tool", "")) for item in plan if item.get("tool")}
+        completed_step_signatures = {
+            self._step_signature(item)
+            for item in run_logs
+            if item.get("tool") and item.get("target") is not None
+        }
+        pending_step_signatures = {
+            self._step_signature(item)
+            for item in plan
+            if item.get("tool")
+        }
 
         self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
+        self._sync_latest_dir(target_root=target_root, out_dir=out_dir, file_names=["snapshot.json"])
         while plan:
             step = plan.popleft()
             tool_name = step.get("tool")
             if tool_name:
                 pending_tools.discard(str(tool_name))
+                pending_step_signatures.discard(self._step_signature(step))
             tool_meta = manifest.get("tools", {}).get(tool_name, {})
             destructive = bool(tool_meta.get("policy", {}).get("destructive", False))
             high_risk = bool(tool_meta.get("policy", {}).get("high_risk", False))
@@ -177,9 +244,19 @@ class SAGECoreOrchestrator:
 
             if not self.policy.allow(gated_step, profile=self.profile, force=force):
                 log.warning("policy_blocked", extra={"step": step})
-                run_logs.append({"tool": tool_name, "exit_code": 403, "reason": "policy_blocked", "rationale": rationale})
+                run_logs.append(
+                    {
+                        "tool": tool_name,
+                        "target": step.get("target"),
+                        "params": step.get("params", {}),
+                        "exit_code": 403,
+                        "reason": "policy_blocked",
+                        "rationale": rationale,
+                    }
+                )
                 if tool_name:
                     completed_tools.add(str(tool_name))
+                    completed_step_signatures.add(self._step_signature(step))
                 continue
             result = self.runtime.execute(step, manifest=manifest)
             observations = self.planner.ingest_result(step, result)
@@ -195,11 +272,15 @@ class SAGECoreOrchestrator:
             run_logs.append(
                 {
                     "tool": tool_name,
+                    "target": step.get("target"),
+                    "params": step.get("params", {}),
                     "runner": result.get("runner"),
                     "exit_code": result.get("exit_code"),
                     "observations": len(observations),
                     "cached": bool(result.get("cached", False)),
                     "rationale": rationale,
+                    "planner_source": step.get("planner_source", "bootstrap"),
+                    "planner_rationale": step.get("planner_rationale", ""),
                 }
             )
             self.kg.apply_observations(observations)
@@ -208,6 +289,7 @@ class SAGECoreOrchestrator:
             self.evidence.add_claims(claims)
             if tool_name:
                 completed_tools.add(str(tool_name))
+                completed_step_signatures.add(self._step_signature(step))
             next_steps = self.planner.self_correct(
                 step,
                 result,
@@ -224,12 +306,27 @@ class SAGECoreOrchestrator:
                 next_tool = str(next_step.get("tool", ""))
                 if not next_tool:
                     continue
-                if next_tool in completed_tools or next_tool in pending_tools:
-                    continue
+                next_signature = self._step_signature(next_step)
+                if self._is_multi_instance_tool(next_tool):
+                    if next_signature in completed_step_signatures or next_signature in pending_step_signatures:
+                        continue
+                else:
+                    if next_tool in completed_tools or next_tool in pending_tools:
+                        continue
+                next_step.setdefault("planner_source", "heuristic")
+                next_step.setdefault("planner_rationale", f"follow-up after {tool_name} exit={result.get('exit_code')}")
                 log.info("self_correct_append", extra={"step": next_step})
                 plan.append(next_step)
                 pending_tools.add(next_tool)
+                pending_step_signatures.add(next_signature)
             self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
+            write_text(str(out_dir / "runlog.json"), json.dumps(run_logs, ensure_ascii=True))
+            write_text(str(out_dir / "runlog.summary.md"), self._summarize_run_logs(run_logs))
+            self._sync_latest_dir(
+                target_root=target_root,
+                out_dir=out_dir,
+                file_names=["snapshot.json", "runlog.json", "runlog.summary.md"],
+            )
 
         report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
         report_html = build_html_report(target=target, kg=self.kg, evidence=self.evidence)
@@ -242,6 +339,11 @@ class SAGECoreOrchestrator:
         write_text(str(runlog_path), json.dumps(run_logs, ensure_ascii=True))
         write_text(str(runlog_summary_path), self._summarize_run_logs(run_logs))
         self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=deque(), run_logs=run_logs, status="completed")
+        self._sync_latest_dir(
+            target_root=target_root,
+            out_dir=out_dir,
+            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json"],
+        )
         log.info("report_ready", extra={"markdown": str(md_path), "html": str(html_path), "bytes": len(report_md)})
         return {
             "target": target,
@@ -253,4 +355,6 @@ class SAGECoreOrchestrator:
             "runlog_summary_path": str(runlog_summary_path),
             "snapshot_path": str(snapshot_path),
             "project_root": str(project_root),
+            "output_dir": str(out_dir),
+            "target_root": str(target_root),
         }

@@ -7,5 +7,7 @@ def parse(stdout: str, stderr: str) -> dict:
         line = line.strip()
         if not line:
             continue
-        observations.append({"type": "api_finding", "value": line, "confidence": 0.6})
+        lowered = line.lower()
+        if "type" in lowered or "field" in lowered or "query" in lowered:
+            observations.append({"type": "api_finding", "value": line, "confidence": 0.65})
     return {"observations": observations, "stdout": stdout, "stderr": stderr}

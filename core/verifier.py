@@ -116,8 +116,10 @@ class VerificationJudge:
 
     @staticmethod
     def write_outputs(target: str, result: dict[str, Any], project_root: Path) -> dict[str, str]:
-        safe_target = target.replace("://", "_").replace("/", "_").replace(":", "_")
-        out_dir = project_root / "artifacts" / safe_target
+        return VerificationJudge.write_outputs_to_dir(target=target, result=result, out_dir=project_root / "artifacts" / target.replace("://", "_").replace("/", "_").replace(":", "_"))
+
+    @staticmethod
+    def write_outputs_to_dir(target: str, result: dict[str, Any], out_dir: Path) -> dict[str, str]:
         out_dir.mkdir(parents=True, exist_ok=True)
         json_path = out_dir / "verification.json"
         md_path = out_dir / "verification.md"

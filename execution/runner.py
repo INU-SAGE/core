@@ -8,17 +8,22 @@ from pathlib import Path
 
 from sage.execution.local_runner import LocalRunner
 from sage.execution.container_runner import ContainerRunner
+from sage.execution.http_runner import HTTPRunner
+from sage.execution.browser_runner import BrowserRunner
 from sage.execution.remote_runner import RemoteRunner
 from sage.utils.io import read_text, write_text
 
 
 @dataclass
 class ExecutionRuntime:
+    http: HTTPRunner = HTTPRunner()
+    browser: BrowserRunner = BrowserRunner()
     local: LocalRunner = LocalRunner()
     container: ContainerRunner = ContainerRunner()
     remote: RemoteRunner = RemoteRunner()
     cache_enabled: bool = True
     cache_ttl_sec: int = 3600
+    cache_schema_version: int = 2
 
     @staticmethod
     def _project_root() -> Path:
@@ -42,6 +47,7 @@ class ExecutionRuntime:
     @staticmethod
     def _cache_key(step: dict, tool: dict) -> str:
         payload = {
+            "cache_schema_version": 2,
             "tool": step.get("tool"),
             "target": step.get("target"),
             "params": step.get("params", {}),
@@ -84,12 +90,20 @@ class ExecutionRuntime:
             .get("execution", {})
             .get("prefer", ["local", "container", "remote"])
         )
+        run_order = list(run_order)
+        for runner_name in runners:
+            if runner_name not in run_order:
+                run_order.append(runner_name)
         attempts: list[dict] = []
 
         for runner_name in run_order:
             if runner_name not in runners:
                 continue
-            if runner_name == "local":
+            if runner_name == "builtin":
+                result = self.http.run(step, tool)
+            elif runner_name == "builtin_browser":
+                result = self.browser.run(step, tool)
+            elif runner_name == "local":
                 result = self.local.run(step, tool)
             elif runner_name == "container":
                 result = self.container.run(step, tool)

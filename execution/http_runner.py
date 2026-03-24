@@ -1,0 +1,302 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+import json
+from typing import Any
+from urllib.parse import parse_qsl, urljoin, urlparse
+
+import requests
+
+
+class _ObservationHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[str] = []
+        self.scripts: list[str] = []
+        self.forms: list[dict[str, Any]] = []
+        self._title_parts: list[str] = []
+        self._in_title = False
+        self._current_form: dict[str, Any] | None = None
+
+    @property
+    def title(self) -> str:
+        return "".join(self._title_parts).strip()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {key.lower(): value or "" for key, value in attrs}
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = True
+            return
+        if tag == "a" and attr_map.get("href"):
+            self.links.append(attr_map["href"])
+            return
+        if tag == "script" and attr_map.get("src"):
+            self.scripts.append(attr_map["src"])
+            return
+        if tag == "form":
+            self._current_form = {
+                "action": attr_map.get("action", ""),
+                "method": (attr_map.get("method", "get") or "get").upper(),
+                "fields": [],
+            }
+            return
+        if tag in {"input", "textarea", "select"} and self._current_form is not None:
+            name = attr_map.get("name", "").strip()
+            if name:
+                self._current_form["fields"].append(name)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = False
+            return
+        if tag == "form" and self._current_form is not None:
+            self.forms.append(self._current_form)
+            self._current_form = None
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self._title_parts.append(data)
+
+
+@dataclass
+class HTTPRunner:
+    sessions: dict[str, requests.Session] = field(default_factory=dict)
+    known_forms: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+
+    @staticmethod
+    def _session_key(target: str) -> str:
+        parsed = urlparse(target if "://" in target else f"http://{target}")
+        scheme = parsed.scheme or "http"
+        netloc = parsed.netloc or parsed.path
+        return f"{scheme}://{netloc}"
+
+    def _session(self, target: str) -> requests.Session:
+        key = self._session_key(target)
+        if key not in self.sessions:
+            self.sessions[key] = requests.Session()
+        return self.sessions[key]
+
+    @staticmethod
+    def _build_url(target: str, request_cfg: dict[str, Any]) -> str:
+        if request_cfg.get("url"):
+            return str(request_cfg["url"])
+        path = str(request_cfg.get("path", "") or "")
+        if path.startswith("http://") or path.startswith("https://"):
+            return path
+        return urljoin(target.rstrip("/") + "/", path.lstrip("/"))
+
+    @staticmethod
+    def _normalize_mapping(value: Any) -> dict[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    def _extract_observations(
+        self,
+        target: str,
+        request_cfg: dict[str, Any],
+        response: requests.Response,
+    ) -> list[dict[str, Any]]:
+        observations: list[dict[str, Any]] = []
+        response_url = response.url
+        observations.append({"type": "endpoint", "value": response_url, "confidence": 0.95})
+        observations.append({"type": "http_status", "value": str(response.status_code), "confidence": 0.95})
+
+        content_type = response.headers.get("Content-Type", "")
+        if content_type:
+            observations.append({"type": "service", "value": content_type, "confidence": 0.7})
+            lowered_content_type = content_type.lower()
+            if "json" in lowered_content_type:
+                observations.append({"type": "api_finding", "value": "json_response", "confidence": 0.75})
+            if "graphql" in lowered_content_type:
+                observations.append({"type": "api_finding", "value": "graphql_content_type", "confidence": 0.8})
+
+        for header_name in ("Server", "X-Powered-By", "WWW-Authenticate"):
+            header_value = response.headers.get(header_name)
+            if header_value:
+                observations.append(
+                    {
+                        "type": "service",
+                        "value": f"{header_name.lower()}:{header_value}",
+                        "confidence": 0.72,
+                    }
+                )
+
+        parsed = urlparse(response_url)
+        for key, _ in parse_qsl(parsed.query, keep_blank_values=True):
+            observations.append({"type": "parameter", "value": key, "confidence": 0.8})
+
+        body = response.text or ""
+        parser = _ObservationHTMLParser()
+        try:
+            parser.feed(body)
+        except Exception:
+            pass
+
+        if parser.title:
+            observations.append({"type": "service", "value": f"title:{parser.title}", "confidence": 0.7})
+
+        for link in parser.links[:50]:
+            absolute = urljoin(response_url, link)
+            observations.append({"type": "endpoint", "value": absolute, "confidence": 0.75})
+            lowered_link = absolute.lower()
+            if "graphql" in lowered_link:
+                observations.append({"type": "api_finding", "value": "graphql_endpoint", "confidence": 0.82})
+            if any(token in lowered_link for token in ("login", "signin", "auth")):
+                observations.append({"type": "auth_surface", "value": absolute, "confidence": 0.8})
+
+        for script_src in parser.scripts[:20]:
+            absolute = urljoin(response_url, script_src)
+            observations.append({"type": "endpoint", "value": absolute, "confidence": 0.65})
+
+        for form in parser.forms[:20]:
+            action = urljoin(response_url, str(form.get("action", "") or ""))
+            method = str(form.get("method", "GET")).upper()
+            fields = [field for field in form.get("fields", []) if isinstance(field, str)]
+            stored_form = {"action": action, "method": method, "fields": fields, "source_url": response_url}
+            self.known_forms.setdefault(response_url, []).append(stored_form)
+            observations.append(
+                {
+                    "type": "form",
+                    "value": json.dumps(stored_form, ensure_ascii=True),
+                    "confidence": 0.85,
+                }
+            )
+            if any(field.lower() in {"username", "password", "email"} for field in fields):
+                observations.append({"type": "auth_surface", "value": action or response_url, "confidence": 0.82})
+            for field in fields:
+                observations.append({"type": "parameter", "value": field, "confidence": 0.8})
+
+        request_values: list[str] = []
+        for mapping_key in ("params", "data", "json"):
+            mapping = self._normalize_mapping(request_cfg.get(mapping_key))
+            for value in mapping.values():
+                if isinstance(value, (str, int, float)) and str(value):
+                    request_values.append(str(value))
+
+        for value in request_values[:20]:
+            if value and value in body:
+                observations.append({"type": "reflection", "value": value, "confidence": 0.85})
+
+        lowered_body = body.lower()
+        if "__schema" in lowered_body or '"query"' in lowered_body and "graphql" in lowered_body:
+            observations.append({"type": "api_finding", "value": "graphql_response_hint", "confidence": 0.76})
+        if any(token in lowered_body for token in ("csrf", "csrf_token", "_token")):
+            observations.append({"type": "security_control", "value": "csrf_token_present", "confidence": 0.72})
+        if response.status_code in {401, 403}:
+            observations.append({"type": "auth_signal", "value": str(response.status_code), "confidence": 0.78})
+
+        deduped: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for item in observations:
+            key = (str(item.get("type", "")), str(item.get("value", "")))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(item)
+        return deduped
+
+    def _resolve_form(self, request_cfg: dict[str, Any], default_target: str) -> dict[str, Any] | None:
+        source_url = str(request_cfg.get("source_url", "") or default_target)
+        forms = list(self.known_forms.get(source_url, []))
+        if not forms:
+            for form_list in self.known_forms.values():
+                forms.extend(form_list)
+        action_hint = str(request_cfg.get("action", "")).strip().lower()
+        index = request_cfg.get("form_index")
+        if isinstance(index, int) and 0 <= index < len(forms):
+            return forms[index]
+        if action_hint:
+            for form in forms:
+                action = str(form.get("action", "")).lower()
+                if action_hint in action:
+                    return form
+        return forms[0] if forms else None
+
+    def _run_form_submit(self, step: dict, request_cfg: dict[str, Any]) -> dict:
+        target = str(step.get("target", ""))
+        form = self._resolve_form(request_cfg=request_cfg, default_target=target)
+        if not form:
+            return {
+                "observations": [],
+                "stdout": "",
+                "stderr": "no matching known form",
+                "exit_code": 2,
+                "runner": "builtin",
+            }
+        fields = request_cfg.get("fields", {})
+        fields = fields if isinstance(fields, dict) else {}
+        action = str(form.get("action", "") or target)
+        method = str(request_cfg.get("method") or form.get("method", "GET")).upper()
+        payload = {
+            "method": method,
+            "url": action,
+            "params": fields if method == "GET" else {},
+            "data": fields if method != "GET" else {},
+            "headers": request_cfg.get("headers", {}),
+            "allow_redirects": request_cfg.get("allow_redirects", True),
+        }
+        synthetic_step = {**step, "tool": "http_request", "params": payload}
+        return self.run(synthetic_step, {"runners": {"builtin": {"kind": "http_request"}}})
+
+    def run(self, step: dict, tool: dict) -> dict:
+        request_cfg = step.get("params", {}) or {}
+        if step.get("tool") == "form_submit":
+            return self._run_form_submit(step=step, request_cfg=request_cfg)
+        method = str(request_cfg.get("method", "GET")).upper()
+        timeout = int(step.get("timeout_sec", 60))
+        target = str(step.get("target", ""))
+        url = self._build_url(target, request_cfg)
+        params = self._normalize_mapping(request_cfg.get("params"))
+        data = self._normalize_mapping(request_cfg.get("data"))
+        json_body = request_cfg.get("json") if isinstance(request_cfg.get("json"), dict) else None
+        headers = self._normalize_mapping(request_cfg.get("headers"))
+        allow_redirects = bool(request_cfg.get("allow_redirects", True))
+        session = self._session(url)
+
+        try:
+            response = session.request(
+                method=method,
+                url=url,
+                params=params,
+                data=data or None,
+                json=json_body,
+                headers=headers or None,
+                timeout=timeout,
+                allow_redirects=allow_redirects,
+            )
+        except requests.Timeout:
+            return {
+                "observations": [],
+                "stdout": "",
+                "stderr": f"http timeout after {timeout}s",
+                "exit_code": 124,
+                "runner": "builtin",
+            }
+        except requests.RequestException as exc:
+            return {
+                "observations": [],
+                "stdout": "",
+                "stderr": str(exc),
+                "exit_code": 1,
+                "runner": "builtin",
+            }
+
+        observations = self._extract_observations(target=target, request_cfg=request_cfg, response=response)
+        title = next((item["value"][6:] for item in observations if item.get("type") == "service" and str(item.get("value", "")).startswith("title:")), "")
+        stdout_lines = [
+            f"URL: {response.url}",
+            f"Status: {response.status_code}",
+        ]
+        if title:
+            stdout_lines.append(f"Title: {title}")
+        stdout_lines.append("Body:")
+        stdout_lines.append((response.text or "")[:2000])
+        return {
+            "observations": observations,
+            "stdout": "\n".join(stdout_lines),
+            "stderr": "",
+            "exit_code": 0,
+            "runner": "builtin",
+        }

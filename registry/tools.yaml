@@ -1,7 +1,7 @@
 version: 1
 settings:
   execution:
-    prefer: [local, container, remote]
+    prefer: [builtin, local, container, remote]
     default_timeout_sec: 600
     cache_ttl_sec: 1800
   safety:
@@ -28,6 +28,8 @@ categories:
     description: "Network and TLS checks"
   privesc:
     description: "Privilege escalation helpers"
+  agent:
+    description: "LLM-directed execution helpers"
 
 wordlists:
   common:
@@ -36,6 +38,95 @@ wordlists:
     local_path: ".tools/wordlists/common.txt"
 
 tools:
+  agent_shell:
+    category: agent
+    summary: "Execute an LLM-proposed shell command"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      local:
+        command: "sh"
+        args: ["-lc", "{command}"]
+    policy:
+      destructive: false
+      high_risk: true
+
+  http_request:
+    category: agent
+    summary: "Perform a structured HTTP request and extract web observations"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "http_request"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "endpoint"
+        field: "url"
+        confidence: 0.8
+      - type: "form"
+        field: "form"
+        confidence: 0.85
+      - type: "parameter"
+        field: "parameter"
+        confidence: 0.8
+      - type: "reflection"
+        field: "value"
+        confidence: 0.85
+
+  form_submit:
+    category: agent
+    summary: "Submit a previously discovered form with session reuse"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "form_submit"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "form"
+        field: "form"
+        confidence: 0.85
+      - type: "parameter"
+        field: "parameter"
+        confidence: 0.8
+      - type: "reflection"
+        field: "value"
+        confidence: 0.85
+
+  browser_visit:
+    category: agent
+    summary: "Render a page in a headless browser and extract DOM observations"
+    install:
+      method: system
+      bin: "python3"
+    runners:
+      builtin_browser:
+        kind: "browser_visit"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "endpoint"
+        field: "url"
+        confidence: 0.8
+      - type: "form"
+        field: "form"
+        confidence: 0.85
+      - type: "parameter"
+        field: "parameter"
+        confidence: 0.8
+      - type: "reflection"
+        field: "value"
+        confidence: 0.85
+
   subfinder:
     category: recon
     summary: "Subdomain discovery"
@@ -311,6 +402,41 @@ tools:
       - type: "api_finding"
         field: "graphql_schema"
         confidence: 0.6
+
+  mcp_probe:
+    category: api
+    summary: "HTTP MCP initialize probe for capability and exposure discovery"
+    install:
+      method: system
+      bin: "curl"
+    runners:
+      local:
+        command: "curl"
+        args:
+          - "-sS"
+          - "-i"
+          - "-X"
+          - "POST"
+          - "{target}"
+          - "-H"
+          - "Content-Type: application/json"
+          - "-H"
+          - "Accept: application/json, text/event-stream"
+          - "--data"
+          - '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"sage","version":"0.1"}}}'
+    parser: "parsers.api.mcp"
+    policy:
+      destructive: false
+    outputs:
+      - type: "service"
+        field: "protocol"
+        confidence: 0.85
+      - type: "capability"
+        field: "feature"
+        confidence: 0.7
+      - type: "exposure"
+        field: "finding"
+        confidence: 0.8
 
   testssl:
     category: infra

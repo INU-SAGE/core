@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 from typing import Any
 from urllib.parse import urlparse
+from string import Formatter
 
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
@@ -47,10 +48,15 @@ class AdaptivePlannerSelfCorrection:
             tags.add("sqli")
         if any(token in text for token in ["graphql", "api"]):
             tags.add("api")
+        if any(token in text for token in ["mcp", "model context protocol"]):
+            tags.add("mcp")
+            tags.add("api")
         if any(token in text for token in ["tls", "ssl", "https", "certificate"]):
             tags.add("tls")
         if any(token in text for token in ["crawl", "endpoint", "content discovery", "dir"]):
             tags.add("discovery")
+        if any(token in text for token in ["browser", "render", "javascript", "js", "dom"]):
+            tags.add("browser")
         return tags
 
     @staticmethod
@@ -80,6 +86,138 @@ class AdaptivePlannerSelfCorrection:
             payload["params"] = {"wordlist": self._default_wordlist()}
         return payload
 
+    @staticmethod
+    def _render_command_template(command: str, context: dict[str, str]) -> str:
+        rendered = command
+        formatter = Formatter()
+        try:
+            fields = [field_name for _, field_name, _, _ in formatter.parse(command) if field_name]
+        except ValueError:
+            fields = []
+            for key in context:
+                placeholder = "{" + key + "}"
+                if placeholder in command:
+                    fields.append(key)
+        for field_name in fields:
+            if field_name not in context:
+                continue
+            rendered = rendered.replace("{" + field_name + "}", context[field_name])
+        return rendered
+
+    def _render_command_step(self, command: str, target: str, host_target: str, web_target: str) -> dict:
+        rendered_command = self._render_command_template(
+            command,
+            {
+                "target": target,
+                "host_target": host_target,
+                "web_target": web_target,
+            },
+        )
+        return {
+            "tool": "agent_shell",
+            "target": target,
+            "params": {"command": rendered_command},
+            "time_based": True,
+        }
+
+    def _render_structure(self, value: Any, context: dict[str, str]) -> Any:
+        if isinstance(value, str):
+            return self._render_command_template(value, context)
+        if isinstance(value, dict):
+            return {str(key): self._render_structure(item, context) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._render_structure(item, context) for item in value]
+        return value
+
+    def _render_http_request_step(
+        self,
+        request_payload: dict[str, Any],
+        target: str,
+        host_target: str,
+        web_target: str,
+    ) -> dict:
+        context = {
+            "target": target,
+            "host_target": host_target,
+            "web_target": web_target,
+        }
+        request_cfg = self._render_structure(request_payload, context)
+        request_cfg = request_cfg if isinstance(request_cfg, dict) else {}
+        request_cfg.setdefault("method", "GET")
+        return {
+            "tool": "http_request",
+            "target": target,
+            "params": request_cfg,
+            "time_based": True,
+        }
+
+    def _render_form_submit_step(
+        self,
+        request_payload: dict[str, Any],
+        target: str,
+        host_target: str,
+        web_target: str,
+    ) -> dict:
+        context = {
+            "target": target,
+            "host_target": host_target,
+            "web_target": web_target,
+        }
+        request_cfg = self._render_structure(request_payload, context)
+        request_cfg = request_cfg if isinstance(request_cfg, dict) else {}
+        return {
+            "tool": "form_submit",
+            "target": target,
+            "params": request_cfg,
+            "time_based": True,
+        }
+
+    def _render_browser_visit_step(
+        self,
+        request_payload: dict[str, Any],
+        target: str,
+        host_target: str,
+        web_target: str,
+    ) -> dict:
+        context = {
+            "target": target,
+            "host_target": host_target,
+            "web_target": web_target,
+        }
+        request_cfg = self._render_structure(request_payload, context)
+        request_cfg = request_cfg if isinstance(request_cfg, dict) else {}
+        return {
+            "tool": "browser_visit",
+            "target": target,
+            "params": request_cfg,
+            "time_based": True,
+        }
+
+    @staticmethod
+    def _extract_endpoints(observations: list[dict]) -> list[str]:
+        endpoints: list[str] = []
+        for item in observations:
+            if str(item.get("type", "")) != "endpoint":
+                continue
+            value = str(item.get("value", "")).strip()
+            if not value:
+                continue
+            endpoints.append(value)
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for endpoint in endpoints:
+            if endpoint in seen:
+                continue
+            seen.add(endpoint)
+            deduped.append(endpoint)
+        return deduped
+
+    @staticmethod
+    def _truncate_text(text: str, limit: int = 2000) -> str:
+        if len(text) <= limit:
+            return text
+        return text[:limit]
+
     def _normalize_llm_steps(
         self,
         llm_result: dict[str, Any],
@@ -94,6 +232,8 @@ class AdaptivePlannerSelfCorrection:
         next_steps = llm_result.get("next_steps", [])
         if not isinstance(next_steps, list):
             return []
+        llm_rationale = llm_result.get("rationale", "")
+        llm_rationale_text = llm_rationale if isinstance(llm_rationale, str) else json.dumps(llm_rationale, ensure_ascii=True)
 
         manifest_tools = tools_manifest.get("tools", {})
         normalized: list[dict] = []
@@ -102,12 +242,11 @@ class AdaptivePlannerSelfCorrection:
             if not isinstance(item, dict):
                 continue
             tool_name = str(item.get("tool", "")).strip()
+            command = str(item.get("command", "")).strip()
+            action = str(item.get("action", "")).strip().lower()
+            request_payload = item.get("request", {})
             if not tool_name or tool_name not in manifest_tools:
-                continue
-            if tool_name in completed_tools or tool_name in temp_pending:
-                continue
-            if not self._allow_tool(tool_name, profile=profile, force=force, tools_manifest=tools_manifest):
-                continue
+                tool_name = ""
 
             target_selector = str(item.get("target", "web")).strip().lower()
             if target_selector in {"host", "ip"}:
@@ -117,9 +256,83 @@ class AdaptivePlannerSelfCorrection:
             else:
                 step_target = web_target
 
+            if action in {"http_request", "form_submit", "browser_visit"} or isinstance(request_payload, dict) and request_payload:
+                request_tool = "http_request"
+                if action == "form_submit":
+                    request_tool = "form_submit"
+                elif action == "browser_visit":
+                    request_tool = "browser_visit"
+                if request_tool in completed_tools or request_tool in temp_pending:
+                    continue
+                if request_tool not in manifest_tools:
+                    continue
+                if not self._allow_tool(request_tool, profile=profile, force=force, tools_manifest=tools_manifest):
+                    continue
+                if request_tool == "form_submit":
+                    rendered_step = self._render_form_submit_step(
+                            request_payload=request_payload if isinstance(request_payload, dict) else {},
+                            target=step_target,
+                            host_target=host_target,
+                            web_target=web_target,
+                        )
+                    rendered_step["planner_source"] = "llm"
+                    rendered_step["planner_rationale"] = llm_rationale_text
+                    normalized.append(rendered_step)
+                elif request_tool == "browser_visit":
+                    rendered_step = self._render_browser_visit_step(
+                            request_payload=request_payload if isinstance(request_payload, dict) else {},
+                            target=step_target,
+                            host_target=host_target,
+                            web_target=web_target,
+                        )
+                    rendered_step["planner_source"] = "llm"
+                    rendered_step["planner_rationale"] = llm_rationale_text
+                    normalized.append(rendered_step)
+                else:
+                    rendered_step = self._render_http_request_step(
+                            request_payload=request_payload if isinstance(request_payload, dict) else {},
+                            target=step_target,
+                            host_target=host_target,
+                            web_target=web_target,
+                        )
+                    rendered_step["planner_source"] = "llm"
+                    rendered_step["planner_rationale"] = llm_rationale_text
+                    normalized.append(rendered_step)
+                temp_pending.add(request_tool)
+                continue
+
+            if command:
+                command_tool = "agent_shell"
+                if command_tool in completed_tools or command_tool in temp_pending:
+                    continue
+                if command_tool not in manifest_tools:
+                    continue
+                if not self._allow_tool(command_tool, profile=profile, force=force, tools_manifest=tools_manifest):
+                    continue
+                rendered_step = self._render_command_step(
+                        command=command,
+                        target=step_target,
+                        host_target=host_target,
+                        web_target=web_target,
+                    )
+                rendered_step["planner_source"] = "llm"
+                rendered_step["planner_rationale"] = llm_rationale_text
+                normalized.append(rendered_step)
+                temp_pending.add(command_tool)
+                continue
+
+            if not tool_name:
+                continue
+            if tool_name in completed_tools or tool_name in temp_pending:
+                continue
+            if not self._allow_tool(tool_name, profile=profile, force=force, tools_manifest=tools_manifest):
+                continue
             params = item.get("params", {})
             params = params if isinstance(params, dict) else {}
-            normalized.append(self._render_step(tool_name, step_target, params))
+            rendered_step = self._render_step(tool_name, step_target, params)
+            rendered_step["planner_source"] = "llm"
+            rendered_step["planner_rationale"] = llm_rationale_text
+            normalized.append(rendered_step)
             temp_pending.add(tool_name)
         return normalized
 
@@ -147,9 +360,18 @@ class AdaptivePlannerSelfCorrection:
         system_prompt = (
             "You are an autonomous security scan planner. "
             "Return strict JSON with keys: rationale, next_steps. "
-            "next_steps must be a list of up to 3 items; each item has tool, target, params. "
-            "target must be one of: host, web. "
-            "Prefer safe, low-noise progression and avoid repeating tools."
+            "next_steps must be a list of up to 3 items. "
+            "Each item must contain either tool, command, action=http_request, action=form_submit, or action=browser_visit. "
+            "tool items use keys: tool, target, params. "
+            "command items use keys: command, target. "
+            "http_request items use keys: action, target, request. "
+            "form_submit items use keys: action, target, request, where request can contain source_url, action, form_index, method, and fields. "
+            "browser_visit items use keys: action, target, request, where request can contain url or path and optional fill/click selectors. "
+            "request may contain method, path or url, params, data, json, headers. "
+            "target must be one of: host, web, same, target. "
+            "For command items, prefer concrete shell commands and you may use placeholders "
+            "{host_target}, {web_target}, or {target}. "
+            "Prefer structured http_request actions for web interaction, keep noise low, and avoid destructive commands."
         )
         user_prompt = {
             "target": target,
@@ -162,9 +384,12 @@ class AdaptivePlannerSelfCorrection:
                 "exit_code": result.get("exit_code"),
             },
             "observations": observations[:20],
+            "stdout": self._truncate_text(str(result.get("stdout", ""))),
+            "stderr": self._truncate_text(str(result.get("stderr", ""))),
             "completed_tools": sorted(list(completed_tools)),
             "pending_tools": sorted(list(pending_tools)),
             "available_tools": available_tools,
+            "available_actions": ["http_request", "form_submit", "browser_visit"],
         }
 
         try:
@@ -216,8 +441,12 @@ class AdaptivePlannerSelfCorrection:
         if scenario_key in {"default", "auto", "adaptive"}:
             if not is_local and "." in host:
                 plan.append({"tool": "subfinder", "target": host, "params": {}})
-            plan.append({"tool": "naabu", "target": host, "params": {}, "time_based": True})
+            if not is_local:
+                plan.append({"tool": "naabu", "target": host, "params": {}, "time_based": True})
             plan.append({"tool": "httpx", "target": web_target, "params": {}, "time_based": True})
+            plan.append({"tool": "http_request", "target": web_target, "params": {"method": "GET", "path": "/"}, "time_based": True})
+            if scan_mode == "deep" or "browser" in tags:
+                plan.append({"tool": "browser_visit", "target": web_target, "params": {"path": "/"}, "time_based": True})
             if scan_mode == "deep":
                 plan.append({"tool": "whatweb", "target": web_target, "params": {}, "time_based": True})
                 plan.append({"tool": "katana", "target": web_target, "params": {}, "time_based": True})
@@ -225,6 +454,8 @@ class AdaptivePlannerSelfCorrection:
                 plan.append({"tool": "testssl", "target": host, "params": {}, "time_based": True})
             if "api" in tags:
                 plan.append({"tool": "inql", "target": web_target, "params": {}, "time_based": True})
+            if "mcp" in tags:
+                plan.append({"tool": "mcp_probe", "target": web_target, "params": {}, "time_based": True})
             if "discovery" in tags and scan_mode != "quick":
                 plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": self._default_wordlist()}, "time_based": True})
             if "xss" in tags:
@@ -267,7 +498,8 @@ class AdaptivePlannerSelfCorrection:
             # Unknown scenario key: fallback to adaptive default behavior.
             if not is_local and "." in host:
                 plan.append({"tool": "subfinder", "target": host, "params": {}})
-            plan.append({"tool": "naabu", "target": host, "params": {}, "time_based": True})
+            if not is_local:
+                plan.append({"tool": "naabu", "target": host, "params": {}, "time_based": True})
             plan.append({"tool": "httpx", "target": web_target, "params": {}, "time_based": True})
 
         return plan
@@ -296,12 +528,117 @@ class AdaptivePlannerSelfCorrection:
         host, web_target, _ = self._normalize_targets(str(step.get("target", "")))
         scan_mode = (scan_mode or "balanced").strip().lower()
         tags = self._instruction_tags(instruction)
+        obs_types = {str(item.get("type", "")) for item in observations}
+
+        def _same_origin(value: str) -> bool:
+            endpoint_host, _, _ = self._normalize_targets(value)
+            return endpoint_host == host
+
+        def _interesting_rank(endpoint: str) -> tuple[int, str]:
+            lowered = endpoint.lower()
+            high = any(token in lowered for token in ("login", "signin", "auth", "graphql", "api", "search", "query", "note", "sqli", "xss", "register"))
+            medium = any(token in lowered for token in ("admin", "write", "edit", "comment", "profile"))
+            if high:
+                return (0, endpoint)
+            if medium:
+                return (1, endpoint)
+            return (2, endpoint)
+
+        def _endpoint_followups(next_steps: list[dict], endpoints: list[str], limit: int = 5) -> None:
+            same_origin = [endpoint for endpoint in endpoints if endpoint and _same_origin(endpoint)]
+            deduped: list[str] = []
+            seen: set[str] = set()
+            for endpoint in sorted(same_origin, key=_interesting_rank):
+                if endpoint in seen:
+                    continue
+                seen.add(endpoint)
+                deduped.append(endpoint)
+            for endpoint in deduped[:limit]:
+                _push_http(
+                    next_steps,
+                    endpoint,
+                    {"method": "GET", "url": endpoint},
+                )
+
+        def _step_signature(step_item: dict) -> str:
+            tool_name = str(step_item.get("tool", ""))
+            target_name = str(step_item.get("target", ""))
+            params_value = step_item.get("params", {})
+            try:
+                params_text = json.dumps(params_value, sort_keys=True, ensure_ascii=True)
+            except TypeError:
+                params_text = str(params_value)
+            return f"{tool_name}|{target_name}|{params_text}"
+
+        def _merge_steps(primary: list[dict], secondary: list[dict], limit: int = 8) -> list[dict]:
+            merged: list[dict] = []
+            seen: set[str] = set()
+            for item in [*primary, *secondary]:
+                signature = _step_signature(item)
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                merged.append(item)
+                if len(merged) >= limit:
+                    break
+            return merged
 
         def _push(next_steps: list[dict], tool_name: str, target: str, params: dict | None = None) -> None:
             if tool_name in completed or tool_name in pending:
                 return
-            next_steps.append(self._render_step(tool_name, target, params))
+            rendered_step = self._render_step(tool_name, target, params)
+            rendered_step["planner_source"] = "heuristic"
+            rendered_step["planner_rationale"] = f"follow-up after {tool} exit={exit_code} based on observations: {sorted(obs_types)}"
+            next_steps.append(rendered_step)
             pending.add(tool_name)
+
+        def _push_http(next_steps: list[dict], target: str, request_payload: dict) -> None:
+            signature = json.dumps({"tool": "http_request", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
+            pending_signature = f"http_request:{signature}"
+            if pending_signature in pending:
+                return
+            rendered_step = self._render_http_request_step(
+                    request_payload=request_payload,
+                    target=target,
+                    host_target=host,
+                    web_target=web_target,
+                )
+            rendered_step["planner_source"] = "heuristic"
+            rendered_step["planner_rationale"] = f"structured HTTP follow-up after {tool} exit={exit_code}"
+            next_steps.append(rendered_step)
+            pending.add(pending_signature)
+
+        def _push_form(next_steps: list[dict], target: str, request_payload: dict) -> None:
+            signature = json.dumps({"tool": "form_submit", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
+            pending_signature = f"form_submit:{signature}"
+            if pending_signature in pending:
+                return
+            rendered_step = self._render_form_submit_step(
+                    request_payload=request_payload,
+                    target=target,
+                    host_target=host,
+                    web_target=web_target,
+                )
+            rendered_step["planner_source"] = "heuristic"
+            rendered_step["planner_rationale"] = f"form re-submission follow-up after {tool} exit={exit_code}"
+            next_steps.append(rendered_step)
+            pending.add(pending_signature)
+
+        def _push_browser(next_steps: list[dict], target: str, request_payload: dict) -> None:
+            signature = json.dumps({"tool": "browser_visit", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
+            pending_signature = f"browser_visit:{signature}"
+            if pending_signature in pending:
+                return
+            rendered_step = self._render_browser_visit_step(
+                    request_payload=request_payload,
+                    target=target,
+                    host_target=host,
+                    web_target=web_target,
+                )
+            rendered_step["planner_source"] = "heuristic"
+            rendered_step["planner_rationale"] = f"browser rendering follow-up after {tool} exit={exit_code}"
+            next_steps.append(rendered_step)
+            pending.add(pending_signature)
 
         target_for_llm = str(step.get("target", "")) or web_target
         llm_suggested = self._llm_agent_next_steps(
@@ -316,12 +653,9 @@ class AdaptivePlannerSelfCorrection:
             instruction=instruction,
             force=force,
         )
-        if llm_suggested:
-            return llm_suggested
 
         if exit_code == 0:
             next_steps: list[dict] = []
-            obs_types = {str(item.get("type", "")) for item in observations}
 
             if tool == "subfinder":
                 _push(next_steps, "naabu", host)
@@ -335,26 +669,129 @@ class AdaptivePlannerSelfCorrection:
                 if "service" in obs_types or "endpoint" in obs_types:
                     _push(next_steps, "whatweb", web_target)
                     _push(next_steps, "katana", web_target)
+                    _push(next_steps, "http_request", web_target, {"method": "GET", "path": "/"})
                 if scan_mode in {"balanced", "deep"} and ("api" in tags):
                     _push(next_steps, "inql", web_target)
                     _push(next_steps, "clairvoyance", web_target)
+                if "mcp" in tags:
+                    _push(next_steps, "mcp_probe", web_target)
+            elif tool == "http_request":
+                endpoints = self._extract_endpoints(observations)
+                forms = []
+                for item in observations:
+                    if str(item.get("type", "")) != "form":
+                        continue
+                    try:
+                        forms.append(json.loads(str(item.get("value", ""))))
+                    except Exception:
+                        continue
+                if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
+                    _push(next_steps, "katana", web_target)
+                    _push(next_steps, "ffuf", web_target)
+                _endpoint_followups(next_steps, endpoints, limit=4 if scan_mode == "quick" else 6)
+                if "browser" in tags or scan_mode == "deep":
+                    _push_browser(next_steps, web_target, {"path": "/"})
+                if "parameter" in obs_types and "xss" in tags:
+                    _push(next_steps, "dalfox", web_target)
+                if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
+                    _push(next_steps, "sqlmap", web_target)
+                if "api_finding" in obs_types:
+                    graphql_targets = [endpoint for endpoint in endpoints if "graphql" in endpoint.lower()]
+                    for endpoint in graphql_targets[:2]:
+                        _push_http(
+                            next_steps,
+                            endpoint,
+                            {
+                                "method": "POST",
+                                "url": endpoint,
+                                "headers": {"Content-Type": "application/json"},
+                                "json": {"query": "{ __schema { queryType { name } } }"},
+                            },
+                        )
+                    _push(next_steps, "inql", web_target)
+                    _push(next_steps, "clairvoyance", web_target)
+                if "auth_surface" in obs_types:
+                    auth_targets = [endpoint for endpoint in endpoints if any(token in endpoint.lower() for token in ("login", "signin", "auth"))]
+                    for endpoint in auth_targets[:2]:
+                        _push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
+                for form in forms[:3]:
+                    fields = [str(field) for field in form.get("fields", []) if isinstance(field, str)]
+                    action = str(form.get("action", "") or web_target)
+                    method = str(form.get("method", "GET")).upper()
+                    low_fields = [field.lower() for field in fields]
+                    if any(name in low_fields for name in ("q", "query", "search", "id")):
+                        submit_fields: dict[str, str] = {}
+                        for field in fields:
+                            lowered = field.lower()
+                            if lowered in {"q", "query", "search"}:
+                                submit_fields[field] = "<sage-test>"
+                            elif lowered == "id":
+                                submit_fields[field] = "1"
+                        if submit_fields:
+                            _push_form(
+                                next_steps,
+                                action,
+                                {
+                                    "source_url": str(form.get("source_url", web_target)),
+                                    "action": action,
+                                    "method": method,
+                                    "fields": submit_fields,
+                                },
+                            )
+                if "reflection" in obs_types and "xss" in tags:
+                    reflected = next((str(item.get("value", "")) for item in observations if str(item.get("type", "")) == "reflection"), "")
+                    if reflected:
+                        _push_http(
+                            next_steps,
+                            web_target,
+                            {"method": "GET", "path": "/", "params": {"q": reflected}},
+                        )
+            elif tool == "mcp_probe":
+                if "exposure" in obs_types and scan_mode in {"balanced", "deep"}:
+                    _push(next_steps, "katana", web_target)
+            elif tool == "form_submit":
+                if "reflection" in obs_types and "xss" in tags:
+                    _push(next_steps, "dalfox", web_target)
+                if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
+                    _push(next_steps, "sqlmap", web_target)
+            elif tool == "browser_visit":
+                endpoints = self._extract_endpoints(observations)
+                if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
+                    _push(next_steps, "katana", web_target)
+                _endpoint_followups(next_steps, endpoints, limit=3 if scan_mode == "quick" else 5)
+                if "form" in obs_types:
+                    _push_form(
+                        next_steps,
+                        web_target,
+                        {
+                            "source_url": web_target,
+                            "form_index": 0,
+                            "fields": {"q": "<sage-browser>"},
+                        },
+                    )
             elif tool == "whatweb":
                 _push(next_steps, "katana", web_target)
                 if "service" in obs_types:
                     _push(next_steps, "ffuf", web_target)
             elif tool == "katana":
+                endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types:
+                    _endpoint_followups(next_steps, endpoints, limit=4 if scan_mode == "quick" else 6)
                     if scan_mode in {"balanced", "deep"}:
                         _push(next_steps, "ffuf", web_target)
                     _push(next_steps, "linkfinder", web_target)
             elif tool == "linkfinder":
+                endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types:
+                    _endpoint_followups(next_steps, endpoints, limit=3 if scan_mode == "quick" else 5)
                     if scan_mode != "quick" or "xss" in tags:
                         _push(next_steps, "dalfox", web_target)
                     if scan_mode == "deep":
                         _push(next_steps, "tplmap", web_target)
             elif tool == "ffuf":
+                endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types:
+                    _endpoint_followups(next_steps, endpoints, limit=3 if scan_mode == "quick" else 5)
                     if scan_mode != "quick" or "xss" in tags:
                         _push(next_steps, "dalfox", web_target)
                     if scan_mode == "deep":
@@ -370,7 +807,7 @@ class AdaptivePlannerSelfCorrection:
 
             if tool in {"httpx", "whatweb", "katana", "ffuf"}:
                 _push(next_steps, "testssl", host)
-            return next_steps
+            return _merge_steps(next_steps, llm_suggested)
 
         retry_count = self._retry_count.get(tool, 0)
         if retry_count >= self.max_retries_per_tool:
@@ -388,4 +825,16 @@ class AdaptivePlannerSelfCorrection:
                 continue
             next_steps.append({"tool": fallback_tool, "target": target, "params": dict(params), "time_based": True})
             pending.add(fallback_tool)
-        return next_steps
+        if str(target).startswith("http://") or str(target).startswith("https://"):
+            _push_http(
+                next_steps,
+                str(target),
+                {"method": "GET", "url": str(target)},
+            )
+        elif str(web_target).startswith("http://") or str(web_target).startswith("https://"):
+            _push_http(
+                next_steps,
+                web_target,
+                {"method": "GET", "url": web_target},
+            )
+        return _merge_steps(next_steps, llm_suggested)

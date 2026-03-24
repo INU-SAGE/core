@@ -19,3 +19,10 @@ scenarios:
       - tool: httpx
       - tool: whatweb
       - tool: katana
+  mcp:
+    summary: "HTTP-based MCP endpoint probing and exposure discovery"
+    steps:
+      - tool: httpx
+      - tool: whatweb
+      - tool: mcp_probe
+      - tool: katana

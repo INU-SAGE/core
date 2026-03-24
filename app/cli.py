@@ -14,7 +14,7 @@ from sage.utils.logger import get_logger
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sage", description="SAGE security orchestrator (scaffold)")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=False)
 
     run_p = sub.add_parser("run", help="run a target workflow")
     run_p.add_argument("target", help="target hostname or URL")
@@ -53,6 +53,10 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     log = get_logger(__name__)
+
+    if args.command is None:
+        run_tui()
+        return 0
 
     if args.command == "tools":
         manifest = load_tools_manifest()
@@ -95,10 +99,10 @@ def main(argv: list[str] | None = None) -> int:
             evidence=orch.evidence,
             kg=orch.kg,
         )
-        paths = judge.write_outputs(
+        paths = judge.write_outputs_to_dir(
             target=args.target,
             result=verification,
-            project_root=Path(run_result.get("project_root", ".")),
+            out_dir=Path(run_result.get("output_dir", ".")),
         )
         print(json.dumps({"verification": verification, "paths": paths}, indent=2, ensure_ascii=True))
         score = int(verification.get("final_score", 0))

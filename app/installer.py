@@ -16,6 +16,7 @@ _WORDLISTS_DIR = _PROJECT_ROOT / ".tools" / "wordlists"
 _STATUS_OK = "ok"
 _STATUS_SKIP = "skip"
 _STATUS_FAIL = "fail"
+_WRAPPER_MANAGED_METHODS = {"go", "git", "download"}
 
 
 def _has(cmd: str) -> bool:
@@ -34,6 +35,26 @@ def _install_go(package: str) -> str:
     if not _has("go"):
         return _STATUS_FAIL
     return _STATUS_OK if _run(["go", "install", "-v", package]) else _STATUS_FAIL
+
+
+def _go_bin_dir() -> Path | None:
+    try:
+        result = subprocess.run(["go", "env", "GOPATH"], check=False, capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    if result.returncode != 0:
+        return None
+    gopath = (result.stdout or "").strip()
+    if not gopath:
+        return None
+    return Path(gopath) / "bin"
+
+
+def _write_wrapper(wrapper_name: str, target_path: Path) -> None:
+    _BIN_DIR.mkdir(parents=True, exist_ok=True)
+    wrapper = _BIN_DIR / wrapper_name
+    wrapper.write_text(f"#!/usr/bin/env bash\nexec \"{target_path}\" \"$@\"\n", encoding="utf-8")
+    wrapper.chmod(0o755)
 
 
 def _install_pip(package: str) -> str:
@@ -114,13 +135,28 @@ def install_tool(name: str, meta: dict) -> str:
     install = meta.get("install", {})
     method = install.get("method", "")
     bin_name = install.get("bin") or name
+    wrapper_path = _BIN_DIR / bin_name
 
-    # 이미 설치돼 있으면 skip
-    if _has(bin_name) or (_BIN_DIR / bin_name).exists():
-        return _STATUS_SKIP
+    # wrapper-managed tools should prefer project-local binaries over system conflicts
+    if method == "system":
+        if _has(bin_name) or wrapper_path.exists():
+            return _STATUS_SKIP
+    elif method in _WRAPPER_MANAGED_METHODS:
+        if wrapper_path.exists():
+            return _STATUS_SKIP
+    else:
+        if _has(bin_name) or wrapper_path.exists():
+            return _STATUS_SKIP
 
     if method == "go":
         status = _install_go(install["package"])
+        if status == _STATUS_OK:
+            go_bin_dir = _go_bin_dir()
+            actual_bin = install.get("actual_bin") or bin_name
+            if go_bin_dir:
+                target = go_bin_dir / actual_bin
+                if target.exists():
+                    _write_wrapper(bin_name, target)
 
     elif method == "pip":
         status = _install_pip(install["package"])
@@ -145,6 +181,8 @@ def install_tool(name: str, meta: dict) -> str:
             bin_name=bin_name,
             entrypoint=install.get("entrypoint", f"{bin_name}.py"),
         )
+    elif method == "system":
+        status = _STATUS_SKIP if _has(bin_name) else _STATUS_FAIL
     else:
         status = _STATUS_FAIL
 
@@ -176,7 +214,13 @@ def check_all() -> dict[str, bool]:
     status: dict[str, bool] = {}
     for name, meta in manifest.get("tools", {}).items():
         bin_name = meta.get("install", {}).get("bin") or name
-        installed = _has(bin_name) or (_BIN_DIR / bin_name).exists()
+        method = meta.get("install", {}).get("method", "")
+        if method == "system":
+            installed = (_BIN_DIR / bin_name).exists() or _has(bin_name)
+        elif method in _WRAPPER_MANAGED_METHODS:
+            installed = (_BIN_DIR / bin_name).exists()
+        else:
+            installed = (_BIN_DIR / bin_name).exists() or _has(bin_name)
         status[name] = installed
     wl = manifest.get("wordlists", {}).get("common", {})
     system_ok = Path(wl.get("system_path", "")).exists()

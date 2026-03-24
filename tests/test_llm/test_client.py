@@ -35,3 +35,33 @@ def test_provider_rejects_invalid_value():
         assert "unsupported llm provider" in str(exc)
         return
     raise AssertionError("expected LLMClientError")
+
+
+def test_generate_text_routes_to_openai(monkeypatch):
+    client = LLMClient(base_url="http://127.0.0.1:8000/v1", provider="openai")
+
+    monkeypatch.setattr(
+        client,
+        "_resolve_runtime_config",
+        lambda: ("openai", "http://127.0.0.1:8000/v1", "model-a"),
+    )
+    monkeypatch.setattr(
+        client,
+        "_generate_openai_text",
+        lambda system_prompt, user_prompt, base_url=None, model=None: "ok",
+    )
+
+    assert client.generate_text("sys", "user") == "ok"
+
+
+def test_resolve_runtime_config_prefers_reachable_ollama(monkeypatch):
+    client = LLMClient(provider="auto")
+
+    monkeypatch.setattr(client, "_ensure_ollama_running", lambda: None)
+    monkeypatch.setattr(client, "_resolve_ollama_model", lambda base_url, requested_model: "qwen2.5")
+
+    provider, base_url, model = client._resolve_runtime_config()
+
+    assert provider == "ollama"
+    assert base_url == "http://127.0.0.1:11434"
+    assert model == "qwen2.5"

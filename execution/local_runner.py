@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import importlib
+import os
 import subprocess
+from pathlib import Path
 from string import Formatter
 
 class LocalRunner:
+    @staticmethod
+    def _bin_dir() -> Path:
+        return Path(__file__).resolve().parents[1] / ".tools" / "bin"
+
     @staticmethod
     def _render_args(args: list[str], context: dict) -> list[str]:
         rendered: list[str] = []
@@ -26,6 +32,12 @@ class LocalRunner:
             module = importlib.import_module(parser_path)
         return getattr(module, "parse")
 
+    def _resolve_command(self, command: str) -> str:
+        bin_path = self._bin_dir() / command
+        if bin_path.exists():
+            return str(bin_path)
+        return command
+
     def run(self, step: dict, tool: dict) -> dict:
         local = tool.get("runners", {}).get("local", {})
         command = local.get("command")
@@ -36,14 +48,19 @@ class LocalRunner:
         context = {"target": step.get("target", ""), **params}
         args = self._render_args(local.get("args", []), context)
         timeout = int(step.get("timeout_sec", 60))
+        resolved_command = self._resolve_command(command)
+        env = os.environ.copy()
+        tool_bin = str(self._bin_dir())
+        env["PATH"] = tool_bin if not env.get("PATH") else f"{tool_bin}{os.pathsep}{env['PATH']}"
 
         try:
             proc = subprocess.run(
-                [command, *args],
+                [resolved_command, *args],
                 capture_output=True,
                 text=True,
                 timeout=timeout,
                 check=False,
+                env=env,
             )
             stdout = proc.stdout or ""
             stderr = proc.stderr or ""
@@ -52,7 +69,7 @@ class LocalRunner:
             return {
                 "observations": [],
                 "stdout": "",
-                "stderr": f"command not found: {command}",
+                "stderr": f"command not found: {resolved_command}",
                 "exit_code": 127,
                 "runner": "local",
             }

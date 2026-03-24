@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib import error, request
@@ -18,25 +21,16 @@ class LLMClient:
     api_key: str = field(default_factory=lambda: os.environ.get("SAGE_LLM_API_KEY", ""))
     timeout_sec: int = field(default_factory=lambda: int(os.environ.get("SAGE_LLM_TIMEOUT_SEC", "60")))
     provider: str = field(default_factory=lambda: os.environ.get("SAGE_LLM_PROVIDER", "auto"))
+    _resolved_config: tuple[str, str, str] | None = field(default=None, init=False, repr=False)
+    _ollama_boot_attempted: bool = field(default=False, init=False, repr=False)
 
-    def _openai_chat_url(self) -> str:
-        return f"{self.base_url.rstrip('/')}/chat/completions"
+    def _openai_chat_url(self, base_url: str | None = None) -> str:
+        target = base_url or self.base_url
+        return f"{target.rstrip('/')}/chat/completions"
 
-    def _ollama_chat_url(self) -> str:
-        return f"{self.base_url.rstrip('/')}/api/chat"
-
-    def _provider_kind(self) -> str:
-        provider = self.provider.strip().lower()
-        if provider in {"openai", "ollama"}:
-            return provider
-        if provider != "auto":
-            raise LLMClientError(f"unsupported llm provider: {self.provider}")
-
-        # Auto-detect common local defaults. Ollama usually runs on :11434 and exposes /api/chat.
-        normalized = self.base_url.strip().lower().rstrip("/")
-        if ":11434" in normalized and not normalized.endswith("/v1"):
-            return "ollama"
-        return "openai"
+    def _ollama_chat_url(self, base_url: str | None = None) -> str:
+        target = base_url or self.base_url
+        return f"{target.rstrip('/')}/api/chat"
 
     @staticmethod
     def _extract_json_object(text: str) -> dict[str, Any]:
@@ -79,9 +73,125 @@ class LLMClient:
         except Exception as exc:
             raise LLMClientError(f"invalid llm response envelope: {exc}") from exc
 
-    def _generate_openai_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+    def _request_get_json(self, url: str) -> dict[str, Any]:
+        req = request.Request(url, headers={"Content-Type": "application/json"}, method="GET")
+        try:
+            with request.urlopen(req, timeout=max(2, min(self.timeout_sec, 5))) as resp:
+                body = resp.read().decode("utf-8")
+        except Exception as exc:
+            raise LLMClientError(f"probe failed: {exc}") from exc
+        try:
+            return json.loads(body)
+        except Exception as exc:
+            raise LLMClientError(f"probe returned invalid JSON: {exc}") from exc
+
+    @staticmethod
+    def _infer_provider_from_url(base_url: str) -> str:
+        normalized = base_url.strip().lower().rstrip("/")
+        if ":11434" in normalized and not normalized.endswith("/v1"):
+            return "ollama"
+        return "openai"
+
+    def _provider_kind(self) -> str:
+        provider = self.provider.strip().lower()
+        if provider in {"openai", "ollama"}:
+            return provider
+        if provider != "auto":
+            raise LLMClientError(f"unsupported llm provider: {self.provider}")
+        return self._infer_provider_from_url(self.base_url)
+
+    def _candidate_configs(self) -> list[tuple[str, str, str]]:
+        provider = self.provider.strip().lower()
+        explicit_base = os.environ.get("SAGE_LLM_BASE_URL")
+        explicit_model = os.environ.get("SAGE_LLM_MODEL", self.model)
+        candidates: list[tuple[str, str, str]] = []
+
+        if provider in {"openai", "ollama"}:
+            return [(provider, self.base_url, self.model)]
+
+        if explicit_base:
+            candidates.append((self._infer_provider_from_url(explicit_base), explicit_base, explicit_model))
+
+        candidates.extend(
+            [
+                ("ollama", "http://127.0.0.1:11434", explicit_model),
+                ("openai", "http://127.0.0.1:8000/v1", explicit_model),
+            ]
+        )
+
+        deduped: list[tuple[str, str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for item in candidates:
+            key = (item[0], item[1])
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(item)
+        return deduped
+
+    def _ensure_ollama_running(self) -> None:
+        if self._ollama_boot_attempted:
+            return
+        self._ollama_boot_attempted = True
+        if not shutil.which("ollama"):
+            return
+        try:
+            subprocess.Popen(
+                ["ollama", "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            time.sleep(1.0)
+        except Exception:
+            return
+
+    def _resolve_ollama_model(self, base_url: str, requested_model: str) -> str:
+        payload = self._request_get_json(f"{base_url.rstrip('/')}/api/tags")
+        models = payload.get("models", []) if isinstance(payload, dict) else []
+        names = [str(item.get("name", "")).strip() for item in models if isinstance(item, dict)]
+        names = [name for name in names if name]
+        if requested_model and requested_model in names:
+            return requested_model
+        return names[0] if names else requested_model
+
+    def _resolve_openai_model(self, base_url: str, requested_model: str) -> str:
+        payload = self._request_get_json(f"{base_url.rstrip('/')}/models")
+        models = payload.get("data", []) if isinstance(payload, dict) else []
+        names = [str(item.get("id", "")).strip() for item in models if isinstance(item, dict)]
+        names = [name for name in names if name]
+        if requested_model and requested_model in names:
+            return requested_model
+        return names[0] if names else requested_model
+
+    def _resolve_runtime_config(self) -> tuple[str, str, str]:
+        if self._resolved_config is not None:
+            return self._resolved_config
+
+        errors: list[str] = []
+        for provider, base_url, requested_model in self._candidate_configs():
+            try:
+                if provider == "ollama":
+                    self._ensure_ollama_running()
+                    model = self._resolve_ollama_model(base_url, requested_model)
+                else:
+                    model = self._resolve_openai_model(base_url, requested_model)
+                self._resolved_config = (provider, base_url, model)
+                self.base_url = base_url
+                self.model = model
+                self.provider = provider
+                return self._resolved_config
+            except LLMClientError as exc:
+                errors.append(f"{provider}@{base_url}: {exc}")
+
+        if errors:
+            raise LLMClientError("no reachable local LLM endpoint found; tried " + "; ".join(errors))
+        raise LLMClientError("no LLM configuration candidates available")
+
+    def _generate_openai_json(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> dict[str, Any]:
         payload = {
-            "model": self.model,
+            "model": model or self.model,
             "temperature": 0.1,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -89,15 +199,30 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
-        parsed = self._request_json(self._openai_chat_url(), payload)
+        parsed = self._request_json(self._openai_chat_url(base_url), payload)
         content = parsed.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not content:
             raise LLMClientError("empty llm response content")
         return self._extract_json_object(content)
 
-    def _generate_ollama_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+    def _generate_openai_text(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> str:
         payload = {
-            "model": self.model,
+            "model": model or self.model,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        parsed = self._request_json(self._openai_chat_url(base_url), payload)
+        content = parsed.get("choices", [{}])[0].get("message", {}).get("content", "")
+        if not content:
+            raise LLMClientError("empty llm response content")
+        return str(content).strip()
+
+    def _generate_ollama_json(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> dict[str, Any]:
+        payload = {
+            "model": model or self.model,
             "stream": False,
             "format": "json",
             "options": {"temperature": 0.1},
@@ -106,14 +231,36 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
-        parsed = self._request_json(self._ollama_chat_url(), payload)
+        parsed = self._request_json(self._ollama_chat_url(base_url), payload)
         content = parsed.get("message", {}).get("content", "")
         if not content:
             raise LLMClientError("empty llm response content")
         return self._extract_json_object(content)
 
+    def _generate_ollama_text(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> str:
+        payload = {
+            "model": model or self.model,
+            "stream": False,
+            "options": {"temperature": 0.2},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        parsed = self._request_json(self._ollama_chat_url(base_url), payload)
+        content = parsed.get("message", {}).get("content", "")
+        if not content:
+            raise LLMClientError("empty llm response content")
+        return str(content).strip()
+
     def generate_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
-        provider = self._provider_kind()
+        provider, base_url, model = self._resolve_runtime_config()
         if provider == "openai":
-            return self._generate_openai_json(system_prompt=system_prompt, user_prompt=user_prompt)
-        return self._generate_ollama_json(system_prompt=system_prompt, user_prompt=user_prompt)
+            return self._generate_openai_json(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)
+        return self._generate_ollama_json(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)
+
+    def generate_text(self, system_prompt: str, user_prompt: str) -> str:
+        provider, base_url, model = self._resolve_runtime_config()
+        if provider == "openai":
+            return self._generate_openai_text(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)
+        return self._generate_ollama_text(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)
