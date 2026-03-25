@@ -13,22 +13,6 @@ Smart Automated Guardian Engine (SAGE) is a local-first web security exploration
 
 Run from the parent directory of this folder:
 
-```bash
-cd ~/Documents/졸작
-python3 -m sage.app.main --help
-```
-
-To make `sage` open this project TUI directly, add this alias to `~/.zshrc`:
-
-```bash
-alias sage='cd ~/Documents/졸작 && python3 -m sage.app.main'
-```
-
-Then reload your shell:
-
-```bash
-source ~/.zshrc
-```
 
 ## Usage
 
@@ -46,14 +30,7 @@ Inside the TUI:
 - `j` / `k`: scroll chat when the chat input is empty
 - `q`: quit
 
-You can still run the CLI directly if needed:
 
-```bash
-cd ~/Documents/졸작
-python3 -m sage.app.main run "http://localhost:5001/"
-python3 -m sage.app.main verify "http://localhost:5001/"
-python3 -m sage.app.main llm-check
-```
 
 ## Local LLM
 
