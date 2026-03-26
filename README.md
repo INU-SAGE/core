@@ -9,11 +9,6 @@ Smart Automated Guardian Engine (SAGE) is a local-first web security exploration
 - SAGE explores the target, revisits discovered endpoints, records evidence, and writes reports under `artifacts/`.
 - You can use the built-in chat panel to ask the local LLM about the current run state.
 
-## Setup
-
-Run from the parent directory of this folder:
-
-
 ## Usage
 
 Start the UI:
