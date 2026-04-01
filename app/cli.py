@@ -17,7 +17,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=False)
 
     run_p = sub.add_parser("run", help="run a target workflow")
-    run_p.add_argument("target", help="target hostname or URL")
+    run_p.add_argument("target", help="target hostname, URL, or local repository path")
     run_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
     run_p.add_argument("--scan-mode", default="balanced", choices=["quick", "balanced", "deep"], help="scan depth mode")
     run_p.add_argument("--instruction", default="", help="operator instruction to steer adaptive planning")
@@ -27,7 +27,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
 
     verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
-    verify_p.add_argument("target", help="target hostname or URL")
+    verify_p.add_argument("target", help="target hostname, URL, or local repository path")
     verify_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
     verify_p.add_argument("--min-score", type=int, default=70, help="minimum score threshold")
     verify_p.add_argument("--scan-mode", default="balanced", choices=["quick", "balanced", "deep"], help="scan depth mode")

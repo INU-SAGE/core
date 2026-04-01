@@ -19,6 +19,28 @@ scenarios:
       - tool: httpx
       - tool: whatweb
       - tool: katana
+  repo_audit:
+    summary: "Repository indexing with common security-focused symbol lookups"
+    steps:
+      - tool: repo_index
+      - tool: symbol_search
+        params:
+          query: "auth"
+      - tool: symbol_search
+        params:
+          query: "token"
+      - tool: symbol_search
+        params:
+          query: "password"
+      - tool: symbol_search
+        params:
+          query: "secret"
+      - tool: symbol_search
+        params:
+          query: "exec"
+      - tool: symbol_search
+        params:
+          query: "sql"
   mcp:
     summary: "HTTP-based MCP endpoint probing and exposure discovery"
     steps:

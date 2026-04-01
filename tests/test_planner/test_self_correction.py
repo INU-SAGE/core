@@ -55,3 +55,78 @@ def test_self_correction_keeps_endpoint_followups_when_llm_suggests_other_tools(
 
     assert any(item["tool"] == "http_request" and item["params"].get("url") == "http://example.com/login" for item in next_steps)
     assert any(item["tool"] == "whatweb" for item in next_steps)
+
+
+def test_http_request_self_correct_skips_static_assets_and_limits_followups():
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}}
+    result = {"exit_code": 0}
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/static/app.js"},
+        {"type": "endpoint", "value": "http://example.com/assets/logo.png"},
+        {"type": "endpoint", "value": "http://example.com/login"},
+        {"type": "endpoint", "value": "http://example.com/admin"},
+        {"type": "endpoint", "value": "http://example.com/search"},
+        {"type": "endpoint", "value": "http://example.com/graphql"},
+        {"type": "auth_surface", "value": "http://example.com/login"},
+        {"type": "api_finding", "value": "graphql_endpoint"},
+    ]
+
+    next_steps = planner.self_correct(
+        step=step,
+        result=result,
+        observations=observations,
+        profile="normal",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="graphql auth",
+        force=True,
+    )
+
+    http_urls = [
+        item["params"].get("url")
+        for item in next_steps
+        if item["tool"] == "http_request" and isinstance(item.get("params"), dict)
+    ]
+    assert "http://example.com/assets/logo.png" not in http_urls
+    assert "http://example.com/login" in http_urls
+    assert "http://example.com/graphql" in http_urls
+
+
+def test_http_request_self_correct_schedules_browser_only_when_needed():
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}}
+    result = {"exit_code": 0}
+
+    without_dynamic_hints = planner.self_correct(
+        step=step,
+        result=result,
+        observations=[{"type": "endpoint", "value": "http://example.com/docs"}],
+        profile="normal",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="",
+    )
+    with_auth_form = planner.self_correct(
+        step=step,
+        result=result,
+        observations=[
+            {"type": "endpoint", "value": "http://example.com/login"},
+            {
+                "type": "form",
+                "value": "{\"action\": \"http://example.com/login\", \"method\": \"POST\", \"fields\": [\"username\", \"password\"], \"source_url\": \"http://example.com/login\"}",
+            },
+        ],
+        profile="normal",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="",
+    )
+
+    assert all(item["tool"] != "browser_visit" for item in without_dynamic_hints)
+    assert any(item["tool"] == "browser_visit" for item in with_auth_form)

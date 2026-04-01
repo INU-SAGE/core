@@ -7,6 +7,7 @@ from sage.app.tui import _clamp_chat_scroll
 from sage.app.tui import _classify_target
 from sage.app.tui import _contains_hangul
 from sage.app.tui import _live_summary_title
+from sage.app.tui import _finding_lines
 from sage.app.tui import _short_target
 from sage.app.tui import _summarize_planner_rationale
 
@@ -26,6 +27,16 @@ def test_classify_target_resolves_local_file(tmp_path: Path):
 
     assert kind == "file"
     assert target == sample.resolve().as_uri()
+
+
+def test_classify_target_resolves_local_repo(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    kind, target = _classify_target(str(repo))
+
+    assert kind == "repo"
+    assert target == str(repo.resolve())
 
 
 def test_artifact_key_uses_full_target_identity():
@@ -77,3 +88,45 @@ def test_live_summary_title_changes_while_running():
 
 def test_short_target_reduces_url_to_host_and_path():
     assert _short_target("http://localhost:5001/login?next=/") == "localhost:5001/login?next=/"
+
+
+def test_finding_lines_show_repo_buckets():
+    nodes = {
+        "repo:/tmp/repo": {"type": "repo", "confidence": 0.95},
+        "language:python:3": {"type": "language", "confidence": 0.8},
+        "risky_symbol:login_user": {"type": "risky_symbol", "confidence": 0.84},
+        "symbol:function:login_user@a.py:10": {"type": "symbol_match", "confidence": 0.85},
+        "code_snippet:a.py:10": {"type": "code_snippet", "confidence": 0.7},
+    }
+
+    lines = _finding_lines(nodes, width=80, height=20)
+    text = "\n".join(lines)
+
+    assert "[repo]" in text
+    assert "[language]" in text
+    assert "[risky]" in text
+    assert "[symbol]" in text
+    assert "[code]" in text
+
+
+def test_finding_lines_show_web_buckets():
+    nodes = {
+        "endpoint:http://example.com/login": {"type": "endpoint", "confidence": 0.8},
+        "parameter:q": {"type": "parameter", "confidence": 0.8},
+        "form:search": {"type": "form", "confidence": 0.85},
+        "auth_surface:http://example.com/login": {"type": "auth_surface", "confidence": 0.82},
+        "api_finding:graphql": {"type": "api_finding", "confidence": 0.8},
+        "security_control:csrf_token_present": {"type": "security_control", "confidence": 0.72},
+        "reflection:<sage>": {"type": "reflection", "confidence": 0.85},
+    }
+
+    lines = _finding_lines(nodes, width=80, height=24)
+    text = "\n".join(lines)
+
+    assert "[endpoint]" in text
+    assert "[parameter]" in text
+    assert "[form]" in text
+    assert "[auth]" in text
+    assert "[api]" in text
+    assert "[control]" in text
+    assert "[reflection]" in text

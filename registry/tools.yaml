@@ -20,6 +20,8 @@ registries:
 categories:
   recon:
     description: "Asset discovery and surface mapping"
+  code:
+    description: "Repository indexing and code-aware lookups"
   web:
     description: "Web app vulnerability tests"
   api:
@@ -38,6 +40,52 @@ wordlists:
     local_path: ".tools/wordlists/common.txt"
 
 tools:
+  repo_index:
+    category: code
+    summary: "Index a local repository and extract basic source metadata"
+    install:
+      method: system
+      bin: "python3"
+    runners:
+      builtin_code:
+        kind: "repo_index"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "repo"
+        field: "path"
+        confidence: 0.95
+      - type: "source_file_count"
+        field: "count"
+        confidence: 0.9
+      - type: "language"
+        field: "language"
+        confidence: 0.8
+      - type: "symbol"
+        field: "symbol"
+        confidence: 0.72
+
+  symbol_search:
+    category: code
+    summary: "Search indexed repository symbols and return nearby code snippets"
+    install:
+      method: system
+      bin: "python3"
+    runners:
+      builtin_code:
+        kind: "symbol_search"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "symbol_match"
+        field: "symbol"
+        confidence: 0.85
+      - type: "code_snippet"
+        field: "snippet"
+        confidence: 0.7
+
   agent_shell:
     category: agent
     summary: "Execute an LLM-proposed shell command"

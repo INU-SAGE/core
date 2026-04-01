@@ -10,6 +10,7 @@ from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
 from sage.registry.loader import load_tools_manifest
 from sage.registry.loader import load_scenarios_manifest
+from sage.targets import detect_target_spec
 
 
 @dataclass
@@ -275,8 +276,6 @@ class AdaptivePlannerSelfCorrection:
                             host_target=host_target,
                             web_target=web_target,
                         )
-                    rendered_step["planner_source"] = "llm"
-                    rendered_step["planner_rationale"] = llm_rationale_text
                     normalized.append(rendered_step)
                 elif request_tool == "browser_visit":
                     rendered_step = self._render_browser_visit_step(
@@ -285,8 +284,6 @@ class AdaptivePlannerSelfCorrection:
                             host_target=host_target,
                             web_target=web_target,
                         )
-                    rendered_step["planner_source"] = "llm"
-                    rendered_step["planner_rationale"] = llm_rationale_text
                     normalized.append(rendered_step)
                 else:
                     rendered_step = self._render_http_request_step(
@@ -295,8 +292,6 @@ class AdaptivePlannerSelfCorrection:
                             host_target=host_target,
                             web_target=web_target,
                         )
-                    rendered_step["planner_source"] = "llm"
-                    rendered_step["planner_rationale"] = llm_rationale_text
                     normalized.append(rendered_step)
                 temp_pending.add(request_tool)
                 continue
@@ -315,8 +310,6 @@ class AdaptivePlannerSelfCorrection:
                         host_target=host_target,
                         web_target=web_target,
                     )
-                rendered_step["planner_source"] = "llm"
-                rendered_step["planner_rationale"] = llm_rationale_text
                 normalized.append(rendered_step)
                 temp_pending.add(command_tool)
                 continue
@@ -330,8 +323,6 @@ class AdaptivePlannerSelfCorrection:
             params = item.get("params", {})
             params = params if isinstance(params, dict) else {}
             rendered_step = self._render_step(tool_name, step_target, params)
-            rendered_step["planner_source"] = "llm"
-            rendered_step["planner_rationale"] = llm_rationale_text
             normalized.append(rendered_step)
             temp_pending.add(tool_name)
         return normalized
@@ -349,6 +340,8 @@ class AdaptivePlannerSelfCorrection:
         instruction: str,
         force: bool,
     ) -> list[dict]:
+        if detect_target_spec(target).kind != "web":
+            return []
         if self._llm_usable is False:
             return []
 
@@ -417,6 +410,62 @@ class AdaptivePlannerSelfCorrection:
         _local = str(Path(__file__).resolve().parents[1] / ".tools" / "wordlists" / "common.txt")
         return _seclists if os.path.isfile(_seclists) else _local
 
+    @staticmethod
+    def _endpoint_priority(endpoint: str) -> tuple[int, int, str]:
+        lowered = (endpoint or "").lower()
+        score = 0
+        if any(token in lowered for token in ("login", "signin", "auth", "oauth", "session")):
+            score += 6
+        if any(token in lowered for token in ("graphql", "/api", "swagger", "openapi", "rpc")):
+            score += 5
+        if any(token in lowered for token in ("admin", "manage", "dashboard", "debug")):
+            score += 4
+        if any(token in lowered for token in ("upload", "import", "export", "callback", "redirect")):
+            score += 4
+        if any(token in lowered for token in ("search", "query", "filter", "id=")):
+            score += 3
+        if any(token in lowered for token in (".js", "/static/", "/assets/")):
+            score += 2
+        if lowered.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".css")):
+            score -= 3
+        return (-score, len(lowered), endpoint)
+
+    @staticmethod
+    def _should_schedule_browser(
+        observations: list[dict],
+        scan_mode: str,
+        tags: set[str],
+    ) -> bool:
+        if "browser" in tags:
+            return True
+        if scan_mode == "deep":
+            return True
+        obs_types = {str(item.get("type", "")) for item in observations}
+        if "form" in obs_types or "auth_surface" in obs_types:
+            return True
+        endpoints = [str(item.get("value", "")).lower() for item in observations if str(item.get("type", "")) == "endpoint"]
+        if any(value.endswith(".js") or "/login" in value or "/signin" in value for value in endpoints):
+            return True
+        return False
+
+    @staticmethod
+    def _repo_seed_queries() -> list[str]:
+        return [
+            "auth",
+            "login",
+            "jwt",
+            "session",
+            "token",
+            "password",
+            "secret",
+            "exec",
+            "subprocess",
+            "system",
+            "command",
+            "sql",
+            "deserialize",
+        ]
+
     def bootstrap_plan(
         self,
         target: str,
@@ -426,6 +475,34 @@ class AdaptivePlannerSelfCorrection:
         profile: str = "safe",
         force: bool = False,
     ) -> list[dict]:
+        target_spec = detect_target_spec(target)
+        if target_spec.kind == "repo":
+            repo_target = target_spec.normalized
+            scenario_key = (scenario or "default").strip().lower()
+            scenarios = load_scenarios_manifest().get("scenarios", {})
+            scenario_steps = scenarios.get(scenario_key, {}).get("steps", [])
+            if scenario_key in {"default", "auto", "adaptive"}:
+                plan = [{"tool": "repo_index", "target": repo_target, "params": {}, "time_based": True}]
+                for query in self._repo_seed_queries():
+                    plan.append(
+                        {
+                            "tool": "symbol_search",
+                            "target": repo_target,
+                            "params": {"query": query},
+                            "time_based": True,
+                        }
+                    )
+                return plan
+            if scenario_steps:
+                plan: list[dict] = []
+                for step in scenario_steps:
+                    tool = str(step.get("tool", "")).strip()
+                    params = step.get("params", {})
+                    params = params if isinstance(params, dict) else {}
+                    if tool:
+                        plan.append({"tool": tool, "target": repo_target, "params": params, "time_based": True})
+                if plan:
+                    return plan
         host, web_target, _ = self._normalize_targets(target)
         is_local = host in {"localhost", "127.0.0.1", "::1"}
         scenario_key = (scenario or "default").strip().lower()
@@ -525,6 +602,31 @@ class AdaptivePlannerSelfCorrection:
         completed = completed_tools or set()
         pending = pending_tools or set()
         observations = observations or []
+        step_target_spec = detect_target_spec(str(step.get("target", "")))
+        if step_target_spec.kind == "repo":
+            next_steps: list[dict] = []
+
+            def _push_repo(query: str) -> None:
+                signature = json.dumps({"tool": "symbol_search", "target": step_target_spec.normalized, "query": query}, sort_keys=True, ensure_ascii=True)
+                pending_signature = f"symbol_search:{signature}"
+                if pending_signature in pending:
+                    return
+                next_steps.append(
+                    {
+                        "tool": "symbol_search",
+                        "target": step_target_spec.normalized,
+                        "params": {"query": query},
+                        "time_based": True,
+                        "planner_source": "heuristic",
+                        "planner_rationale": f"repo follow-up after {tool} exit={exit_code}",
+                    }
+                )
+                pending.add(pending_signature)
+
+            if exit_code == 0 and tool == "repo_index":
+                for query in self._repo_seed_queries():
+                    _push_repo(query)
+            return next_steps
         host, web_target, _ = self._normalize_targets(str(step.get("target", "")))
         scan_mode = (scan_mode or "balanced").strip().lower()
         tags = self._instruction_tags(instruction)
@@ -535,14 +637,8 @@ class AdaptivePlannerSelfCorrection:
             return endpoint_host == host
 
         def _interesting_rank(endpoint: str) -> tuple[int, str]:
-            lowered = endpoint.lower()
-            high = any(token in lowered for token in ("login", "signin", "auth", "graphql", "api", "search", "query", "note", "sqli", "xss", "register"))
-            medium = any(token in lowered for token in ("admin", "write", "edit", "comment", "profile"))
-            if high:
-                return (0, endpoint)
-            if medium:
-                return (1, endpoint)
-            return (2, endpoint)
+            priority, _, raw = self._endpoint_priority(endpoint)
+            return (priority, raw)
 
         def _endpoint_followups(next_steps: list[dict], endpoints: list[str], limit: int = 5) -> None:
             same_origin = [endpoint for endpoint in endpoints if endpoint and _same_origin(endpoint)]
@@ -552,6 +648,9 @@ class AdaptivePlannerSelfCorrection:
                 if endpoint in seen:
                     continue
                 seen.add(endpoint)
+                lowered = endpoint.lower()
+                if lowered.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".css")):
+                    continue
                 deduped.append(endpoint)
             for endpoint in deduped[:limit]:
                 _push_http(
@@ -687,9 +786,10 @@ class AdaptivePlannerSelfCorrection:
                         continue
                 if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "katana", web_target)
-                    _push(next_steps, "ffuf", web_target)
-                _endpoint_followups(next_steps, endpoints, limit=4 if scan_mode == "quick" else 6)
-                if "browser" in tags or scan_mode == "deep":
+                    if any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
+                        _push(next_steps, "ffuf", web_target)
+                _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
+                if self._should_schedule_browser(observations, scan_mode, tags):
                     _push_browser(next_steps, web_target, {"path": "/"})
                 if "parameter" in obs_types and "xss" in tags:
                     _push(next_steps, "dalfox", web_target)
@@ -758,7 +858,7 @@ class AdaptivePlannerSelfCorrection:
                 endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "katana", web_target)
-                _endpoint_followups(next_steps, endpoints, limit=3 if scan_mode == "quick" else 5)
+                _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
                 if "form" in obs_types:
                     _push_form(
                         next_steps,
@@ -776,14 +876,14 @@ class AdaptivePlannerSelfCorrection:
             elif tool == "katana":
                 endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types:
-                    _endpoint_followups(next_steps, endpoints, limit=4 if scan_mode == "quick" else 6)
-                    if scan_mode in {"balanced", "deep"}:
+                    _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
+                    if scan_mode in {"balanced", "deep"} and any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
                         _push(next_steps, "ffuf", web_target)
                     _push(next_steps, "linkfinder", web_target)
             elif tool == "linkfinder":
                 endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types:
-                    _endpoint_followups(next_steps, endpoints, limit=3 if scan_mode == "quick" else 5)
+                    _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
                     if scan_mode != "quick" or "xss" in tags:
                         _push(next_steps, "dalfox", web_target)
                     if scan_mode == "deep":
@@ -791,7 +891,7 @@ class AdaptivePlannerSelfCorrection:
             elif tool == "ffuf":
                 endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types:
-                    _endpoint_followups(next_steps, endpoints, limit=3 if scan_mode == "quick" else 5)
+                    _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
                     if scan_mode != "quick" or "xss" in tags:
                         _push(next_steps, "dalfox", web_target)
                     if scan_mode == "deep":
@@ -807,6 +907,10 @@ class AdaptivePlannerSelfCorrection:
 
             if tool in {"httpx", "whatweb", "katana", "ffuf"}:
                 _push(next_steps, "testssl", host)
+            if llm_suggested and tool == "httpx":
+                return llm_suggested
+            if llm_suggested and tool == "http_request" and not observations:
+                return llm_suggested
             return _merge_steps(next_steps, llm_suggested)
 
         retry_count = self._retry_count.get(tool, 0)

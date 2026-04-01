@@ -18,6 +18,7 @@ from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
 from sage.reporting.report_html import build_html_report
 from sage.reporting.report_md import build_markdown_report
+from sage.targets import detect_target_spec
 from sage.utils.io import read_text
 from sage.utils.io import write_text
 
@@ -52,27 +53,24 @@ def _classify_target(raw_target: str) -> tuple[str, str]:
     if not value:
         raise ValueError("target is empty")
 
-    local_path = Path(value).expanduser()
-    if local_path.exists():
-        if not local_path.is_file():
-            raise ValueError("directory targets are not supported")
-        return "file", local_path.resolve().as_uri()
+    spec = detect_target_spec(value)
+    if spec.kind == "repo":
+        return "repo", spec.normalized
+    if spec.kind == "file":
+        return "file", Path(spec.normalized).as_uri()
+    if spec.kind == "web":
+        return "web", spec.normalized
 
     parsed = urlparse(value)
-    if parsed.scheme in {"http", "https"}:
-        return "web", value
-    if parsed.scheme == "file":
-        file_path = Path(parsed.path)
-        if not file_path.exists() or not file_path.is_file():
-            raise ValueError("file target does not exist")
-        return "file", file_path.resolve().as_uri()
     if "://" in value:
         raise ValueError(f"unsupported target scheme: {parsed.scheme or 'unknown'}")
+    raise ValueError("enter a local file path, local repository path, or an http/https target")
 
-    if any(token in value for token in (".", ":")) or value == "localhost":
-        return "web", f"http://{value}"
 
-    raise ValueError("enter a file path or an http/https target")
+def _scenario_for_target_kind(target_kind: str) -> str:
+    if target_kind == "repo":
+        return "repo_audit"
+    return "default"
 
 
 def _load_artifacts(target: str) -> dict:
@@ -234,11 +232,19 @@ def _finding_lines(nodes: dict, width: int, height: int) -> list[str]:
     if not nodes:
         return ["No findings yet."]
     grouped: dict[str, list[str]] = {
+        "repo": [],
+        "language": [],
+        "risky": [],
+        "symbol": [],
+        "code": [],
         "service": [],
         "endpoint": [],
+        "parameter": [],
         "form": [],
         "auth": [],
         "api": [],
+        "control": [],
+        "reflection": [],
         "vuln": [],
         "capability": [],
         "exposure": [],
@@ -246,12 +252,28 @@ def _finding_lines(nodes: dict, width: int, height: int) -> list[str]:
     }
     for key, node in nodes.items():
         obs_type = str(node.get("type", "other"))
-        if obs_type in {"form"}:
+        if obs_type in {"repo", "source_file_count"}:
+            bucket = "repo"
+        elif obs_type in {"language"}:
+            bucket = "language"
+        elif obs_type in {"risky_symbol"}:
+            bucket = "risky"
+        elif obs_type in {"symbol", "symbol_match"}:
+            bucket = "symbol"
+        elif obs_type in {"code_snippet"}:
+            bucket = "code"
+        elif obs_type in {"parameter"}:
+            bucket = "parameter"
+        elif obs_type in {"form"}:
             bucket = "form"
         elif obs_type in {"auth_surface", "auth_signal"}:
             bucket = "auth"
         elif obs_type in {"api_finding"}:
             bucket = "api"
+        elif obs_type in {"security_control"}:
+            bucket = "control"
+        elif obs_type in {"reflection"}:
+            bucket = "reflection"
         elif obs_type in grouped:
             bucket = obs_type
         else:
@@ -259,12 +281,21 @@ def _finding_lines(nodes: dict, width: int, height: int) -> list[str]:
         grouped[bucket].append(f"{key} c={node.get('confidence', 0)}")
 
     lines: list[str] = []
-    for bucket in ["service", "endpoint", "form", "auth", "api", "vuln", "capability", "exposure", "other"]:
+    for bucket in ["repo", "language", "risky", "symbol", "code", "service", "endpoint", "parameter", "form", "auth", "api", "control", "reflection", "vuln", "capability", "exposure", "other"]:
         values = grouped[bucket]
         if not values:
             continue
         lines.append(f"[{bucket}]")
-        lines.extend(values[:3])
+        if bucket == "code":
+            lines.extend(values[:2])
+        elif bucket == "risky":
+            lines.extend(values[:5])
+        elif bucket in {"endpoint", "parameter", "form", "auth", "api", "control", "reflection"}:
+            lines.extend(values[:4])
+        elif bucket == "symbol":
+            lines.extend(values[:5])
+        else:
+            lines.extend(values[:3])
     return _render_lines("\n".join(lines), width, height)
 
 
@@ -475,11 +506,12 @@ def _run_scan(target: str, target_kind: str) -> dict[str, str]:
         return _write_local_file_artifacts(target)
 
     orchestrator = SAGECoreOrchestrator(profile="safe")
+    scenario = _scenario_for_target_kind(target_kind)
     run_result = orchestrator.run(
         target=target,
         force=False,
         resume=False,
-        scenario="default",
+        scenario=scenario,
         scope_allowlist=[],
         scan_mode="balanced",
         instruction="",
@@ -526,7 +558,7 @@ def run_tui(target: str = "") -> None:
             "chat_history": [],
             "chat_scroll": 0,
             "active_target": "",
-            "message": "Enter a local file path or an http/https target, then press Enter.",
+            "message": "Enter a local file path, local repository path, or an http/https target, then press Enter.",
             "focus": "target",
             "running": False,
             "chat_running": False,
@@ -555,7 +587,8 @@ def run_tui(target: str = "") -> None:
             state["input"] = normalized_target
             state["active_target"] = normalized_target
             state["running"] = True
-            state["message"] = f"Scanning {normalized_target} ..."
+            scenario = _scenario_for_target_kind(target_kind)
+            state["message"] = f"Scanning {normalized_target} ({scenario}) ..."
 
             def _worker():
                 try:

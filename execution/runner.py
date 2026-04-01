@@ -10,6 +10,7 @@ from sage.execution.local_runner import LocalRunner
 from sage.execution.container_runner import ContainerRunner
 from sage.execution.http_runner import HTTPRunner
 from sage.execution.browser_runner import BrowserRunner
+from sage.execution.code_runner import CodeRunner
 from sage.execution.remote_runner import RemoteRunner
 from sage.utils.io import read_text, write_text
 
@@ -18,6 +19,7 @@ from sage.utils.io import read_text, write_text
 class ExecutionRuntime:
     http: HTTPRunner = HTTPRunner()
     browser: BrowserRunner = BrowserRunner()
+    code: CodeRunner = CodeRunner()
     local: LocalRunner = LocalRunner()
     container: ContainerRunner = ContainerRunner()
     remote: RemoteRunner = RemoteRunner()
@@ -103,6 +105,8 @@ class ExecutionRuntime:
                 result = self.http.run(step, tool)
             elif runner_name == "builtin_browser":
                 result = self.browser.run(step, tool)
+            elif runner_name == "builtin_code":
+                result = self.code.run(step, tool)
             elif runner_name == "local":
                 result = self.local.run(step, tool)
             elif runner_name == "container":
