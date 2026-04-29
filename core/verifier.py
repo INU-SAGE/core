@@ -50,6 +50,25 @@ class VerificationJudge:
         ]
 
     @staticmethod
+    def _normalize_verification_result(result: dict[str, Any]) -> dict[str, Any]:
+        normalized = dict(result or {})
+        reason = str(normalized.get("reason", "")).strip()
+        if not reason:
+            strengths = normalized.get("strengths")
+            risks = normalized.get("risks")
+            if isinstance(strengths, list) and strengths:
+                reason = str(strengths[0]).strip()
+            elif isinstance(risks, list) and risks:
+                reason = str(risks[0]).strip()
+            else:
+                verdict = str(normalized.get("verdict", "")).strip()
+                if verdict in {"pass", "fail"} and normalized.get("final_score") is not None:
+                    reason = f"Model returned {verdict} with score {normalized.get('final_score')}."
+        if reason:
+            normalized["reason"] = reason
+        return normalized
+
+    @staticmethod
     def _is_valid_verification_result(result: dict[str, Any]) -> bool:
         if not isinstance(result, dict):
             return False
@@ -275,7 +294,9 @@ class VerificationJudge:
                     evidence=evidence,
                     kg=kg,
                 )
-                llm_result = self.llm.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                llm_result = self._normalize_verification_result(
+                    self.llm.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                )
                 if not self._is_valid_verification_result(llm_result):
                     raise LLMClientError("invalid verification schema from llm")
                 llm_result["judge_mode"] = "llm"
@@ -308,7 +329,9 @@ class VerificationJudge:
                         kg=kg,
                         prior_stages=stages,
                     )
-                llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                llm_result = self._normalize_verification_result(
+                    client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                )
                 if not self._is_valid_verification_result(llm_result):
                     raise LLMClientError(f"invalid verification schema from {env_prefix}")
                 stages.append(

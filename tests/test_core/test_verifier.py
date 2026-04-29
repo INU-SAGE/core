@@ -22,6 +22,14 @@ class _InvalidStubLLM:
         }
 
 
+class _LooseStubLLM:
+    def generate_json(self, system_prompt: str, user_prompt: str):
+        return {
+            "verdict": "pass",
+            "final_score": 77,
+        }
+
+
 class _StageStubLLM:
     def __init__(self, name: str, fail: bool = False):
         self.name = name
@@ -85,6 +93,27 @@ def test_verifier_falls_back_when_llm_schema_is_invalid():
     assert result["judge_mode"] == "heuristic"
     assert result["final_score"] >= 0
     assert "invalid verification schema" in result["llm_error"]
+
+
+def test_verifier_accepts_minimal_llm_result_and_synthesizes_reason():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "httpx", "target": "http://example.com", "params": {}},
+        result={"runner": "local", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{"type": "service", "value": "nginx", "confidence": 0.75}],
+    )
+    judge = VerificationJudge(llm=_LooseStubLLM())
+    result = judge.evaluate(
+        target="example.com",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "llm"
+    assert result["final_score"] == 77
+    assert result["reason"]
 
 
 def test_verifier_runs_multi_stage_pipeline(monkeypatch):
