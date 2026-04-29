@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,55 @@ from sage.utils.io import write_text
 @dataclass
 class VerificationJudge:
     llm: LLMClient | None = None
+
+    @staticmethod
+    def _role_configured(prefix: str) -> bool:
+        keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC"]
+        return any(f"{prefix}_{key}" in os.environ for key in keys)
+
+    def _verification_stages(self) -> list[tuple[str, str, str]]:
+        configured = [
+            (
+                "triage",
+                "SAGE_REVIEW_PRIMARY_LLM",
+                "Perform the first-pass review. Focus on whether the evidence suggests a real issue worth deeper validation.",
+            ),
+            (
+                "peer_review",
+                "SAGE_REVIEW_SECONDARY_LLM",
+                "Perform the second-pass review. Challenge weak assumptions from prior stages and judge whether the issue still looks valid.",
+            ),
+            (
+                "poc_review",
+                "SAGE_POC_LLM",
+                "Perform the final review. Decide whether the available evidence would support a defensible PoC and final verification outcome.",
+            ),
+        ]
+        if any(self._role_configured(prefix) for _, prefix, _ in configured):
+            return configured
+        return [
+            (
+                "verification",
+                "SAGE_VERIFY_LLM",
+                "Perform the overall semantic verification for this run.",
+            )
+        ]
+
+    @staticmethod
+    def _is_mcp_audit(report_md: str, evidence: EvidenceStore) -> bool:
+        if "# SAGE MCP Audit" in report_md:
+            return True
+        return any(item.get("step", {}).get("tool") == "mcp_probe" for item in evidence.to_list())
+
+    @staticmethod
+    def _mcp_focus_signals(kg: KnowledgeGraph) -> dict[str, list[str]]:
+        nodes = list((kg.nodes or {}).keys())
+        return {
+            "exposures": sorted(value.split("exposure:", 1)[1] for value in nodes if value.startswith("exposure:"))[:20],
+            "tools": sorted(value.split("capability:tool:", 1)[1] for value in nodes if value.startswith("capability:tool:"))[:20],
+            "methods": sorted(value.split("mcp_method:", 1)[1] for value in nodes if value.startswith("mcp_method:"))[:20],
+            "services": sorted(value.split("service:", 1)[1] for value in nodes if value.startswith("service:"))[:20],
+        }
 
     def _heuristic_score(self, report_md: str, evidence: EvidenceStore) -> dict[str, Any]:
         items = evidence.to_list()
@@ -58,11 +108,17 @@ class VerificationJudge:
         }
 
     def _build_prompts(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> tuple[str, str]:
+        is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
             "Return only JSON with keys: verdict, final_score, dimension_scores, strengths, risks, next_actions. "
             "dimension_scores must include run_health, evidence_quality, report_quality, autonomy with integer 0-100."
         )
+        if is_mcp_audit:
+            system_prompt += (
+                " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
+                "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
+            )
         compact_evidence = [
             {
                 "evidence_id": item.get("evidence_id"),
@@ -77,10 +133,72 @@ class VerificationJudge:
             {
                 "target": target,
                 "profile": profile,
+                "audit_kind": "mcp_audit" if is_mcp_audit else "general",
                 "report_excerpt": report_md[:4000],
                 "kg_node_count": len(kg.nodes),
                 "evidence": compact_evidence,
                 "claims_count": len(evidence.claims_list()),
+                "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
+                "scoring_policy": {
+                    "pass_threshold": 70,
+                    "weights": {
+                        "run_health": 0.4,
+                        "evidence_quality": 0.25,
+                        "report_quality": 0.2,
+                        "autonomy": 0.15,
+                    },
+                },
+            },
+            ensure_ascii=True,
+        )
+        return system_prompt, user_prompt
+
+    def _build_stage_prompts(
+        self,
+        stage_name: str,
+        stage_goal: str,
+        target: str,
+        profile: str,
+        report_md: str,
+        evidence: EvidenceStore,
+        kg: KnowledgeGraph,
+        prior_stages: list[dict[str, Any]],
+    ) -> tuple[str, str]:
+        is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
+        system_prompt = (
+            "You are a strict verification judge for a security orchestration run. "
+            f"Stage={stage_name}. {stage_goal} "
+            "Return only JSON with keys: verdict, final_score, dimension_scores, strengths, risks, next_actions, approved, needs_poc, poc_focus, rationale. "
+            "dimension_scores must include run_health, evidence_quality, report_quality, autonomy with integer 0-100."
+        )
+        if is_mcp_audit:
+            system_prompt += (
+                " The target is an MCP audit. Focus on MCP transport exposure, listed tool risk, remote content trust boundaries, "
+                "instruction-bearing tool output, and what exact follow-up PoC should be attempted next."
+            )
+        compact_evidence = [
+            {
+                "evidence_id": item.get("evidence_id"),
+                "tool": item.get("step", {}).get("tool"),
+                "runner": item.get("runner"),
+                "exit_code": item.get("exit_code"),
+                "observations": len(item.get("observations", [])),
+            }
+            for item in evidence.to_list()[:50]
+        ]
+        user_prompt = json.dumps(
+            {
+                "stage": stage_name,
+                "stage_goal": stage_goal,
+                "target": target,
+                "profile": profile,
+                "audit_kind": "mcp_audit" if is_mcp_audit else "general",
+                "report_excerpt": report_md[:4000],
+                "kg_node_count": len(kg.nodes),
+                "evidence": compact_evidence,
+                "claims_count": len(evidence.claims_list()),
+                "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
+                "prior_stages": prior_stages[-2:],
                 "scoring_policy": {
                     "pass_threshold": 70,
                     "weights": {
@@ -98,21 +216,78 @@ class VerificationJudge:
     def evaluate(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any]:
         baseline = self._heuristic_score(report_md=report_md, evidence=evidence)
 
-        client = self.llm or LLMClient()
-        try:
-            system_prompt, user_prompt = self._build_prompts(
-                target=target,
-                profile=profile,
-                report_md=report_md,
-                evidence=evidence,
-                kg=kg,
-            )
-            llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
-            llm_result["judge_mode"] = "llm"
-            return llm_result
-        except LLMClientError as exc:
-            baseline["llm_error"] = str(exc)
+        if self.llm is not None:
+            try:
+                system_prompt, user_prompt = self._build_prompts(
+                    target=target,
+                    profile=profile,
+                    report_md=report_md,
+                    evidence=evidence,
+                    kg=kg,
+                )
+                llm_result = self.llm.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                llm_result["judge_mode"] = "llm"
+                return llm_result
+            except LLMClientError as exc:
+                baseline["llm_error"] = str(exc)
+                return baseline
+
+        stages: list[dict[str, Any]] = []
+        last_success: dict[str, Any] | None = None
+        for stage_name, env_prefix, stage_goal in self._verification_stages():
+            client = LLMClient.from_env(env_prefix)
+            try:
+                if stage_name == "verification":
+                    system_prompt, user_prompt = self._build_prompts(
+                        target=target,
+                        profile=profile,
+                        report_md=report_md,
+                        evidence=evidence,
+                        kg=kg,
+                    )
+                else:
+                    system_prompt, user_prompt = self._build_stage_prompts(
+                        stage_name=stage_name,
+                        stage_goal=stage_goal,
+                        target=target,
+                        profile=profile,
+                        report_md=report_md,
+                        evidence=evidence,
+                        kg=kg,
+                        prior_stages=stages,
+                    )
+                llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                stages.append(
+                    {
+                        "stage": stage_name,
+                        "role": env_prefix,
+                        "status": "ok",
+                        "result": llm_result,
+                    }
+                )
+                last_success = llm_result
+            except LLMClientError as exc:
+                result = dict(last_success or baseline)
+                stages.append(
+                    {
+                        "stage": stage_name,
+                        "role": env_prefix,
+                        "status": "error",
+                        "error": str(exc),
+                    }
+                )
+                result["judge_mode"] = "llm_pipeline" if last_success else result.get("judge_mode", "heuristic")
+                result["verification_stages"] = stages
+                result["llm_error"] = str(exc)
+                return result
+
+        if last_success is None:
             return baseline
+
+        result = dict(last_success)
+        result["judge_mode"] = "llm_pipeline" if len(stages) > 1 else "llm"
+        result["verification_stages"] = stages
+        return result
 
     @staticmethod
     def write_outputs(target: str, result: dict[str, Any], project_root: Path) -> dict[str, str]:
@@ -135,6 +310,13 @@ class VerificationJudge:
         ]
         for key, value in (result.get("dimension_scores") or {}).items():
             lines.append(f"- {key}: {value}")
+        stages = result.get("verification_stages", []) or []
+        if stages:
+            lines.extend(["", "## Verification Stages"])
+            for item in stages:
+                lines.append(f"- {item.get('stage', '-')}: {item.get('status', '-')} ({item.get('role', '-')})")
+                if item.get("status") == "error" and item.get("error"):
+                    lines.append(f"- error: {item.get('error')}")
         lines.append("")
         lines.append("## Next Actions")
         for item in result.get("next_actions", []):

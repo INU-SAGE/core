@@ -7,8 +7,10 @@ import logging
 from pathlib import Path
 import textwrap
 import threading
+import unicodedata
 from urllib.parse import urlparse
 
+from sage.core.mcp_audit import MCPAuditRunner
 from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.verifier import VerificationJudge
 from sage.execution.browser_runner import BrowserRunner
@@ -18,6 +20,7 @@ from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
 from sage.reporting.report_html import build_html_report
 from sage.reporting.report_md import build_markdown_report
+from sage.targets import detect_mcp_endpoint
 from sage.targets import detect_target_spec
 from sage.utils.io import read_text
 from sage.utils.io import write_text
@@ -37,6 +40,22 @@ def _artifact_dir(target: str) -> Path:
 def _target_root_dir(target: str) -> Path:
     root = Path(__file__).resolve().parents[1]
     return root / "artifacts" / _artifact_key(target)
+
+
+def _select_artifact_dir(target: str) -> tuple[Path, str]:
+    target_root = _target_root_dir(target)
+    candidates = [
+        (target_root / "latest-mcp-audit", "mcp"),
+        (target_root / "latest", "default"),
+    ]
+    existing = []
+    for path, mode in candidates:
+        if path.exists() and any(path.iterdir()):
+            existing.append((path, mode))
+    if not existing:
+        return _artifact_dir(target), "default"
+    existing.sort(key=lambda item: item[0].stat().st_mtime, reverse=True)
+    return existing[0]
 
 
 def _load_json(path: Path, default):
@@ -73,18 +92,42 @@ def _scenario_for_target_kind(target_kind: str) -> str:
     return "default"
 
 
+def _looks_like_mcp_target(target: str) -> bool:
+    parsed = urlparse(str(target or "").strip())
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    path = (parsed.path or "").rstrip("/")
+    if path.endswith("/mcp") or path == "/mcp":
+        return True
+    return "mcp" in (parsed.path or "").lower()
+
+
+def _should_use_mcp_audit(target: str, target_kind: str) -> bool:
+    if target_kind != "web":
+        return False
+    detection = detect_mcp_endpoint(target, timeout_sec=2)
+    if detection.is_mcp:
+        return True
+    return _looks_like_mcp_target(target)
+
+
 def _load_artifacts(target: str) -> dict:
-    out_dir = _artifact_dir(target)
+    out_dir, artifact_mode = _select_artifact_dir(target)
     summary_path = out_dir / "runlog.summary.md"
     runlog_path = out_dir / "runlog.json"
     snapshot_path = out_dir / "snapshot.json"
     verification_path = out_dir / "verification.json"
+    report_path = out_dir / ("mcp_audit.md" if artifact_mode == "mcp" else "report.md")
+    summary_text = summary_path.read_text(encoding="utf-8") if summary_path.exists() else ""
+    if not summary_text:
+        summary_text = report_path.read_text(encoding="utf-8") if report_path.exists() else "No runlog summary found. Run a scan first."
 
     return {
-        "summary": summary_path.read_text(encoding="utf-8") if summary_path.exists() else "No runlog summary found. Run a scan first.",
+        "summary": summary_text,
         "runlog": _load_json(runlog_path, []),
         "snapshot": _load_json(snapshot_path, {}),
         "verification": _load_json(verification_path, {}),
+        "artifact_mode": artifact_mode,
     }
 
 
@@ -98,11 +141,60 @@ def _render_lines(text: str, width: int, limit: int) -> list[str]:
         return []
     rendered: list[str] = []
     for raw in text.splitlines() or [""]:
-        wrapped = textwrap.wrap(raw, width=width, replace_whitespace=False, drop_whitespace=False)
+        wrapped = _wrap_display_text(raw, width)
         rendered.extend(wrapped or [""])
         if len(rendered) >= limit:
             return rendered[:limit]
     return rendered[:limit]
+
+
+def _display_width(text: str) -> int:
+    total = 0
+    for ch in text:
+        if unicodedata.combining(ch):
+            continue
+        total += 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1
+    return total
+
+
+def _truncate_display_width(text: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    out: list[str] = []
+    used = 0
+    for ch in text:
+        ch_width = 0 if unicodedata.combining(ch) else (2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1)
+        if used + ch_width > width:
+            break
+        out.append(ch)
+        used += ch_width
+    return "".join(out)
+
+
+def _wrap_display_text(text: str, width: int) -> list[str]:
+    if width <= 1:
+        return [""]
+    if not text:
+        return [""]
+
+    wrapped: list[str] = []
+    remaining = text
+    while remaining:
+        if _display_width(remaining) <= width:
+            wrapped.append(remaining)
+            break
+        chunk = _truncate_display_width(remaining, width)
+        if not chunk:
+            break
+        split_at = chunk.rfind(" ")
+        if split_at > 0 and split_at >= len(chunk) // 2:
+            line = chunk[:split_at]
+            remaining = remaining[split_at + 1 :]
+        else:
+            line = chunk
+            remaining = remaining[len(chunk) :]
+        wrapped.append(line)
+    return wrapped or [""]
 
 
 def _render_box(stdscr, top: int, left: int, height: int, width: int, title: str, lines: list[str]) -> None:
@@ -115,7 +207,7 @@ def _render_box(stdscr, top: int, left: int, height: int, width: int, title: str
     body_height = height - 2
     body_width = width - 2
     for idx, line in enumerate(lines[:body_height]):
-        win.addnstr(1 + idx, 1, line, body_width)
+        win.addstr(1 + idx, 1, _truncate_display_width(line, body_width))
 
 
 def _render_chat_box(
@@ -141,7 +233,7 @@ def _render_chat_box(
             attr = curses.color_pair(2) | curses.A_BOLD
         elif line.startswith("You:"):
             attr = curses.color_pair(1) | curses.A_BOLD
-        win.addnstr(1 + idx, 1, line, body_width, attr)
+        win.addstr(1 + idx, 1, _truncate_display_width(line, body_width), attr)
 
 
 def _contains_hangul(text: str) -> bool:
@@ -184,7 +276,14 @@ def _short_target(value: str) -> str:
     return text
 
 
-def _status_lines(snapshot: dict, runlog: list[dict], verification: dict, width: int, height: int) -> list[str]:
+def _status_lines(
+    snapshot: dict,
+    runlog: list[dict],
+    verification: dict,
+    artifact_mode: str,
+    width: int,
+    height: int,
+) -> list[str]:
     status = snapshot.get("status", "idle")
     remaining = len(snapshot.get("remaining_plan", []) or [])
     tool_health = snapshot.get("tool_health", {}) or {}
@@ -192,6 +291,7 @@ def _status_lines(snapshot: dict, runlog: list[dict], verification: dict, width:
     score = verification.get("final_score", "-")
     lines = [
         f"status: {status}",
+        f"mode: {artifact_mode}",
         f"steps: {len(runlog)} total / {remaining} remaining",
         f"verification: score={score} mode={judge_mode}",
     ]
@@ -300,16 +400,17 @@ def _finding_lines(nodes: dict, width: int, height: int) -> list[str]:
 
 
 def _verification_lines(verification: dict, summary: str, width: int, height: int) -> list[str]:
-    if summary and summary.strip() and "runlog summary" in summary.lower():
-        lines = ["live: verification pending until run completes", ""]
-        lines.extend(summary.splitlines()[: max(0, height - 2)])
-        return _render_lines("\n".join(lines), width, height)
     if verification:
         lines = [
             f"verdict: {verification.get('verdict', '-')}",
             f"final_score: {verification.get('final_score', '-')}",
             f"judge_mode: {verification.get('judge_mode', '-')}",
         ]
+        stages = verification.get("verification_stages", []) or []
+        if stages:
+            lines.append(f"stages: {len(stages)}")
+            for item in stages[:3]:
+                lines.append(f"{item.get('stage', '-')}: {item.get('status', '-')}")
         llm_error = str(verification.get("llm_error", "") or "").strip()
         if verification.get("judge_mode") == "heuristic":
             lines.append(f"llm: {'unavailable' if llm_error else 'not used'}")
@@ -321,6 +422,10 @@ def _verification_lines(verification: dict, summary: str, width: int, height: in
         if next_actions:
             lines.append("next:")
             lines.extend(f"- {item}" for item in next_actions[:3])
+        return _render_lines("\n".join(lines), width, height)
+    if summary and summary.strip() and "runlog summary" in summary.lower():
+        lines = ["live: verification pending until run completes", ""]
+        lines.extend(summary.splitlines()[: max(0, height - 2)])
         return _render_lines("\n".join(lines), width, height)
     return _render_lines(summary, width, height)
 
@@ -357,6 +462,9 @@ def _planner_lines(snapshot: dict, runlog: list[dict], width: int, height: int) 
         )
         if rationale:
             lines.append(f"why: {rationale}")
+        review_rationale = _summarize_planner_rationale(str(item.get("planner_review_rationale", "") or ""))
+        if review_rationale:
+            lines.append(f"review: {review_rationale}")
     remaining = snapshot.get("remaining_plan", []) or []
     if remaining:
         lines.append("pending:")
@@ -367,6 +475,9 @@ def _planner_lines(snapshot: dict, runlog: list[dict], width: int, height: int) 
             rationale = _summarize_planner_rationale(str(step.get("planner_rationale", "") or ""))
             if rationale:
                 lines.append(f"  {rationale}")
+            review_rationale = _summarize_planner_rationale(str(step.get("planner_review_rationale", "") or ""))
+            if review_rationale:
+                lines.append(f"  review: {review_rationale}")
     if not lines:
         lines.append("No planner trace yet.")
     return _render_lines("\n".join(lines), width, height)
@@ -501,9 +612,47 @@ def _write_local_file_artifacts(target: str) -> dict[str, str]:
     }
 
 
-def _run_scan(target: str, target_kind: str) -> dict[str, str]:
+def _run_scan(target: str, target_kind: str, use_mcp_audit: bool = False) -> dict[str, str]:
     if target_kind == "file":
         return _write_local_file_artifacts(target)
+    if target_kind == "web" and use_mcp_audit:
+        runner = MCPAuditRunner(profile="safe")
+        audit_result = runner.run(target=target, instruction="mcp audit from tui")
+        verification = VerificationJudge().evaluate(
+            target=target,
+            profile="safe",
+            report_md=audit_result.get("report_md", ""),
+            evidence=runner.evidence,
+            kg=runner.kg,
+        )
+        verification_paths = VerificationJudge.write_outputs_to_dir(
+            target=target,
+            result=verification,
+            out_dir=Path(audit_result.get("output_dir", "")),
+        )
+        latest_files = [
+            "mcp_audit.md",
+            "mcp_evidence.json",
+            "runlog.json",
+            "runlog.summary.md",
+            "snapshot.json",
+        ]
+        for path_str in verification_paths.values():
+            src = Path(path_str)
+            if src.exists():
+                latest_files.append(src.name)
+        MCPAuditRunner.sync_latest_artifacts(
+            target_root=Path(audit_result.get("target_root", ".")),
+            out_dir=Path(audit_result.get("output_dir", ".")),
+            file_names=latest_files,
+        )
+        return {
+            "report_md": audit_result.get("report_md_path", ""),
+            "runlog": audit_result.get("runlog_path", ""),
+            "snapshot": audit_result.get("snapshot_path", ""),
+            "verification_json": verification_paths["json"],
+            "verification_md": verification_paths["markdown"],
+        }
 
     orchestrator = SAGECoreOrchestrator(profile="safe")
     scenario = _scenario_for_target_kind(target_kind)
@@ -559,6 +708,7 @@ def run_tui(target: str = "") -> None:
             "chat_scroll": 0,
             "active_target": "",
             "message": "Enter a local file path, local repository path, or an http/https target, then press Enter.",
+            "scan_message": "",
             "focus": "target",
             "running": False,
             "chat_running": False,
@@ -571,8 +721,10 @@ def run_tui(target: str = "") -> None:
                 state["input"] = normalized
                 state["active_target"] = normalized
                 state["message"] = "Loaded target artifacts."
+                state["scan_message"] = "Loaded target artifacts."
             except ValueError:
                 state["message"] = "Initial target is invalid. Edit the input and press Enter."
+                state["scan_message"] = ""
 
         def _start_scan() -> None:
             if state["running"]:
@@ -584,23 +736,29 @@ def run_tui(target: str = "") -> None:
                 state["message"] = str(exc)
                 return
 
+            use_mcp_audit = _should_use_mcp_audit(normalized_target, target_kind)
+
             state["input"] = normalized_target
             state["active_target"] = normalized_target
             state["running"] = True
             scenario = _scenario_for_target_kind(target_kind)
-            state["message"] = f"Scanning {normalized_target} ({scenario}) ..."
+            mode_label = "mcp-audit" if use_mcp_audit else scenario
+            state["scan_message"] = f"Scanning {normalized_target} ({mode_label}) ..."
+            state["message"] = state["scan_message"]
 
             def _worker():
                 try:
                     previous_disable = logging.root.manager.disable
                     logging.disable(logging.CRITICAL)
                     try:
-                        _run_scan(target=normalized_target, target_kind=target_kind)
+                        _run_scan(target=normalized_target, target_kind=target_kind, use_mcp_audit=use_mcp_audit)
                     finally:
                         logging.disable(previous_disable)
-                    state["message"] = f"Completed: {normalized_target}"
+                    state["scan_message"] = f"Completed: {normalized_target}"
+                    state["message"] = state["scan_message"]
                 except Exception as exc:
-                    state["message"] = f"Scan failed: {exc}"
+                    state["scan_message"] = f"Scan failed: {exc}"
+                    state["message"] = state["scan_message"]
                 finally:
                     state["running"] = False
 
@@ -631,7 +789,7 @@ def run_tui(target: str = "") -> None:
 
             def _worker():
                 try:
-                    client = LLMClient()
+                    client = LLMClient.from_env("SAGE_CHAT_LLM")
                     reply = client.generate_text(
                         system_prompt=(
                             "You are the interactive assistant inside the SAGE TUI. "
@@ -660,11 +818,11 @@ def run_tui(target: str = "") -> None:
                     )
                     state["chat_history"].append({"role": "assistant", "content": reply})
                     state["chat_scroll"] = 10**9
-                    state["message"] = "LLM reply received."
+                    state["message"] = f"{state['scan_message'] or 'No active scan.'} | LLM reply received."
                 except LLMClientError as exc:
                     state["chat_history"].append({"role": "assistant", "content": f"LLM unavailable: {exc}"})
                     state["chat_scroll"] = 10**9
-                    state["message"] = "LLM chat failed."
+                    state["message"] = f"{state['scan_message'] or 'No active scan.'} | LLM chat failed."
                 finally:
                     state["chat_running"] = False
 
@@ -683,6 +841,7 @@ def run_tui(target: str = "") -> None:
             runlog = artifacts["runlog"]
             snapshot = artifacts["snapshot"]
             verification = artifacts["verification"]
+            artifact_mode = artifacts.get("artifact_mode", "default")
             if snapshot.get("status") == "running":
                 verification = {}
             nodes, edges = _load_snapshot_graph(snapshot)
@@ -734,7 +893,7 @@ def run_tui(target: str = "") -> None:
 
             _render_box(
                 stdscr, 4, 0, top_h, left_w, "Status",
-                _status_lines(snapshot, runlog, verification, left_w - 2, top_h - 2),
+                _status_lines(snapshot, runlog, verification, artifact_mode, left_w - 2, top_h - 2),
             )
             _render_box(
                 stdscr, 4, left_w, top_h, right_w, _live_summary_title(snapshot, verification),
@@ -772,6 +931,8 @@ def run_tui(target: str = "") -> None:
                 key = stdscr.get_wch()
             except curses.error:
                 continue
+            except KeyboardInterrupt:
+                break
             if key == curses.KEY_RESIZE:
                 continue
             if key in ("q", "Q"):
@@ -826,4 +987,7 @@ def run_tui(target: str = "") -> None:
             field = "input" if state["focus"] == "target" else "chat_input"
             state[field] = _append_input(state[field], key)
 
-    curses.wrapper(_draw)
+    try:
+        curses.wrapper(_draw)
+    except KeyboardInterrupt:
+        return None

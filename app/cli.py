@@ -4,12 +4,30 @@ import sys
 from pathlib import Path
 
 from sage.core.orchestrator import SAGECoreOrchestrator
+from sage.core.mcp_audit import MCPAuditRunner
 from sage.core.verifier import VerificationJudge
 from sage.app.installer import install_all, check_all
 from sage.app.tui import run_tui
 from sage.llm.client import LLMClient, LLMClientError
 from sage.registry.loader import load_tools_manifest
 from sage.utils.logger import get_logger
+
+
+def _warmup_local_llms() -> None:
+    roles = [
+        ("SAGE_PLANNER_LLM", "SAGE_LLM"),
+        ("SAGE_PLANNER_SECONDARY_LLM", "SAGE_LLM"),
+        ("SAGE_CHAT_LLM", "SAGE_LLM"),
+        ("SAGE_VERIFY_LLM", "SAGE_LLM"),
+        ("SAGE_REVIEW_PRIMARY_LLM", "SAGE_VERIFY_LLM"),
+        ("SAGE_REVIEW_SECONDARY_LLM", "SAGE_VERIFY_LLM"),
+        ("SAGE_POC_LLM", "SAGE_VERIFY_LLM"),
+    ]
+    for prefix, fallback in roles:
+        try:
+            LLMClient.warmup_from_env(prefix=prefix, fallback_prefix=fallback)
+        except Exception:
+            continue
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -37,6 +55,13 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     verify_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
 
+    mcp_p = sub.add_parser("mcp-audit", help="run dedicated MCP audit workflow")
+    mcp_p.add_argument("target", help="HTTP MCP endpoint target")
+    mcp_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
+    mcp_p.add_argument("--instruction", default="mcp audit", help="operator instruction to steer MCP audit")
+    mcp_p.add_argument("--max-steps", type=int, default=8, help="maximum MCP audit steps")
+    mcp_p.add_argument("--min-score", type=int, default=70, help="minimum score threshold")
+
     sub.add_parser("tools", help="list registered tools")
 
     install_p = sub.add_parser("install", help="install tools defined in tools.yaml")
@@ -55,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     log = get_logger(__name__)
 
     if args.command is None:
+        _warmup_local_llms()
         run_tui()
         return 0
 
@@ -108,6 +134,63 @@ def main(argv: list[str] | None = None) -> int:
         score = int(verification.get("final_score", 0))
         return 0 if score >= args.min_score else 2
 
+    if args.command == "mcp-audit":
+        runner = MCPAuditRunner(profile=args.profile, max_steps=args.max_steps)
+        log.info("starting mcp audit", extra={"target": args.target, "profile": args.profile})
+        audit_result = runner.run(
+            target=args.target,
+            instruction=args.instruction,
+            max_steps=args.max_steps,
+        )
+        judge = VerificationJudge()
+        verification = judge.evaluate(
+            target=args.target,
+            profile=args.profile,
+            report_md=audit_result.get("report_md", ""),
+            evidence=runner.evidence,
+            kg=runner.kg,
+        )
+        paths = judge.write_outputs_to_dir(
+            target=args.target,
+            result=verification,
+            out_dir=Path(audit_result.get("output_dir", ".")),
+        )
+        target_root = Path(audit_result.get("target_root", "."))
+        latest_files = [
+            "mcp_audit.md",
+            "mcp_evidence.json",
+            "runlog.json",
+            "runlog.summary.md",
+            "snapshot.json",
+        ]
+        for path_str in paths.values():
+            src = Path(path_str)
+            if src.exists():
+                latest_files.append(src.name)
+        MCPAuditRunner.sync_latest_artifacts(
+            target_root=target_root,
+            out_dir=Path(audit_result.get("output_dir", ".")),
+            file_names=latest_files,
+        )
+        print(
+            json.dumps(
+                {
+                    "audit": {
+                        "report_md_path": audit_result.get("report_md_path"),
+                        "evidence_json_path": audit_result.get("evidence_json_path"),
+                        "runlog_path": audit_result.get("runlog_path"),
+                        "steps_run": audit_result.get("steps_run"),
+                    },
+                    "verification": verification,
+                    "paths": paths,
+                },
+                indent=2,
+                ensure_ascii=True,
+            )
+        )
+        score = int(verification.get("final_score", 0))
+        return 0 if score >= args.min_score else 2
+
     if args.command == "install":
         tools = args.tool or None
         results = install_all(tools=tools)
@@ -129,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "llm-check":
-        client = LLMClient()
+        client = LLMClient.from_env("SAGE_VERIFY_LLM")
         try:
             result = client.generate_json(
                 system_prompt=(
@@ -148,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     if args.command == "tui":
+        _warmup_local_llms()
         run_tui(target=args.target)
         return 0
 

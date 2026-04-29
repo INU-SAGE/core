@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import shlex
 import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 from urllib import error, request
 
 
@@ -14,15 +16,56 @@ class LLMClientError(RuntimeError):
     pass
 
 
+def _env_or_default(key: str, default: str) -> str:
+    value = os.environ.get(key)
+    return value if value is not None else default
+
+
 @dataclass
 class LLMClient:
-    base_url: str = field(default_factory=lambda: os.environ.get("SAGE_LLM_BASE_URL", "http://127.0.0.1:8000/v1"))
-    model: str = field(default_factory=lambda: os.environ.get("SAGE_LLM_MODEL", "qwen2.5-coder"))
-    api_key: str = field(default_factory=lambda: os.environ.get("SAGE_LLM_API_KEY", ""))
-    timeout_sec: int = field(default_factory=lambda: int(os.environ.get("SAGE_LLM_TIMEOUT_SEC", "60")))
-    provider: str = field(default_factory=lambda: os.environ.get("SAGE_LLM_PROVIDER", "auto"))
+    base_url: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_BASE_URL", "http://127.0.0.1:8000/v1"))
+    model: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_MODEL", "qwen2.5-coder"))
+    api_key: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_API_KEY", ""))
+    timeout_sec: int = field(default_factory=lambda: int(_env_or_default("SAGE_LLM_TIMEOUT_SEC", "60")))
+    provider: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_PROVIDER", "auto"))
     _resolved_config: tuple[str, str, str] | None = field(default=None, init=False, repr=False)
     _ollama_boot_attempted: bool = field(default=False, init=False, repr=False)
+
+    @staticmethod
+    def _is_local_base_url(base_url: str) -> bool:
+        try:
+            parsed = urlparse(base_url.strip())
+        except Exception:
+            return False
+        return (parsed.hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
+
+    @classmethod
+    def from_env(cls, prefix: str = "SAGE_LLM", fallback_prefix: str | None = "SAGE_LLM") -> "LLMClient":
+        def read(name: str, default: str) -> str:
+            scoped_key = f"{prefix}_{name}"
+            if scoped_key in os.environ:
+                return os.environ[scoped_key]
+            if fallback_prefix:
+                fallback_key = f"{fallback_prefix}_{name}"
+                if fallback_key in os.environ:
+                    return os.environ[fallback_key]
+            return default
+
+        return cls(
+            base_url=read("BASE_URL", "http://127.0.0.1:8000/v1"),
+            model=read("MODEL", "qwen2.5-coder"),
+            api_key=read("API_KEY", ""),
+            timeout_sec=int(read("TIMEOUT_SEC", "60")),
+            provider=read("PROVIDER", "auto"),
+        )
+
+    @classmethod
+    def warmup_from_env(cls, prefix: str = "SAGE_LLM", fallback_prefix: str | None = "SAGE_LLM") -> bool:
+        client = cls.from_env(prefix=prefix, fallback_prefix=fallback_prefix)
+        if not client._is_local_base_url(client.base_url):
+            return False
+        client._ensure_provider_running(prefix=prefix, fallback_prefix=fallback_prefix)
+        return True
 
     def _openai_chat_url(self, base_url: str | None = None) -> str:
         target = base_url or self.base_url
@@ -128,6 +171,42 @@ class LLMClient:
             seen.add(key)
             deduped.append(item)
         return deduped
+
+    @staticmethod
+    def _start_command_from_env(prefix: str, fallback_prefix: str | None = None) -> str:
+        scoped_key = f"{prefix}_START_CMD"
+        if scoped_key in os.environ:
+            return os.environ[scoped_key].strip()
+        if fallback_prefix:
+            fallback_key = f"{fallback_prefix}_START_CMD"
+            if fallback_key in os.environ:
+                return os.environ[fallback_key].strip()
+        return ""
+
+    def _ensure_provider_running(self, prefix: str = "SAGE_LLM", fallback_prefix: str | None = "SAGE_LLM") -> None:
+        provider = self._provider_kind()
+        if provider == "ollama":
+            self._ensure_ollama_running()
+            return
+        start_cmd = self._start_command_from_env(prefix=prefix, fallback_prefix=fallback_prefix)
+        if not start_cmd:
+            return
+        try:
+            self._resolve_openai_model(self.base_url, self.model)
+            return
+        except LLMClientError:
+            pass
+        try:
+            subprocess.Popen(
+                shlex.split(start_cmd),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            time.sleep(1.0)
+        except Exception:
+            return
 
     def _ensure_ollama_running(self) -> None:
         if self._ollama_boot_attempted:

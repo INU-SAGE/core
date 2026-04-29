@@ -104,7 +104,7 @@ class SAGECoreOrchestrator:
 
     @staticmethod
     def _is_multi_instance_tool(tool_name: str) -> bool:
-        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell"}
+        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe"}
 
     @staticmethod
     def _summarize_run_logs(run_logs: list[dict]) -> str:
@@ -277,12 +277,13 @@ class SAGECoreOrchestrator:
                     "runner": result.get("runner"),
                     "exit_code": result.get("exit_code"),
                     "observations": len(observations),
-                    "cached": bool(result.get("cached", False)),
-                    "rationale": rationale,
-                    "planner_source": step.get("planner_source", "bootstrap"),
-                    "planner_rationale": step.get("planner_rationale", ""),
-                }
-            )
+                        "cached": bool(result.get("cached", False)),
+                        "rationale": rationale,
+                        "planner_source": step.get("planner_source", "bootstrap"),
+                        "planner_rationale": step.get("planner_rationale", ""),
+                        "planner_review_rationale": step.get("planner_review_rationale", ""),
+                    }
+                )
             self.kg.apply_observations(observations)
             evidence_item = self.evidence.add(step, result, observations)
             claims = self._build_claims(step, evidence_item["evidence_id"], observations)

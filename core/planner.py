@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import os
 from typing import Any
 from urllib.parse import urlparse
 from string import Formatter
@@ -19,8 +20,10 @@ class AdaptivePlannerSelfCorrection:
     max_retries_per_tool: int = 1
     max_llm_steps: int = 3
     llm: LLMClient | None = None
+    secondary_llm: LLMClient | None = None
     _retry_count: dict[str, int] = field(default_factory=dict)
     _llm_usable: bool | None = None
+    _secondary_llm_usable: bool | None = None
 
     _fallback_tools: dict[str, list[str]] = field(
         default_factory=lambda: {
@@ -86,6 +89,41 @@ class AdaptivePlannerSelfCorrection:
         if tool_name == "ffuf":
             payload["params"] = {"wordlist": self._default_wordlist()}
         return payload
+
+    @staticmethod
+    def _mcp_payload(method: str, params: dict[str, Any] | None = None) -> str:
+        return json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": method,
+                "params": params or {},
+            },
+            ensure_ascii=True,
+        )
+
+    def _render_mcp_probe_step(
+        self,
+        target: str,
+        method: str = "initialize",
+        params: dict[str, Any] | None = None,
+    ) -> dict:
+        request_params = params
+        if method == "initialize" and request_params is None:
+            request_params = {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "sage", "version": "0.1"},
+            }
+        return {
+            "tool": "mcp_probe",
+            "target": target,
+            "params": {
+                "jsonrpc_method": method,
+                "payload": self._mcp_payload(method, request_params),
+            },
+            "time_based": True,
+        }
 
     @staticmethod
     def _render_command_template(command: str, context: dict[str, str]) -> str:
@@ -229,6 +267,9 @@ class AdaptivePlannerSelfCorrection:
         profile: str,
         force: bool,
         tools_manifest: dict,
+        planner_source: str = "agentic_primary",
+        planner_rationale: str = "",
+        planner_review_rationale: str = "",
     ) -> list[dict]:
         next_steps = llm_result.get("next_steps", [])
         if not isinstance(next_steps, list):
@@ -257,6 +298,32 @@ class AdaptivePlannerSelfCorrection:
             else:
                 step_target = web_target
 
+            if action == "mcp_call":
+                if "mcp_probe" not in manifest_tools:
+                    continue
+                method_name = ""
+                method_params: dict[str, Any] | None = None
+                if isinstance(request_payload, dict):
+                    method_name = str(request_payload.get("method", "")).strip()
+                    raw_params = request_payload.get("params", {})
+                    method_params = raw_params if isinstance(raw_params, dict) else {}
+                if not method_name:
+                    method_name = str(item.get("method", "")).strip()
+                if not method_name:
+                    continue
+                rendered_step = self._render_mcp_probe_step(
+                    target=step_target,
+                    method=method_name,
+                    params=method_params,
+                )
+                rendered_step["planner_source"] = planner_source
+                rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
+                if planner_review_rationale:
+                    rendered_step["planner_review_rationale"] = planner_review_rationale
+                normalized.append(rendered_step)
+                temp_pending.add(f"mcp_probe:{method_name}")
+                continue
+
             if action in {"http_request", "form_submit", "browser_visit"} or isinstance(request_payload, dict) and request_payload:
                 request_tool = "http_request"
                 if action == "form_submit":
@@ -276,7 +343,6 @@ class AdaptivePlannerSelfCorrection:
                             host_target=host_target,
                             web_target=web_target,
                         )
-                    normalized.append(rendered_step)
                 elif request_tool == "browser_visit":
                     rendered_step = self._render_browser_visit_step(
                             request_payload=request_payload if isinstance(request_payload, dict) else {},
@@ -284,7 +350,6 @@ class AdaptivePlannerSelfCorrection:
                             host_target=host_target,
                             web_target=web_target,
                         )
-                    normalized.append(rendered_step)
                 else:
                     rendered_step = self._render_http_request_step(
                             request_payload=request_payload if isinstance(request_payload, dict) else {},
@@ -292,7 +357,11 @@ class AdaptivePlannerSelfCorrection:
                             host_target=host_target,
                             web_target=web_target,
                         )
-                    normalized.append(rendered_step)
+                rendered_step["planner_source"] = planner_source
+                rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
+                if planner_review_rationale:
+                    rendered_step["planner_review_rationale"] = planner_review_rationale
+                normalized.append(rendered_step)
                 temp_pending.add(request_tool)
                 continue
 
@@ -310,6 +379,10 @@ class AdaptivePlannerSelfCorrection:
                         host_target=host_target,
                         web_target=web_target,
                     )
+                rendered_step["planner_source"] = planner_source
+                rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
+                if planner_review_rationale:
+                    rendered_step["planner_review_rationale"] = planner_review_rationale
                 normalized.append(rendered_step)
                 temp_pending.add(command_tool)
                 continue
@@ -323,9 +396,125 @@ class AdaptivePlannerSelfCorrection:
             params = item.get("params", {})
             params = params if isinstance(params, dict) else {}
             rendered_step = self._render_step(tool_name, step_target, params)
+            rendered_step["planner_source"] = planner_source
+            rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
+            if planner_review_rationale:
+                rendered_step["planner_review_rationale"] = planner_review_rationale
             normalized.append(rendered_step)
             temp_pending.add(tool_name)
         return normalized
+
+    @staticmethod
+    def _role_configured(prefix: str) -> bool:
+        keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC"]
+        return any(f"{prefix}_{key}" in os.environ for key in keys)
+
+    def _planner_clients(self) -> list[tuple[str, LLMClient]]:
+        primary = self.llm or LLMClient.from_env("SAGE_PLANNER_LLM")
+        clients: list[tuple[str, LLMClient]] = [("planner_primary", primary)]
+        if self.secondary_llm is not None:
+            clients.append(("planner_secondary", self.secondary_llm))
+        elif self._role_configured("SAGE_PLANNER_SECONDARY_LLM"):
+            clients.append(("planner_secondary", LLMClient.from_env("SAGE_PLANNER_SECONDARY_LLM", fallback_prefix="SAGE_LLM")))
+        return clients
+
+    def _review_llm_result(
+        self,
+        target: str,
+        current_step: dict,
+        observations: list[dict],
+        completed_tools: set[str],
+        pending_tools: set[str],
+        primary_result: dict[str, Any],
+        host_target: str,
+        web_target: str,
+        profile: str,
+        force: bool,
+        tools_manifest: dict,
+    ) -> list[dict]:
+        if self._secondary_llm_usable is False:
+            return self._normalize_llm_steps(
+                llm_result=primary_result,
+                host_target=host_target,
+                web_target=web_target,
+                completed_tools=completed_tools,
+                pending_tools=pending_tools,
+                profile=profile,
+                force=force,
+                tools_manifest=tools_manifest,
+                planner_source="agentic_primary",
+                planner_rationale=str(primary_result.get("rationale", "") or ""),
+            )
+
+        clients = self._planner_clients()
+        if len(clients) < 2:
+            return self._normalize_llm_steps(
+                llm_result=primary_result,
+                host_target=host_target,
+                web_target=web_target,
+                completed_tools=completed_tools,
+                pending_tools=pending_tools,
+                profile=profile,
+                force=force,
+                tools_manifest=tools_manifest,
+                planner_source="agentic_primary",
+                planner_rationale=str(primary_result.get("rationale", "") or ""),
+            )
+
+        review_client = clients[1][1]
+        review_prompt = (
+            "You are the second planner in a two-model security workflow. "
+            "Review the first planner's proposed steps, remove noisy or unsafe steps, and improve the plan if needed. "
+            "Return strict JSON with keys: rationale, next_steps. "
+            "Each step must follow the same schema as the first planner output."
+        )
+        review_user_prompt = {
+            "target": target,
+            "current_step": {
+                "tool": current_step.get("tool"),
+                "target": current_step.get("target"),
+            },
+            "observations": observations[:20],
+            "completed_tools": sorted(list(completed_tools)),
+            "pending_tools": sorted(list(pending_tools)),
+            "first_planner_output": primary_result,
+        }
+        try:
+            reviewed = review_client.generate_json(
+                system_prompt=review_prompt,
+                user_prompt=json.dumps(review_user_prompt, ensure_ascii=True),
+            )
+            self._secondary_llm_usable = True
+            normalized = self._normalize_llm_steps(
+                llm_result=reviewed,
+                host_target=host_target,
+                web_target=web_target,
+                completed_tools=completed_tools,
+                pending_tools=pending_tools,
+                profile=profile,
+                force=force,
+                tools_manifest=tools_manifest,
+                planner_source="agentic_dual",
+                planner_rationale=str(primary_result.get("rationale", "") or ""),
+                planner_review_rationale=str(reviewed.get("rationale", "") or ""),
+            )
+            if normalized:
+                return normalized
+        except LLMClientError:
+            self._secondary_llm_usable = False
+
+        return self._normalize_llm_steps(
+            llm_result=primary_result,
+            host_target=host_target,
+            web_target=web_target,
+            completed_tools=completed_tools,
+            pending_tools=pending_tools,
+            profile=profile,
+            force=force,
+            tools_manifest=tools_manifest,
+            planner_source="agentic_primary",
+            planner_rationale=str(primary_result.get("rationale", "") or ""),
+        )
 
     def _llm_agent_next_steps(
         self,
@@ -348,24 +537,28 @@ class AdaptivePlannerSelfCorrection:
         tools_manifest = load_tools_manifest()
         available_tools = sorted(list(tools_manifest.get("tools", {}).keys()))
         host_target, web_target, _ = self._normalize_targets(target)
-        client = self.llm or LLMClient()
+        client = self._planner_clients()[0][1]
 
         system_prompt = (
             "You are an autonomous security scan planner. "
             "Return strict JSON with keys: rationale, next_steps. "
             "next_steps must be a list of up to 3 items. "
-            "Each item must contain either tool, command, action=http_request, action=form_submit, or action=browser_visit. "
+            "Each item must contain either tool, command, action=http_request, action=form_submit, action=browser_visit, or action=mcp_call. "
             "tool items use keys: tool, target, params. "
             "command items use keys: command, target. "
             "http_request items use keys: action, target, request. "
             "form_submit items use keys: action, target, request, where request can contain source_url, action, form_index, method, and fields. "
             "browser_visit items use keys: action, target, request, where request can contain url or path and optional fill/click selectors. "
+            "mcp_call items use keys: action=mcp_call, target, request where request must contain method and optional params. "
             "request may contain method, path or url, params, data, json, headers. "
             "target must be one of: host, web, same, target. "
             "For command items, prefer concrete shell commands and you may use placeholders "
             "{host_target}, {web_target}, or {target}. "
-            "Prefer structured http_request actions for web interaction, keep noise low, and avoid destructive commands."
+            "Prefer structured http_request actions for web interaction, keep noise low, and avoid destructive commands. "
+            "When MCP observations are present, prefer mcp_call actions for initialize, tools/list, resources/list, prompts/list, "
+            "and safe read-only tools/call follow-ups over generic web crawling."
         )
+        mcp_observations = [item for item in observations[:30] if any(token in str(item.get("type", "")) for token in ("mcp",)) or str(item.get("type", "")) in {"capability", "exposure", "service"}]
         user_prompt = {
             "target": target,
             "profile": profile,
@@ -382,22 +575,95 @@ class AdaptivePlannerSelfCorrection:
             "completed_tools": sorted(list(completed_tools)),
             "pending_tools": sorted(list(pending_tools)),
             "available_tools": available_tools,
-            "available_actions": ["http_request", "form_submit", "browser_visit"],
+            "available_actions": ["http_request", "form_submit", "browser_visit", "mcp_call"],
+            "mcp_context": {
+                "observations": mcp_observations,
+                "tool_call_candidates": [
+                    str(item.get("value", ""))
+                    for item in observations[:30]
+                    if str(item.get("type", "")) == "service" and str(item.get("value", "")).startswith("tool_call_candidate:")
+                ],
+            },
         }
 
         try:
             llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=json.dumps(user_prompt, ensure_ascii=True))
             self._llm_usable = True
-            return self._normalize_llm_steps(
-                llm_result=llm_result,
-                host_target=host_target,
-                web_target=web_target,
+            return self._review_llm_result(
+                target=target,
+                current_step=step,
+                observations=observations,
                 completed_tools=completed_tools,
                 pending_tools=pending_tools,
+                primary_result=llm_result,
+                host_target=host_target,
+                web_target=web_target,
                 profile=profile,
                 force=force,
                 tools_manifest=tools_manifest,
             )
+        except LLMClientError:
+            self._llm_usable = False
+            return []
+
+    def _llm_repo_next_steps(
+        self,
+        target: str,
+        step: dict,
+        result: dict,
+        observations: list[dict],
+        completed_tools: set[str],
+        pending_tools: set[str],
+        profile: str,
+        instruction: str,
+        force: bool,
+    ) -> list[dict]:
+        if self._llm_usable is False:
+            return []
+        tools_manifest = load_tools_manifest()
+        available_tools = ["repo_index", "symbol_search", "agent_shell"]
+        client = self._planner_clients()[0][1]
+        system_prompt = (
+            "You are an autonomous repository security planner. "
+            "Return strict JSON with keys: rationale, next_steps. "
+            "next_steps must be a list of up to 3 items. "
+            "Each item must contain either tool or command. "
+            "Prefer repo_index, symbol_search, and precise read-only rg based commands. "
+            "Avoid destructive commands and keep noise low."
+        )
+        user_prompt = {
+            "target": target,
+            "profile": profile,
+            "instruction": instruction,
+            "current_step": {
+                "tool": step.get("tool"),
+                "target": step.get("target"),
+                "exit_code": result.get("exit_code"),
+            },
+            "observations": observations[:20],
+            "stdout": self._truncate_text(str(result.get("stdout", ""))),
+            "stderr": self._truncate_text(str(result.get("stderr", ""))),
+            "completed_tools": sorted(list(completed_tools)),
+            "pending_tools": sorted(list(pending_tools)),
+            "available_tools": available_tools,
+        }
+        try:
+            llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=json.dumps(user_prompt, ensure_ascii=True))
+            self._llm_usable = True
+            reviewed = self._review_llm_result(
+                target=target,
+                current_step=step,
+                observations=observations,
+                completed_tools=completed_tools,
+                pending_tools=pending_tools,
+                primary_result=llm_result,
+                host_target=target,
+                web_target=target,
+                profile=profile,
+                force=force,
+                tools_manifest=tools_manifest,
+            )
+            return [item for item in reviewed if item.get("tool") in {"repo_index", "symbol_search", "agent_shell"}]
         except LLMClientError:
             self._llm_usable = False
             return []
@@ -492,6 +758,21 @@ class AdaptivePlannerSelfCorrection:
                             "time_based": True,
                         }
                     )
+                llm_seed = self._llm_repo_next_steps(
+                    target=repo_target,
+                    step={"tool": "bootstrap", "target": repo_target},
+                    result={"exit_code": 0},
+                    observations=[],
+                    completed_tools=set(),
+                    pending_tools={
+                        "repo_index",
+                        *{f"symbol_search:{query}" for query in self._repo_seed_queries()},
+                    },
+                    profile=profile,
+                    instruction=instruction,
+                    force=force,
+                )
+                plan.extend(llm_seed)
                 return plan
             if scenario_steps:
                 plan: list[dict] = []
@@ -532,7 +813,7 @@ class AdaptivePlannerSelfCorrection:
             if "api" in tags:
                 plan.append({"tool": "inql", "target": web_target, "params": {}, "time_based": True})
             if "mcp" in tags:
-                plan.append({"tool": "mcp_probe", "target": web_target, "params": {}, "time_based": True})
+                plan.append(self._render_mcp_probe_step(web_target))
             if "discovery" in tags and scan_mode != "quick":
                 plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": self._default_wordlist()}, "time_based": True})
             if "xss" in tags:
@@ -569,6 +850,8 @@ class AdaptivePlannerSelfCorrection:
                     plan.append({"tool": tool, "target": host, "params": {}})
                 elif tool in {"ffuf"}:
                     plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": self._default_wordlist()}, "time_based": True})
+                elif tool == "mcp_probe":
+                    plan.append(self._render_mcp_probe_step(web_target))
                 else:
                     plan.append({"tool": tool, "target": web_target, "params": {}, "time_based": True})
         else:
@@ -626,7 +909,18 @@ class AdaptivePlannerSelfCorrection:
             if exit_code == 0 and tool == "repo_index":
                 for query in self._repo_seed_queries():
                     _push_repo(query)
-            return next_steps
+            llm_repo_steps = self._llm_repo_next_steps(
+                target=step_target_spec.normalized,
+                step=step,
+                result=result,
+                observations=observations,
+                completed_tools=completed,
+                pending_tools=pending,
+                profile=profile,
+                instruction=instruction,
+                force=force,
+            )
+            return _merge_steps(next_steps, llm_repo_steps)
         host, web_target, _ = self._normalize_targets(str(step.get("target", "")))
         scan_mode = (scan_mode or "balanced").strip().lower()
         tags = self._instruction_tags(instruction)
@@ -707,6 +1001,39 @@ class AdaptivePlannerSelfCorrection:
             next_steps.append(rendered_step)
             pending.add(pending_signature)
 
+        def _push_mcp(next_steps: list[dict], target: str, method_name: str, params: dict[str, Any] | None = None) -> None:
+            signature = json.dumps(
+                {"tool": "mcp_probe", "target": target, "method": method_name, "params": params or {}},
+                sort_keys=True,
+                ensure_ascii=True,
+            )
+            pending_signature = f"mcp_probe:{signature}"
+            if pending_signature in pending:
+                return
+            rendered_step = self._render_mcp_probe_step(target=target, method=method_name, params=params)
+            rendered_step["planner_source"] = "heuristic"
+            rendered_step["planner_rationale"] = f"MCP follow-up after {tool} exit={exit_code}"
+            next_steps.append(rendered_step)
+            pending.add(pending_signature)
+
+        def _extract_mcp_call_candidates() -> list[dict[str, Any]]:
+            candidates: list[dict[str, Any]] = []
+            for item in observations:
+                if str(item.get("type", "")) != "service":
+                    continue
+                value = str(item.get("value", ""))
+                prefix = "tool_call_candidate:"
+                if not value.startswith(prefix):
+                    continue
+                raw = value[len(prefix) :]
+                try:
+                    parsed = json.loads(raw)
+                except Exception:
+                    continue
+                if isinstance(parsed, dict):
+                    candidates.append(parsed)
+            return candidates
+
         def _push_form(next_steps: list[dict], target: str, request_payload: dict) -> None:
             signature = json.dumps({"tool": "form_submit", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
             pending_signature = f"form_submit:{signature}"
@@ -773,7 +1100,7 @@ class AdaptivePlannerSelfCorrection:
                     _push(next_steps, "inql", web_target)
                     _push(next_steps, "clairvoyance", web_target)
                 if "mcp" in tags:
-                    _push(next_steps, "mcp_probe", web_target)
+                    _push_mcp(next_steps, web_target, "initialize")
             elif tool == "http_request":
                 endpoints = self._extract_endpoints(observations)
                 forms = []
@@ -847,6 +1174,35 @@ class AdaptivePlannerSelfCorrection:
                             {"method": "GET", "path": "/", "params": {"q": reflected}},
                         )
             elif tool == "mcp_probe":
+                capability_values = {
+                    str(item.get("value", ""))
+                    for item in observations
+                    if str(item.get("type", "")) == "capability"
+                }
+                exposure_values = {
+                    str(item.get("value", ""))
+                    for item in observations
+                    if str(item.get("type", "")) == "exposure"
+                }
+                if "mcp_tools" in capability_values:
+                    _push_mcp(next_steps, web_target, "tools/list")
+                if "mcp_resources" in capability_values:
+                    _push_mcp(next_steps, web_target, "resources/list")
+                if "mcp_prompts" in capability_values:
+                    _push_mcp(next_steps, web_target, "prompts/list")
+                for candidate in _extract_mcp_call_candidates()[:3]:
+                    tool_name = str(candidate.get("name", "")).strip()
+                    arguments = candidate.get("arguments", {})
+                    if tool_name and isinstance(arguments, dict):
+                        _push_mcp(
+                            next_steps,
+                            web_target,
+                            "tools/call",
+                            {"name": tool_name, "arguments": arguments},
+                        )
+                if any(value.startswith("dangerous_tool:") for value in exposure_values):
+                    _push(next_steps, "whatweb", web_target)
+                    _push(next_steps, "http_request", web_target, {"method": "GET", "path": "/"})
                 if "exposure" in obs_types and scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "katana", web_target)
             elif tool == "form_submit":

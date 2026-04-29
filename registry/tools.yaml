@@ -453,26 +453,13 @@ tools:
 
   mcp_probe:
     category: api
-    summary: "HTTP MCP initialize probe for capability and exposure discovery"
+    summary: "HTTP MCP JSON-RPC probe for capability and exposure discovery"
     install:
       method: system
-      bin: "curl"
+      bin: "python3"
     runners:
-      local:
-        command: "curl"
-        args:
-          - "-sS"
-          - "-i"
-          - "-X"
-          - "POST"
-          - "{target}"
-          - "-H"
-          - "Content-Type: application/json"
-          - "-H"
-          - "Accept: application/json, text/event-stream"
-          - "--data"
-          - '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"sage","version":"0.1"}}}'
-    parser: "parsers.api.mcp"
+      builtin:
+        kind: "mcp_probe"
     policy:
       destructive: false
     outputs:

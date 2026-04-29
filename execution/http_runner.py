@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+import importlib
 import json
+import queue
+import threading
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlparse
 
@@ -197,6 +200,248 @@ class HTTPRunner:
             deduped.append(item)
         return deduped
 
+    @staticmethod
+    def _http_like_output(response: requests.Response, body_override: str | None = None) -> str:
+        status_line = f"HTTP/1.1 {response.status_code} {response.reason or ''}".rstrip()
+        header_lines = [status_line]
+        for key, value in response.headers.items():
+            header_lines.append(f"{key}: {value}")
+        body = response.text if body_override is None else body_override
+        return "\r\n".join(header_lines) + "\r\n\r\n" + (body or "")
+
+    @staticmethod
+    def _dedupe_observations(observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        deduped: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for item in observations:
+            key = (str(item.get("type", "")), str(item.get("value", "")))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(item)
+        return deduped
+
+    @staticmethod
+    def _load_mcp_parser():
+        module = importlib.import_module("sage.parsers.api.mcp")
+        return getattr(module, "parse")
+
+    @staticmethod
+    def _extract_sse_endpoint(response: requests.Response) -> tuple[str, str]:
+        body_lines: list[str] = []
+        current_event = ""
+        endpoint = ""
+        for raw_line in response.iter_lines(decode_unicode=True):
+            if raw_line is None:
+                continue
+            line = raw_line.rstrip("\r")
+            body_lines.append(line)
+            stripped = line.strip()
+            if stripped.startswith("event:"):
+                current_event = stripped[6:].strip()
+            elif stripped.startswith("data:"):
+                data = stripped[5:].strip()
+                if current_event == "endpoint" and data:
+                    endpoint = data
+                    break
+        return endpoint, "\n".join(body_lines)
+
+    def _open_mcp_sse_transport(self, target: str, timeout: int) -> tuple[str, requests.Response | None, dict[str, Any] | None]:
+        endpoint_queue: queue.Queue[str | None] = queue.Queue(maxsize=1)
+        ready = threading.Event()
+        stop = threading.Event()
+        message_ready = threading.Event()
+        lock = threading.Lock()
+        holder: dict[str, Any] = {"response": None, "body": "", "error": None}
+
+        def _worker() -> None:
+            try:
+                response = requests.get(
+                    target,
+                    headers={"Accept": "text/event-stream"},
+                    stream=True,
+                    timeout=(min(timeout, 5), timeout),
+                    allow_redirects=True,
+                )
+                holder["response"] = response
+                content_type = str(response.headers.get("Content-Type", "")).lower()
+                if not response.ok or "text/event-stream" not in content_type:
+                    holder["body"] = response.text or ""
+                    endpoint_queue.put(None)
+                    ready.set()
+                    return
+                body_lines: list[str] = []
+                current_event = ""
+                endpoint = ""
+                for raw_line in response.iter_lines(decode_unicode=True):
+                    if raw_line is None:
+                        continue
+                    line = raw_line.rstrip("\r")
+                    body_lines.append(line)
+                    with lock:
+                        holder["body"] = "\n".join(body_lines)
+                    stripped = line.strip()
+                    if stripped.startswith("event:"):
+                        current_event = stripped[6:].strip()
+                    elif stripped.startswith("data:"):
+                        data = stripped[5:].strip()
+                        if current_event == "endpoint" and data and not endpoint:
+                            endpoint = data
+                            endpoint_queue.put(endpoint)
+                            ready.set()
+                        if data.startswith("{") and '"jsonrpc"' in data:
+                            message_ready.set()
+                    if stop.is_set():
+                        break
+                with lock:
+                    holder["body"] = "\n".join(body_lines)
+                if not ready.is_set():
+                    endpoint_queue.put(endpoint or None)
+                    ready.set()
+            except Exception as exc:
+                holder["error"] = exc
+                if not ready.is_set():
+                    endpoint_queue.put(None)
+                    ready.set()
+            finally:
+                stop.wait(2)
+                response = holder.get("response")
+                if response is not None:
+                    try:
+                        response.close()
+                    except Exception:
+                        pass
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        ready.wait(timeout=min(timeout, 10))
+        endpoint = endpoint_queue.get_nowait() if not endpoint_queue.empty() else None
+        error = holder.get("error")
+        if error is not None:
+            raise error
+        response = holder.get("response")
+        controller = {
+            "stop": stop,
+            "ready": message_ready,
+            "get_body": lambda: str(holder.get("body", "")),
+            "close": lambda: (stop.set(), thread.join(timeout=1)),
+        }
+        if not endpoint or response is None:
+            controller["close"]()
+            return "", response, None
+        return str(endpoint), response, controller
+
+    @staticmethod
+    def _mcp_payload(request_cfg: dict[str, Any]) -> dict[str, Any]:
+        payload = request_cfg.get("payload")
+        if isinstance(payload, dict):
+            return payload
+        if isinstance(payload, str) and payload.strip():
+            try:
+                parsed = json.loads(payload)
+                return parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                return {}
+        method_name = str(request_cfg.get("jsonrpc_method", "initialize")).strip() or "initialize"
+        return {"jsonrpc": "2.0", "id": 1, "method": method_name, "params": {}}
+
+    def _run_mcp_probe(self, step: dict, request_cfg: dict[str, Any]) -> dict:
+        target = str(step.get("target", ""))
+        timeout = int(step.get("timeout_sec", 60))
+        payload = self._mcp_payload(request_cfg)
+        session = self._session(target)
+        parser = self._load_mcp_parser()
+        common_headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        errors: list[str] = []
+
+        # Try SSE-style remote MCP first: GET stream, extract endpoint event, then POST JSON-RPC.
+        try:
+            endpoint, sse_response, controller = self._open_mcp_sse_transport(target=target, timeout=timeout)
+            if sse_response is not None and endpoint and controller is not None:
+                try:
+                    post_url = urljoin(sse_response.url, endpoint)
+                    rpc_response = requests.post(
+                        post_url,
+                        json=payload,
+                        headers=common_headers,
+                        timeout=timeout,
+                        allow_redirects=True,
+                    )
+                    controller["ready"].wait(timeout=min(timeout, 5))
+                    sse_body = controller["get_body"]()
+                    parse_source = (
+                        self._http_like_output(sse_response, body_override=sse_body)
+                        if sse_body and '"jsonrpc"' in sse_body
+                        else self._http_like_output(rpc_response)
+                    )
+                    parsed = parser(parse_source, "", step) or {}
+                    observations = list(parsed.get("observations", []))
+                    observations.extend(
+                        [
+                            {"type": "service", "value": "mcp_sse", "confidence": 0.92},
+                            {"type": "endpoint", "value": sse_response.url, "confidence": 0.88},
+                            {"type": "endpoint", "value": post_url, "confidence": 0.9},
+                            {"type": "mcp_transport", "value": "sse", "confidence": 0.95},
+                        ]
+                    )
+                    return {
+                        "observations": self._dedupe_observations(observations),
+                        "stdout": self._http_like_output(sse_response, body_override=sse_body) + "\n\n" + self._http_like_output(rpc_response),
+                        "stderr": "",
+                        "exit_code": 0 if rpc_response.ok else 1,
+                        "runner": "builtin",
+                    }
+                finally:
+                    controller["close"]()
+            elif sse_response is not None:
+                errors.append("sse endpoint event not found")
+        except requests.Timeout:
+            errors.append("mcp sse probe timeout")
+        except requests.RequestException as exc:
+            errors.append(str(exc))
+
+        # Fallback: direct HTTP JSON-RPC POST to the target.
+        try:
+            rpc_response = session.post(
+                target,
+                json=payload,
+                headers=common_headers,
+                timeout=timeout,
+                allow_redirects=True,
+            )
+        except requests.Timeout:
+            errors.append(f"mcp direct probe timeout after {timeout}s")
+            return {
+                "observations": [],
+                "stdout": "",
+                "stderr": "; ".join(errors),
+                "exit_code": 124,
+                "runner": "builtin",
+            }
+        except requests.RequestException as exc:
+            errors.append(str(exc))
+            return {
+                "observations": [],
+                "stdout": "",
+                "stderr": "; ".join(errors),
+                "exit_code": 1,
+                "runner": "builtin",
+            }
+
+        parsed = parser(self._http_like_output(rpc_response), "", step) or {}
+        observations = list(parsed.get("observations", []))
+        observations.append({"type": "mcp_transport", "value": "direct_http_jsonrpc", "confidence": 0.95})
+        return {
+            "observations": self._dedupe_observations(observations),
+            "stdout": self._http_like_output(rpc_response),
+            "stderr": "; ".join(errors),
+            "exit_code": 0 if rpc_response.ok else 1,
+            "runner": "builtin",
+        }
+
     def _resolve_form(self, request_cfg: dict[str, Any], default_target: str) -> dict[str, Any] | None:
         source_url = str(request_cfg.get("source_url", "") or default_target)
         forms = list(self.known_forms.get(source_url, []))
@@ -242,6 +487,9 @@ class HTTPRunner:
 
     def run(self, step: dict, tool: dict) -> dict:
         request_cfg = step.get("params", {}) or {}
+        builtin_kind = str(tool.get("runners", {}).get("builtin", {}).get("kind", "")).strip()
+        if builtin_kind == "mcp_probe":
+            return self._run_mcp_probe(step=step, request_cfg=request_cfg)
         if step.get("tool") == "form_submit":
             return self._run_form_submit(step=step, request_cfg=request_cfg)
         method = str(request_cfg.get("method", "GET")).upper()

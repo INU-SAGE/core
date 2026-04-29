@@ -65,3 +65,53 @@ def test_resolve_runtime_config_prefers_reachable_ollama(monkeypatch):
     assert provider == "ollama"
     assert base_url == "http://127.0.0.1:11434"
     assert model == "qwen2.5"
+
+
+def test_from_env_prefers_scoped_prefix(monkeypatch):
+    monkeypatch.setenv("SAGE_LLM_MODEL", "shared-model")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_MODEL", "planner-model")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_BASE_URL", "http://127.0.0.1:9000/v1")
+
+    client = LLMClient.from_env("SAGE_PLANNER_LLM")
+
+    assert client.model == "planner-model"
+    assert client.base_url == "http://127.0.0.1:9000/v1"
+
+
+def test_from_env_falls_back_to_shared_prefix(monkeypatch):
+    monkeypatch.setenv("SAGE_LLM_MODEL", "shared-model")
+    monkeypatch.delenv("SAGE_VERIFY_LLM_MODEL", raising=False)
+
+    client = LLMClient.from_env("SAGE_VERIFY_LLM")
+
+    assert client.model == "shared-model"
+
+
+def test_warmup_from_env_uses_start_cmd_for_local_openai(monkeypatch):
+    started = {"value": False}
+    monkeypatch.setenv("SAGE_CHAT_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("SAGE_CHAT_LLM_BASE_URL", "http://127.0.0.1:4000/v1")
+    monkeypatch.setenv("SAGE_CHAT_LLM_START_CMD", "python -m demo.llm")
+
+    def _fake_resolve(self, base_url: str, requested_model: str):
+        raise LLMClientError("down")
+
+    def _fake_popen(args, **kwargs):
+        started["value"] = True
+        class _Proc:
+            pass
+        return _Proc()
+
+    monkeypatch.setattr(LLMClient, "_resolve_openai_model", _fake_resolve)
+    monkeypatch.setattr("sage.llm.client.subprocess.Popen", _fake_popen)
+    monkeypatch.setattr("sage.llm.client.time.sleep", lambda _: None)
+
+    assert LLMClient.warmup_from_env("SAGE_CHAT_LLM") is True
+    assert started["value"] is True
+
+
+def test_warmup_from_env_skips_non_local_base_url(monkeypatch):
+    monkeypatch.setenv("SAGE_CHAT_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("SAGE_CHAT_LLM_BASE_URL", "https://api.example.com/v1")
+
+    assert LLMClient.warmup_from_env("SAGE_CHAT_LLM") is False

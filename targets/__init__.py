@@ -1,3 +1,3 @@
-from .detector import TargetSpec, detect_target_spec
+from .detector import MCPDetectionResult, TargetSpec, detect_mcp_endpoint, detect_target_spec
 
-__all__ = ["TargetSpec", "detect_target_spec"]
+__all__ = ["TargetSpec", "MCPDetectionResult", "detect_target_spec", "detect_mcp_endpoint"]

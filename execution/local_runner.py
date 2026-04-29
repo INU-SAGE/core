@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import os
 import subprocess
 from pathlib import Path
@@ -88,7 +89,11 @@ class LocalRunner:
 
         try:
             parser = self._load_parser(parser_path)
-            parsed = parser(stdout, stderr) or {}
+            parser_params = inspect.signature(parser).parameters
+            if len(parser_params) >= 3:
+                parsed = parser(stdout, stderr, step) or {}
+            else:
+                parsed = parser(stdout, stderr) or {}
             parsed.setdefault("observations", [])
             parsed["stdout"] = stdout
             parsed["stderr"] = stderr

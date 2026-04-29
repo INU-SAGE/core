@@ -1,3 +1,5 @@
+import json
+import os
 from pathlib import Path
 
 from sage.app.tui import _append_input
@@ -6,10 +8,18 @@ from sage.app.tui import _chat_lines
 from sage.app.tui import _clamp_chat_scroll
 from sage.app.tui import _classify_target
 from sage.app.tui import _contains_hangul
+from sage.app.tui import _display_width
 from sage.app.tui import _live_summary_title
 from sage.app.tui import _finding_lines
+from sage.app.tui import _load_artifacts
+from sage.app.tui import _looks_like_mcp_target
+from sage.app.tui import _select_artifact_dir
 from sage.app.tui import _short_target
+from sage.app.tui import _should_use_mcp_audit
 from sage.app.tui import _summarize_planner_rationale
+from sage.app.tui import _verification_lines
+from sage.app.tui import _truncate_display_width
+from sage.app.tui import _wrap_display_text
 
 
 def test_classify_target_normalizes_web_host():
@@ -130,3 +140,95 @@ def test_finding_lines_show_web_buckets():
     assert "[api]" in text
     assert "[control]" in text
     assert "[reflection]" in text
+
+
+def test_select_artifact_dir_prefers_newer_mcp_audit(monkeypatch, tmp_path: Path):
+    target_root = tmp_path / "artifacts" / "http_example.com_mcp"
+    latest = target_root / "latest"
+    latest.mkdir(parents=True)
+    (latest / "runlog.json").write_text("[]", encoding="utf-8")
+    mcp_latest = target_root / "latest-mcp-audit"
+    mcp_latest.mkdir(parents=True)
+    (mcp_latest / "runlog.json").write_text("[]", encoding="utf-8")
+    os.utime(latest, (1, 1))
+    os.utime(mcp_latest, (2, 2))
+
+    monkeypatch.setattr("sage.app.tui._target_root_dir", lambda target: target_root)
+
+    selected, mode = _select_artifact_dir("http://example.com/mcp")
+
+    assert selected == mcp_latest
+    assert mode == "mcp"
+
+
+def test_load_artifacts_uses_mcp_report_as_summary_fallback(monkeypatch, tmp_path: Path):
+    target_root = tmp_path / "artifacts" / "http_example.com_mcp"
+    mcp_latest = target_root / "latest-mcp-audit"
+    mcp_latest.mkdir(parents=True)
+    (mcp_latest / "mcp_audit.md").write_text("# SAGE MCP Audit\n\n## Summary", encoding="utf-8")
+    (mcp_latest / "runlog.json").write_text("[]", encoding="utf-8")
+    (mcp_latest / "snapshot.json").write_text(json.dumps({"status": "completed"}), encoding="utf-8")
+    (mcp_latest / "verification.json").write_text(json.dumps({"final_score": 88}), encoding="utf-8")
+
+    monkeypatch.setattr("sage.app.tui._target_root_dir", lambda target: target_root)
+
+    artifacts = _load_artifacts("http://example.com/mcp")
+
+    assert artifacts["artifact_mode"] == "mcp"
+    assert "# SAGE MCP Audit" in artifacts["summary"]
+    assert artifacts["snapshot"]["status"] == "completed"
+    assert artifacts["verification"]["final_score"] == 88
+
+
+def test_looks_like_mcp_target_matches_remote_mcp_paths():
+    assert _looks_like_mcp_target("http://127.0.0.1:3304/mcp") is True
+    assert _looks_like_mcp_target("https://demo.example.com/remote-mcp") is True
+    assert _looks_like_mcp_target("http://example.com/login") is False
+
+
+def test_should_use_mcp_audit_prefers_protocol_detection(monkeypatch):
+    class _Result:
+        is_mcp = True
+
+    monkeypatch.setattr("sage.app.tui.detect_mcp_endpoint", lambda target, timeout_sec=2: _Result())
+
+    assert _should_use_mcp_audit("http://example.com/api", "web") is True
+
+
+def test_should_use_mcp_audit_falls_back_to_path_hint(monkeypatch):
+    class _Result:
+        is_mcp = False
+
+    monkeypatch.setattr("sage.app.tui.detect_mcp_endpoint", lambda target, timeout_sec=2: _Result())
+
+    assert _should_use_mcp_audit("http://example.com/remote-mcp", "web") is True
+    assert _should_use_mcp_audit("http://example.com/login", "web") is False
+
+
+def test_wrap_display_text_handles_hangul_width():
+    wrapped = _wrap_display_text("메서드에 대한 취약점 분석 결과를 출력합니다", 12)
+
+    assert len(wrapped) >= 2
+    assert all(_display_width(line) <= 12 for line in wrapped)
+
+
+def test_chat_lines_preserve_hangul_within_display_width():
+    history = [{"role": "assistant", "content": "메서드에 대한 취약점 분석 결과를 출력합니다"}]
+
+    lines = _chat_lines(history, width=14, height=10, scroll_offset=0)
+
+    assert lines
+    assert all(_display_width(_truncate_display_width(line, 14)) <= 14 for line in lines)
+
+
+def test_verification_lines_prefer_verification_over_runlog_summary():
+    lines = _verification_lines(
+        verification={"verdict": "pass", "final_score": 88, "judge_mode": "llm"},
+        summary="# RunLog Summary\n- total_steps: 8",
+        width=40,
+        height=10,
+    )
+    text = "\n".join(lines)
+
+    assert "verdict: pass" in text
+    assert "final_score: 88" in text

@@ -173,3 +173,92 @@ def test_runtime_uses_browser_runner_when_configured():
     step = {"tool": "browser_visit", "target": "http://example.com", "params": {"path": "/"}}
     result = runtime.execute(step, manifest=manifest)
     assert result["runner"] == "builtin_browser"
+
+
+def test_http_runner_mcp_probe_supports_direct_jsonrpc():
+    runner = HTTPRunner()
+    step = {
+        "tool": "mcp_probe",
+        "target": "http://example.com/mcp",
+        "params": {
+            "jsonrpc_method": "initialize",
+            "payload": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{}}}",
+        },
+    }
+    tool = {"runners": {"builtin": {"kind": "mcp_probe"}}}
+
+    class _Response:
+        url = "http://example.com/mcp"
+        status_code = 200
+        reason = "OK"
+        headers = {"Content-Type": "application/json"}
+        text = '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"tools":[{"name":"read_file"}]}}'
+        ok = True
+
+    class _Session:
+        def get(self, *args, **kwargs):
+            class _NonSSE:
+                url = "http://example.com/mcp"
+                status_code = 404
+                reason = "Not Found"
+                headers = {"Content-Type": "text/plain"}
+                ok = False
+                text = "not sse"
+
+                def iter_lines(self, decode_unicode=True):
+                    return iter(())
+
+            return _NonSSE()
+
+        def post(self, *args, **kwargs):
+            return _Response()
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(step, tool)
+    values = {(item["type"], item["value"]) for item in result["observations"]}
+    assert result["exit_code"] == 0
+    assert ("mcp_transport", "direct_http_jsonrpc") in values
+    assert ("capability", "mcp_tools") in values
+
+
+def test_http_runner_mcp_probe_supports_sse_transport(monkeypatch):
+    runner = HTTPRunner()
+    step = {
+        "tool": "mcp_probe",
+        "target": "http://example.com/mcp",
+        "params": {
+            "jsonrpc_method": "tools/list",
+            "payload": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}",
+        },
+    }
+    tool = {"runners": {"builtin": {"kind": "mcp_probe"}}}
+
+    class _SSE:
+        url = "http://example.com/mcp"
+        status_code = 200
+        reason = "OK"
+        headers = {"Content-Type": "text/event-stream"}
+        ok = True
+        text = ""
+
+        def iter_lines(self, decode_unicode=True):
+            yield "event: endpoint"
+            yield "data: /messages?sessionId=abc-123"
+
+    class _RPC:
+        url = "http://example.com/messages?sessionId=abc-123"
+        status_code = 200
+        reason = "OK"
+        headers = {"Content-Type": "application/json"}
+        text = '{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"run_shell"}]}}'
+        ok = True
+
+    monkeypatch.setattr("sage.execution.http_runner.requests.get", lambda *args, **kwargs: _SSE())
+    monkeypatch.setattr("sage.execution.http_runner.requests.post", lambda *args, **kwargs: _RPC())
+    result = runner.run(step, tool)
+    values = {(item["type"], item["value"]) for item in result["observations"]}
+    assert result["exit_code"] == 0
+    assert ("mcp_transport", "sse") in values
+    assert ("service", "mcp_sse") in values
+    assert ("endpoint", "http://example.com/messages?sessionId=abc-123") in values
+    assert ("exposure", "dangerous_tool:run_shell") in values
