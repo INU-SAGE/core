@@ -9,15 +9,7 @@ class _StubLLM:
         return {
             "verdict": "pass",
             "final_score": 88,
-            "dimension_scores": {
-                "run_health": 80,
-                "evidence_quality": 90,
-                "report_quality": 85,
-                "autonomy": 90,
-            },
-            "strengths": ["good evidence coverage"],
-            "risks": ["tool availability variance"],
-            "next_actions": ["add e2e test suite"],
+            "reason": "evidence is sufficient",
         }
 
 
@@ -41,15 +33,7 @@ class _StageStubLLM:
         return {
             "verdict": "pass",
             "final_score": 80 if self.name == "triage" else 90 if self.name == "peer_review" else 95,
-            "dimension_scores": {
-                "run_health": 80,
-                "evidence_quality": 90,
-                "report_quality": 85,
-                "autonomy": 90,
-            },
-            "strengths": [f"{self.name} ok"],
-            "risks": [f"{self.name} risk"],
-            "next_actions": [f"{self.name} next"],
+            "reason": f"{self.name} ok",
         }
 
 

@@ -56,22 +56,19 @@ class VerificationJudge:
         if str(result.get("verdict", "")).strip() not in {"pass", "fail"}:
             return False
         try:
-            int(result.get("final_score"))
+            score = int(result.get("final_score"))
         except Exception:
+            return False
+        if score < 0 or score > 100:
+            return False
+        if not str(result.get("reason", "")).strip():
             return False
         scores = result.get("dimension_scores")
-        if not isinstance(scores, dict):
-            return False
-        required_scores = {"run_health", "evidence_quality", "report_quality", "autonomy"}
-        if not required_scores.issubset(set(scores.keys())):
-            return False
-        try:
-            for key in required_scores:
-                int(scores[key])
-        except Exception:
+        if scores is not None and not isinstance(scores, dict):
             return False
         for key in ("strengths", "risks", "next_actions"):
-            if not isinstance(result.get(key), list):
+            value = result.get(key)
+            if value is not None and not isinstance(value, list):
                 return False
         return True
 
@@ -112,6 +109,7 @@ class VerificationJudge:
             "judge_mode": "heuristic",
             "verdict": verdict,
             "final_score": final_score,
+            "reason": "실행 증거와 보고서 구조는 양호하지만, 일부 평가는 heuristic에 의존했습니다.",
             "dimension_scores": {
                 "run_health": run_health,
                 "evidence_quality": evidence_quality,
@@ -135,7 +133,7 @@ class VerificationJudge:
 
     @staticmethod
     def _verification_json_contract(extra_keys: list[str] | None = None) -> str:
-        allowed = ["verdict", "final_score", "dimension_scores", "strengths", "risks", "next_actions"]
+        allowed = ["verdict", "final_score", "reason", "dimension_scores", "strengths", "risks", "next_actions"]
         if extra_keys:
             allowed.extend(extra_keys)
         allowed_text = ", ".join(allowed)
@@ -144,14 +142,16 @@ class VerificationJudge:
             "Do not wrap the JSON in markdown. "
             "Do not repeat or summarize the input fields. "
             f"Allowed top-level keys: {allowed_text}. "
-            "Required keys: verdict, final_score, dimension_scores, strengths, risks, next_actions. "
+            "Required keys: verdict, final_score, reason. "
             "verdict must be either 'pass' or 'fail'. "
             "final_score must be an integer between 0 and 100. "
-            "dimension_scores must be an object with exactly these integer keys: run_health, evidence_quality, report_quality, autonomy. "
-            "strengths, risks, next_actions must each be a JSON array of short strings. "
+            "reason must be a short string explaining the judgment. "
+            "dimension_scores, strengths, risks, next_actions are optional. "
+            "If dimension_scores is present, it should contain integer values. "
+            "If strengths, risks, or next_actions are present, each must be a JSON array of short strings. "
             "If unsure, still return valid JSON in the required schema. "
             "Example valid response: "
-            "{\"verdict\":\"pass\",\"final_score\":82,"
+            "{\"verdict\":\"pass\",\"final_score\":82,\"reason\":\"Evidence is consistent and sufficient for a passing run.\","
             "\"dimension_scores\":{\"run_health\":90,\"evidence_quality\":80,\"report_quality\":75,\"autonomy\":78},"
             "\"strengths\":[\"evidence collected successfully\"],"
             "\"risks\":[\"some judgments remain heuristic\"],"
@@ -359,9 +359,10 @@ class VerificationJudge:
             f"- verdict: {result.get('verdict')}",
             f"- final_score: {result.get('final_score')}",
             f"- judge_mode: {result.get('judge_mode')}",
-            "",
-            "## Dimension Scores",
         ]
+        if result.get("reason"):
+            lines.append(f"- reason: {result.get('reason')}")
+        lines.extend(["", "## Dimension Scores"])
         for key, value in (result.get("dimension_scores") or {}).items():
             lines.append(f"- {key}: {value}")
         stages = result.get("verification_stages", []) or []
