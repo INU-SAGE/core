@@ -50,6 +50,32 @@ class VerificationJudge:
         ]
 
     @staticmethod
+    def _is_valid_verification_result(result: dict[str, Any]) -> bool:
+        if not isinstance(result, dict):
+            return False
+        if str(result.get("verdict", "")).strip() not in {"pass", "fail"}:
+            return False
+        try:
+            int(result.get("final_score"))
+        except Exception:
+            return False
+        scores = result.get("dimension_scores")
+        if not isinstance(scores, dict):
+            return False
+        required_scores = {"run_health", "evidence_quality", "report_quality", "autonomy"}
+        if not required_scores.issubset(set(scores.keys())):
+            return False
+        try:
+            for key in required_scores:
+                int(scores[key])
+        except Exception:
+            return False
+        for key in ("strengths", "risks", "next_actions"):
+            if not isinstance(result.get(key), list):
+                return False
+        return True
+
+    @staticmethod
     def _is_mcp_audit(report_md: str, evidence: EvidenceStore) -> bool:
         if "# SAGE MCP Audit" in report_md:
             return True
@@ -226,6 +252,8 @@ class VerificationJudge:
                     kg=kg,
                 )
                 llm_result = self.llm.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                if not self._is_valid_verification_result(llm_result):
+                    raise LLMClientError("invalid verification schema from llm")
                 llm_result["judge_mode"] = "llm"
                 return llm_result
             except LLMClientError as exc:
@@ -257,6 +285,8 @@ class VerificationJudge:
                         prior_stages=stages,
                     )
                 llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                if not self._is_valid_verification_result(llm_result):
+                    raise LLMClientError(f"invalid verification schema from {env_prefix}")
                 stages.append(
                     {
                         "stage": stage_name,

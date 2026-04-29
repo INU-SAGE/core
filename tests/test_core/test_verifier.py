@@ -21,6 +21,15 @@ class _StubLLM:
         }
 
 
+class _InvalidStubLLM:
+    def generate_json(self, system_prompt: str, user_prompt: str):
+        return {
+            "kg_node_count": 49,
+            "evidence": [],
+            "mcp_focus": {"exposures": ["tool_output_instruction_injection"]},
+        }
+
+
 class _StageStubLLM:
     def __init__(self, name: str, fail: bool = False):
         self.name = name
@@ -71,6 +80,27 @@ def test_verifier_uses_llm_result_when_available():
     )
     assert result["judge_mode"] == "llm"
     assert result["final_score"] == 88
+
+
+def test_verifier_falls_back_when_llm_schema_is_invalid():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "httpx", "target": "http://example.com", "params": {}},
+        result={"runner": "local", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{"type": "service", "value": "nginx", "confidence": 0.75}],
+    )
+    judge = VerificationJudge(llm=_InvalidStubLLM())
+    result = judge.evaluate(
+        target="example.com",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "heuristic"
+    assert result["final_score"] >= 0
+    assert "invalid verification schema" in result["llm_error"]
 
 
 def test_verifier_runs_multi_stage_pipeline(monkeypatch):
@@ -142,6 +172,35 @@ def test_verifier_returns_last_success_when_pipeline_stage_fails(monkeypatch):
     assert result["judge_mode"] == "llm_pipeline"
     assert result["final_score"] == 80
     assert "peer_review unavailable" in result["llm_error"]
+    assert result["verification_stages"][-1]["status"] == "error"
+
+
+def test_verifier_pipeline_falls_back_when_stage_schema_is_invalid(monkeypatch):
+    monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "gpt-stage")
+
+    class _BadStage:
+        def generate_json(self, system_prompt: str, user_prompt: str):
+            return {"mcp_focus": {"tools": ["get_document"]}}
+
+    monkeypatch.setattr("sage.core.verifier.LLMClient.from_env", lambda prefix: _BadStage())
+
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "httpx", "target": "http://example.com", "params": {}},
+        result={"runner": "local", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{"type": "service", "value": "nginx", "confidence": 0.75}],
+    )
+    judge = VerificationJudge()
+    result = judge.evaluate(
+        target="example.com",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "heuristic"
+    assert "invalid verification schema" in result["llm_error"]
     assert result["verification_stages"][-1]["status"] == "error"
 
 
