@@ -115,3 +115,19 @@ def test_warmup_from_env_skips_non_local_base_url(monkeypatch):
     monkeypatch.setenv("SAGE_CHAT_LLM_BASE_URL", "https://api.example.com/v1")
 
     assert LLMClient.warmup_from_env("SAGE_CHAT_LLM") is False
+
+
+def test_request_json_wraps_timeout(monkeypatch):
+    client = LLMClient(timeout_sec=3)
+
+    def _fake_urlopen(req, timeout=3):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr("sage.llm.client.request.urlopen", _fake_urlopen)
+
+    try:
+        client._request_json("http://127.0.0.1:11434/api/chat", {"x": 1})
+    except LLMClientError as exc:
+        assert "timed out after 3s" in str(exc)
+        return
+    raise AssertionError("expected LLMClientError")

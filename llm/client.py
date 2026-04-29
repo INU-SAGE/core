@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import shutil
 import shlex
 import subprocess
@@ -109,6 +110,10 @@ class LLMClient:
                 raise LLMClientError(f"llm request failed: HTTP {exc.code}: {detail}") from exc
             raise LLMClientError(f"llm request failed: HTTP {exc.code}") from exc
         except error.URLError as exc:
+            raise LLMClientError(f"llm request failed: {exc}") from exc
+        except (TimeoutError, socket.timeout) as exc:
+            raise LLMClientError(f"llm request timed out after {self.timeout_sec}s") from exc
+        except OSError as exc:
             raise LLMClientError(f"llm request failed: {exc}") from exc
 
         try:
