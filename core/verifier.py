@@ -133,12 +133,36 @@ class VerificationJudge:
             ],
         }
 
+    @staticmethod
+    def _verification_json_contract(extra_keys: list[str] | None = None) -> str:
+        allowed = ["verdict", "final_score", "dimension_scores", "strengths", "risks", "next_actions"]
+        if extra_keys:
+            allowed.extend(extra_keys)
+        allowed_text = ", ".join(allowed)
+        return (
+            "Return exactly one JSON object and nothing else. "
+            "Do not wrap the JSON in markdown. "
+            "Do not repeat or summarize the input fields. "
+            f"Allowed top-level keys: {allowed_text}. "
+            "Required keys: verdict, final_score, dimension_scores, strengths, risks, next_actions. "
+            "verdict must be either 'pass' or 'fail'. "
+            "final_score must be an integer between 0 and 100. "
+            "dimension_scores must be an object with exactly these integer keys: run_health, evidence_quality, report_quality, autonomy. "
+            "strengths, risks, next_actions must each be a JSON array of short strings. "
+            "If unsure, still return valid JSON in the required schema. "
+            "Example valid response: "
+            "{\"verdict\":\"pass\",\"final_score\":82,"
+            "\"dimension_scores\":{\"run_health\":90,\"evidence_quality\":80,\"report_quality\":75,\"autonomy\":78},"
+            "\"strengths\":[\"evidence collected successfully\"],"
+            "\"risks\":[\"some judgments remain heuristic\"],"
+            "\"next_actions\":[\"perform targeted manual validation\"]}"
+        )
+
     def _build_prompts(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> tuple[str, str]:
         is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
-            "Return only JSON with keys: verdict, final_score, dimension_scores, strengths, risks, next_actions. "
-            "dimension_scores must include run_health, evidence_quality, report_quality, autonomy with integer 0-100."
+            + self._verification_json_contract()
         )
         if is_mcp_audit:
             system_prompt += (
@@ -194,8 +218,8 @@ class VerificationJudge:
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
             f"Stage={stage_name}. {stage_goal} "
-            "Return only JSON with keys: verdict, final_score, dimension_scores, strengths, risks, next_actions, approved, needs_poc, poc_focus, rationale. "
-            "dimension_scores must include run_health, evidence_quality, report_quality, autonomy with integer 0-100."
+            + self._verification_json_contract(extra_keys=["approved", "needs_poc", "poc_focus", "rationale"])
+            + " approved must be a boolean. needs_poc must be a boolean. poc_focus must be a short string. rationale must be a short string."
         )
         if is_mcp_audit:
             system_prompt += (
