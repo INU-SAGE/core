@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -177,6 +178,49 @@ class VerificationJudge:
             "\"next_actions\":[\"perform targeted manual validation\"]}"
         )
 
+    @staticmethod
+    def _verification_text_contract() -> str:
+        return (
+            "Return plain text using exactly these three lines and nothing else. "
+            "Line 1: VERDICT: pass or VERDICT: fail. "
+            "Line 2: SCORE: an integer from 0 to 100. "
+            "Line 3: REASON: a short sentence. "
+            "Do not use markdown, bullets, or JSON."
+        )
+
+    def _recover_text_verification(self, client: Any, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any] | None:
+        if not hasattr(client, "generate_text"):
+            return None
+        system_prompt = (
+            "You are a strict verification judge for a security orchestration run. "
+            + self._verification_text_contract()
+        )
+        user_prompt = json.dumps(
+            {
+                "target": target,
+                "profile": profile,
+                "report_excerpt": report_md[:2500],
+                "kg_node_count": len(kg.nodes),
+                "claims_count": len(evidence.claims_list()),
+            },
+            ensure_ascii=True,
+        )
+        raw = str(client.generate_text(system_prompt=system_prompt, user_prompt=user_prompt) or "").strip()
+        verdict_match = re.search(r"VERDICT:\s*(pass|fail)", raw, re.IGNORECASE)
+        score_match = re.search(r"SCORE:\s*(\d{1,3})", raw, re.IGNORECASE)
+        reason_match = re.search(r"REASON:\s*(.+)", raw, re.IGNORECASE)
+        if not verdict_match or not score_match:
+            return None
+        result = {
+            "verdict": verdict_match.group(1).lower(),
+            "final_score": int(score_match.group(1)),
+            "reason": (reason_match.group(1).strip() if reason_match else "").strip() or "Recovered from text-format verifier response.",
+        }
+        normalized = self._normalize_verification_result(result)
+        if self._is_valid_verification_result(normalized):
+            return normalized
+        return None
+
     def _build_prompts(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> tuple[str, str]:
         is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
         system_prompt = (
@@ -294,9 +338,18 @@ class VerificationJudge:
                     evidence=evidence,
                     kg=kg,
                 )
-                llm_result = self._normalize_verification_result(
-                    self.llm.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
-                )
+                llm_result = self._normalize_verification_result(self.llm.generate_json(system_prompt=system_prompt, user_prompt=user_prompt))
+                if not self._is_valid_verification_result(llm_result):
+                    recovered = self._recover_text_verification(
+                        client=self.llm,
+                        target=target,
+                        profile=profile,
+                        report_md=report_md,
+                        evidence=evidence,
+                        kg=kg,
+                    )
+                    if recovered is not None:
+                        llm_result = recovered
                 if not self._is_valid_verification_result(llm_result):
                     raise LLMClientError("invalid verification schema from llm")
                 llm_result["judge_mode"] = "llm"
@@ -329,9 +382,18 @@ class VerificationJudge:
                         kg=kg,
                         prior_stages=stages,
                     )
-                llm_result = self._normalize_verification_result(
-                    client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
-                )
+                llm_result = self._normalize_verification_result(client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt))
+                if not self._is_valid_verification_result(llm_result):
+                    recovered = self._recover_text_verification(
+                        client=client,
+                        target=target,
+                        profile=profile,
+                        report_md=report_md,
+                        evidence=evidence,
+                        kg=kg,
+                    )
+                    if recovered is not None:
+                        llm_result = recovered
                 if not self._is_valid_verification_result(llm_result):
                     raise LLMClientError(f"invalid verification schema from {env_prefix}")
                 stages.append(

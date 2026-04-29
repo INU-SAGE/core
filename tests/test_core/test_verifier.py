@@ -30,6 +30,14 @@ class _LooseStubLLM:
         }
 
 
+class _TextRecoveryStubLLM:
+    def generate_json(self, system_prompt: str, user_prompt: str):
+        return {"unexpected": "shape"}
+
+    def generate_text(self, system_prompt: str, user_prompt: str):
+        return "VERDICT: pass\nSCORE: 83\nREASON: text fallback worked"
+
+
 class _StageStubLLM:
     def __init__(self, name: str, fail: bool = False):
         self.name = name
@@ -114,6 +122,27 @@ def test_verifier_accepts_minimal_llm_result_and_synthesizes_reason():
     assert result["judge_mode"] == "llm"
     assert result["final_score"] == 77
     assert result["reason"]
+
+
+def test_verifier_recovers_from_text_format_when_json_is_invalid():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "httpx", "target": "http://example.com", "params": {}},
+        result={"runner": "local", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{"type": "service", "value": "nginx", "confidence": 0.75}],
+    )
+    judge = VerificationJudge(llm=_TextRecoveryStubLLM())
+    result = judge.evaluate(
+        target="example.com",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "llm"
+    assert result["final_score"] == 83
+    assert result["reason"] == "text fallback worked"
 
 
 def test_verifier_runs_multi_stage_pipeline(monkeypatch):
