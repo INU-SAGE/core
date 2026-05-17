@@ -1,102 +1,118 @@
 # SAGE
 
-Smart Automated Guardian Engine (SAGE) is a local-first web security exploration tool with a terminal UI.
+SAGE is a local-first security exploration tool for web targets, repositories, and MCP servers. It combines structured tool execution, adaptive planning, evidence tracking, and staged LLM review in a terminal-friendly workflow.
 
-## Current Flow
+## Highlights
 
-- Run `sage` to open the TUI.
-- Enter a local file path or a web target such as `http://localhost:5001/`.
-- SAGE explores the target, revisits discovered endpoints, records evidence, and writes reports under `artifacts/`.
-- You can use the built-in chat panel to ask the local LLM about the current run state.
+- adaptive planning with primary and secondary LLM roles
+- dedicated MCP audit flow for `initialize`, `tools/list`, `resources/list`, `prompts/list`, and `tools/call`
+- evidence, claims, snapshots, and verification outputs written under `artifacts/`
+- terminal UI for scans, artifact review, and local LLM chat
+- Docker-based local packaging path
 
-## Usage
+## Quick Start
 
-Start the UI:
+Install in editable mode:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -U pip setuptools wheel
+python3 -m pip install -e . --no-build-isolation
+```
+
+Open the TUI:
 
 ```bash
 sage
 ```
 
-Run a dedicated MCP audit:
+Run a target workflow:
+
+```bash
+sage run http://localhost:5001/
+```
+
+Run an MCP audit:
 
 ```bash
 sage mcp-audit http://127.0.0.1:3304/mcp
 ```
 
+## LLM Roles
+
+SAGE supports per-role routing through environment variables.
+
+- `SAGE_PLANNER_LLM_*`: primary planner
+- `SAGE_PLANNER_SECONDARY_LLM_*`: planner review
+- `SAGE_VERIFY_LLM_*`: shared verification fallback
+- `SAGE_REVIEW_PRIMARY_LLM_*`: result verification stage
+- `SAGE_REVIEW_SECONDARY_LLM_*`: optional middle verification stage
+- `SAGE_POC_LLM_*`: final PoC-oriented judgment
+- `SAGE_CHAT_LLM_*`: TUI chat
+
+Recommended `Codex -> Claude -> Codex` split:
+
+- `SAGE_PLANNER_LLM_*`: Codex
+- `SAGE_PLANNER_SECONDARY_LLM_*`: Claude
+- `SAGE_REVIEW_PRIMARY_LLM_*`: Claude
+- leave `SAGE_REVIEW_SECONDARY_LLM_*` unset
+- `SAGE_POC_LLM_*`: Codex
+
+Start from the included template:
+
+```bash
+cp .env.codex-claude.example .env
+```
+
+Then update the actual endpoint URLs, model names, and API keys for your environment.
+
+## CLI
+
+```bash
+sage run <target>
+sage verify <target>
+sage mcp-audit <target>
+sage tools
+sage check
+sage llm-check
+sage tui [target]
+```
+
 Inside the TUI:
 
-- `Target>`: enter a file path or `http://...` target, then press `Enter`
-- `Tab`: switch between target input and chat input
-- `Chat>`: ask questions about the current run
+- `Target>`: enter a file path or web target
+- `Tab`: switch between target and chat input
 - `j` / `k`: scroll chat when the chat input is empty
 - `q`: quit
 
-For MCP targets, `sage tui http://127.0.0.1:3304/mcp` will read the latest `mcp-audit` artifacts when they are newer than the general scan artifacts.
+## Docker
 
-
-
-## Local LLM
-
-SAGE auto-detects a local LLM endpoint at:
-
-- `http://127.0.0.1:11434` for Ollama
-- `http://127.0.0.1:8000/v1` for an OpenAI-compatible server
-
-If Ollama is installed, SAGE will try to start it automatically. If no local endpoint is reachable, verification and chat fall back or show an unavailable message.
-
-You can also split roles across two or more AI endpoints:
-
-- `SAGE_PLANNER_LLM_*`: used by adaptive planning
-- `SAGE_PLANNER_SECONDARY_LLM_*`: second-pass planner review for adaptive planning
-- `SAGE_VERIFY_LLM_*`: used by verification and `sage llm-check`
-- `SAGE_CHAT_LLM_*`: used by the TUI chat panel
-- `SAGE_LLM_*`: shared fallback for any role that does not have its own override
-
-For a staged review chain, verification also supports:
-
-- `SAGE_REVIEW_PRIMARY_LLM_*`: first-pass review
-- `SAGE_REVIEW_SECONDARY_LLM_*`: second-pass review
-- `SAGE_POC_LLM_*`: final PoC-oriented review
-
-If any of the staged review prefixes above are configured, SAGE will run verification in that order and keep the planner on its own LLM configuration.
-
-Example:
+Build and run the local image:
 
 ```bash
-export SAGE_PLANNER_LLM_PROVIDER=ollama
-export SAGE_PLANNER_LLM_BASE_URL=http://127.0.0.1:11434
-export SAGE_PLANNER_LLM_MODEL=qwen2.5-coder
-
-export SAGE_PLANNER_SECONDARY_LLM_PROVIDER=openai
-export SAGE_PLANNER_SECONDARY_LLM_BASE_URL=http://127.0.0.1:4000/v1
-export SAGE_PLANNER_SECONDARY_LLM_MODEL=claude-sonnet
-
-export SAGE_REVIEW_PRIMARY_LLM_PROVIDER=openai
-export SAGE_REVIEW_PRIMARY_LLM_BASE_URL=http://127.0.0.1:8000/v1
-export SAGE_REVIEW_PRIMARY_LLM_MODEL=gpt-4.1-mini
-
-export SAGE_REVIEW_SECONDARY_LLM_PROVIDER=openai
-export SAGE_REVIEW_SECONDARY_LLM_BASE_URL=http://127.0.0.1:4000/v1
-export SAGE_REVIEW_SECONDARY_LLM_MODEL=claude-sonnet
-
-export SAGE_POC_LLM_PROVIDER=openai
-export SAGE_POC_LLM_BASE_URL=http://127.0.0.1:8000/v1
-export SAGE_POC_LLM_MODEL=gpt-4.1
+docker build -t sage:local .
+docker run --rm sage:local
 ```
 
-## Output
+## Release Check
 
-Each run is written under a target-specific directory:
+Run the local release gate:
+
+```bash
+./scripts/release_check.sh
+```
+
+## Artifacts
+
+Runs write outputs under target-scoped artifact directories:
 
 ```text
 artifacts/<target>/run-001
-artifacts/<target>/run-002
 artifacts/<target>/latest
 artifacts/<target>/mcp-audit-001
 artifacts/<target>/latest-mcp-audit
 ```
-
-`latest` is used for the general web/local workflow. `latest-mcp-audit` is used for dedicated MCP audits.
 
 Typical files:
 
@@ -107,13 +123,5 @@ Typical files:
 - `snapshot.json`
 - `verification.json`
 - `verification.md`
-
-Typical MCP audit files:
-
 - `mcp_audit.md`
 - `mcp_evidence.json`
-- `runlog.json`
-- `runlog.summary.md`
-- `snapshot.json`
-- `verification.json`
-- `verification.md`

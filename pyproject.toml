@@ -17,3 +17,35 @@ dependencies = [
 
 [project.scripts]
 sage = "sage.app.cli:main"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = [
+  "sage",
+  "app",
+  "app.*",
+  "core",
+  "core.*",
+  "execution",
+  "execution.*",
+  "registry",
+  "registry.*",
+  "reporting",
+  "reporting.*",
+  "targets",
+  "targets.*",
+  "memory",
+  "memory.*",
+  "llm",
+  "llm.*",
+  "utils",
+  "utils.*",
+  "codeintel",
+  "codeintel.*",
+  "parsers",
+  "parsers.*",
+  "ui",
+  "ui.*",
+]

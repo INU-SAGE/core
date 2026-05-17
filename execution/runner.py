@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import time
@@ -17,12 +17,12 @@ from sage.utils.io import read_text, write_text
 
 @dataclass
 class ExecutionRuntime:
-    http: HTTPRunner = HTTPRunner()
-    browser: BrowserRunner = BrowserRunner()
-    code: CodeRunner = CodeRunner()
-    local: LocalRunner = LocalRunner()
-    container: ContainerRunner = ContainerRunner()
-    remote: RemoteRunner = RemoteRunner()
+    http: HTTPRunner = field(default_factory=HTTPRunner)
+    browser: BrowserRunner = field(default_factory=BrowserRunner)
+    code: CodeRunner = field(default_factory=CodeRunner)
+    local: LocalRunner = field(default_factory=LocalRunner)
+    container: ContainerRunner = field(default_factory=ContainerRunner)
+    remote: RemoteRunner = field(default_factory=RemoteRunner)
     cache_enabled: bool = True
     cache_ttl_sec: int = 3600
     cache_schema_version: int = 2

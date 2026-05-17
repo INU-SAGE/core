@@ -40,8 +40,9 @@ class VerificationJudge:
                 "Perform the final review. Decide whether the available evidence would support a defensible PoC and final verification outcome.",
             ),
         ]
-        if any(self._role_configured(prefix) for _, prefix, _ in configured):
-            return configured
+        enabled = [item for item in configured if self._role_configured(item[1])]
+        if enabled:
+            return enabled
         return [
             (
                 "verification",

@@ -292,3 +292,41 @@ def test_verifier_includes_mcp_context_in_stage_prompt(monkeypatch):
     assert prompts
     assert any("MCP audit" in system_prompt or "MCP" in system_prompt for system_prompt, _ in prompts)
     assert any("mcp_audit" in user_prompt and "tool_output_instruction_injection" in user_prompt for _, user_prompt in prompts)
+
+
+def test_verifier_uses_only_configured_stage_roles(monkeypatch):
+    monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "claude-stage")
+    monkeypatch.delenv("SAGE_REVIEW_SECONDARY_LLM_MODEL", raising=False)
+    monkeypatch.setenv("SAGE_POC_LLM_MODEL", "codex-stage")
+
+    calls: list[str] = []
+
+    def _fake_from_env(prefix: str):
+        calls.append(prefix)
+        mapping = {
+            "SAGE_REVIEW_PRIMARY_LLM": _StageStubLLM("triage"),
+            "SAGE_POC_LLM": _StageStubLLM("poc_review"),
+        }
+        return mapping[prefix]
+
+    monkeypatch.setattr("sage.core.verifier.LLMClient.from_env", _fake_from_env)
+
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "httpx", "target": "http://example.com", "params": {}},
+        result={"runner": "local", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{"type": "service", "value": "nginx", "confidence": 0.75}],
+    )
+    judge = VerificationJudge()
+    result = judge.evaluate(
+        target="example.com",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "llm_pipeline"
+    assert result["final_score"] == 95
+    assert [item["stage"] for item in result["verification_stages"]] == ["triage", "poc_review"]
+    assert calls == ["SAGE_REVIEW_PRIMARY_LLM", "SAGE_POC_LLM"]

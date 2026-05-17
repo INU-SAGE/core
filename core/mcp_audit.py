@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -90,6 +91,11 @@ class MCPAuditRunner:
     @classmethod
     def sync_latest_artifacts(cls, target_root: Path, out_dir: Path, file_names: list[str]) -> None:
         cls._sync_latest_dir(target_root=target_root, out_dir=out_dir, file_names=file_names)
+
+    @staticmethod
+    def _role_configured(prefix: str) -> bool:
+        keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC", "START_CMD"]
+        return any(f"{prefix}_{key}" in os.environ for key in keys)
 
     def _initial_plan(self, target: str) -> deque:
         return deque([self.planner._render_mcp_probe_step(target)])
@@ -252,7 +258,18 @@ class MCPAuditRunner:
 
     @staticmethod
     def _report_llm() -> LLMClient | None:
+        role_order = [
+            ("SAGE_POC_LLM", "SAGE_VERIFY_LLM"),
+            ("SAGE_REVIEW_PRIMARY_LLM", "SAGE_VERIFY_LLM"),
+            ("SAGE_VERIFY_LLM", "SAGE_LLM"),
+        ]
+        for prefix, fallback in role_order:
+            if prefix == "SAGE_VERIFY_LLM" or MCPAuditRunner._role_configured(prefix):
+                try:
+                    return LLMClient.from_env(prefix, fallback_prefix=fallback)
+                except LLMClientError:
+                    continue
         try:
-            return LLMClient.from_env("SAGE_VERIFY_LLM")
+            return LLMClient.from_env("SAGE_LLM")
         except LLMClientError:
             return None

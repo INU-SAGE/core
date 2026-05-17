@@ -5,8 +5,6 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlparse
 
-from playwright.sync_api import sync_playwright
-
 
 class _BrowserHTMLParser(HTMLParser):
     def __init__(self) -> None:
@@ -63,6 +61,12 @@ class _BrowserHTMLParser(HTMLParser):
 @dataclass
 class BrowserRunner:
     @staticmethod
+    def _sync_playwright():
+        from playwright.sync_api import sync_playwright
+
+        return sync_playwright
+
+    @staticmethod
     def _build_url(target: str, request_cfg: dict[str, Any]) -> str:
         if request_cfg.get("url"):
             return str(request_cfg["url"])
@@ -85,7 +89,7 @@ class BrowserRunner:
         wait_until = str(request_cfg.get("wait_until", "networkidle") or "networkidle")
 
         try:
-            with sync_playwright() as p:
+            with self._sync_playwright()() as p:
                 browser = p.chromium.launch(headless=True)
                 page = browser.new_page()
                 page.goto(url, wait_until=wait_until, timeout=timeout * 1000)

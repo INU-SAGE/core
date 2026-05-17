@@ -1,5 +1,5 @@
-from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.mcp_audit import MCPAuditRunner
+from sage.core.orchestrator import SAGECoreOrchestrator
 
 
 def test_multi_instance_http_request_steps_have_distinct_signatures():
@@ -75,3 +75,42 @@ def test_mcp_audit_writes_running_snapshot_early(tmp_path, monkeypatch):
     runner.run("http://example.com/mcp")
 
     assert seen["value"] is True
+
+
+def test_mcp_audit_report_llm_prefers_poc_role(monkeypatch):
+    calls: list[tuple[str, str | None]] = []
+
+    class _StubClient:
+        pass
+
+    def _fake_from_env(prefix: str = "SAGE_LLM", fallback_prefix: str | None = "SAGE_LLM"):
+        calls.append((prefix, fallback_prefix))
+        return _StubClient()
+
+    monkeypatch.setenv("SAGE_POC_LLM_MODEL", "codex")
+    monkeypatch.setattr("sage.core.mcp_audit.LLMClient.from_env", _fake_from_env)
+
+    client = MCPAuditRunner._report_llm()
+
+    assert isinstance(client, _StubClient)
+    assert calls == [("SAGE_POC_LLM", "SAGE_VERIFY_LLM")]
+
+
+def test_mcp_audit_report_llm_falls_back_to_verify_role(monkeypatch):
+    calls: list[tuple[str, str | None]] = []
+
+    class _StubClient:
+        pass
+
+    def _fake_from_env(prefix: str = "SAGE_LLM", fallback_prefix: str | None = "SAGE_LLM"):
+        calls.append((prefix, fallback_prefix))
+        return _StubClient()
+
+    monkeypatch.delenv("SAGE_POC_LLM_MODEL", raising=False)
+    monkeypatch.delenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", raising=False)
+    monkeypatch.setattr("sage.core.mcp_audit.LLMClient.from_env", _fake_from_env)
+
+    client = MCPAuditRunner._report_llm()
+
+    assert isinstance(client, _StubClient)
+    assert calls == [("SAGE_VERIFY_LLM", "SAGE_LLM")]
