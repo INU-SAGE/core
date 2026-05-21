@@ -103,7 +103,10 @@ def test_agentic_self_correct_normalizes_llm_command_when_forced():
         {
             "tool": "agent_shell",
             "target": "http://example.com",
-            "params": {"command": "curl -s http://example.com/xss?q=%3Cscript%3E1%3C/script%3E"},
+            "params": {
+                "command": "curl -s http://example.com/xss?q=%3Cscript%3E1%3C/script%3E",
+                "workdir": "/Users/unreal/Documents/졸작/sage/artifacts/http_example.com/poc",
+            },
             "time_based": True,
             "planner_source": "agentic_primary",
             "planner_rationale": "run a direct probe",
@@ -139,6 +142,7 @@ def test_agentic_self_correct_allows_multiple_distinct_agent_shell_steps():
     assert len(next_steps) == 2
     assert next_steps[0]["tool"] == "agent_shell"
     assert "artifacts/http_example.com/poc" in next_steps[0]["params"]["command"]
+    assert next_steps[0]["params"]["workdir"].endswith("artifacts/http_example.com/poc")
     assert next_steps[1]["tool"] == "agent_shell"
     assert next_steps[1]["params"]["command"].endswith("/solve.py")
 
@@ -559,3 +563,64 @@ def test_repo_symbol_search_reads_relevant_file_contents(tmp_path):
     assert any("app.py" in command and "sed -n '1,260p'" in command for command in commands)
     assert any("AESCrypto.py" in command for command in commands)
     assert any("find" in command and "Util" in command for command in commands)
+
+
+def test_repo_natural_language_command_is_not_executed_as_shell():
+    planner = AdaptivePlannerSelfCorrection(
+        llm=_StubLLM(
+            {
+                "rationale": "read the repo",
+                "next_steps": [
+                    {"command": "Show repository structure to locate app.py and supporting modules", "target": "target"},
+                ],
+            }
+        )
+    )
+
+    next_steps = planner.self_correct(
+        step={"tool": "bootstrap", "target": "/tmp/repo", "params": {}},
+        result={"exit_code": 0, "stdout": ""},
+        observations=[],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        force=True,
+    )
+
+    assert next_steps == []
+
+
+def test_repo_symbol_search_command_is_normalized_from_llm_command(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    planner = AdaptivePlannerSelfCorrection(
+        llm=_StubLLM(
+            {
+                "rationale": "look for padding handling",
+                "next_steps": [
+                    {"command": f"symbol_search --query \"padding\" {repo}", "target": "target"},
+                ],
+            }
+        )
+    )
+
+    next_steps = planner.self_correct(
+        step={"tool": "bootstrap", "target": str(repo), "params": {}},
+        result={"exit_code": 0, "stdout": ""},
+        observations=[],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        force=True,
+    )
+
+    assert next_steps == [
+        {
+            "tool": "symbol_search",
+            "target": str(repo),
+            "params": {"query": "padding"},
+            "time_based": True,
+            "planner_source": "agentic_primary",
+            "planner_rationale": "look for padding handling",
+        }
+    ]

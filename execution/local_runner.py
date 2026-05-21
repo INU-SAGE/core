@@ -9,6 +9,14 @@ from string import Formatter
 
 class LocalRunner:
     @staticmethod
+    def _decode_output(value) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="replace")
+        return str(value)
+
+    @staticmethod
     def _bin_dir() -> Path:
         return Path(__file__).resolve().parents[1] / ".tools" / "bin"
 
@@ -50,21 +58,28 @@ class LocalRunner:
         args = self._render_args(local.get("args", []), context)
         timeout = int(step.get("timeout_sec", 60))
         resolved_command = self._resolve_command(command)
+        workdir = str(params.get("workdir", "") or "").strip()
         env = os.environ.copy()
         tool_bin = str(self._bin_dir())
         env["PATH"] = tool_bin if not env.get("PATH") else f"{tool_bin}{os.pathsep}{env['PATH']}"
+        cwd = None
+        if workdir:
+            cwd_path = Path(workdir).expanduser().resolve()
+            cwd_path.mkdir(parents=True, exist_ok=True)
+            cwd = str(cwd_path)
 
         try:
             proc = subprocess.run(
                 [resolved_command, *args],
                 capture_output=True,
-                text=True,
+                text=False,
                 timeout=timeout,
                 check=False,
                 env=env,
+                cwd=cwd,
             )
-            stdout = proc.stdout or ""
-            stderr = proc.stderr or ""
+            stdout = self._decode_output(proc.stdout)
+            stderr = self._decode_output(proc.stderr)
             exit_code = proc.returncode
         except FileNotFoundError:
             return {
@@ -77,7 +92,7 @@ class LocalRunner:
         except subprocess.TimeoutExpired as exc:
             return {
                 "observations": [],
-                "stdout": (exc.stdout or ""),
+                "stdout": self._decode_output(exc.stdout),
                 "stderr": f"timeout after {timeout}s",
                 "exit_code": 124,
                 "runner": "local",

@@ -55,6 +55,50 @@ def test_local_runner_executes_agent_shell_command():
     assert result["stdout"] == "probe-ok"
 
 
+def test_local_runner_decodes_non_utf8_output_with_replacement(monkeypatch):
+    runner = LocalRunner()
+    step = {"tool": "agent_shell", "target": "repo", "params": {"command": "cat file"}}
+    tool = {
+        "runners": {
+            "local": {"command": "sh", "args": ["-lc", "{command}"]},
+        }
+    }
+
+    class _Proc:
+        stdout = b"ok-\xb6-end"
+        stderr = b""
+        returncode = 0
+
+    monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: _Proc())
+
+    result = runner.run(step, tool)
+
+    assert result["runner"] == "local"
+    assert result["exit_code"] == 0
+    assert result["stdout"] == "ok-\ufffd-end"
+
+
+def test_local_runner_executes_in_requested_workdir(tmp_path):
+    runner = LocalRunner()
+    workdir = tmp_path / "poc"
+    step = {
+        "tool": "agent_shell",
+        "target": "repo",
+        "params": {"command": "pwd", "workdir": str(workdir)},
+    }
+    tool = {
+        "runners": {
+            "local": {"command": "sh", "args": ["-lc", "{command}"]},
+        }
+    }
+
+    result = runner.run(step, tool)
+
+    assert result["runner"] == "local"
+    assert result["exit_code"] == 0
+    assert result["stdout"].strip() == str(workdir.resolve())
+
+
 def test_http_runner_extracts_forms_links_and_reflection():
     runner = HTTPRunner()
     step = {

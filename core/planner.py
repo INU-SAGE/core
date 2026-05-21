@@ -5,6 +5,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 from typing import Any
 from urllib.parse import urlparse
@@ -154,6 +155,8 @@ class AdaptivePlannerSelfCorrection:
         return str(project_root / "artifacts" / safe_target / "poc")
 
     def _render_command_step(self, command: str, target: str, host_target: str, web_target: str) -> dict:
+        target_kind = detect_target_spec(target).kind
+        workdir = str(Path(target).expanduser().resolve()) if target_kind == "repo" else self._artifact_root(target)
         rendered_command = self._render_command_template(
             command,
             {
@@ -166,9 +169,80 @@ class AdaptivePlannerSelfCorrection:
         return {
             "tool": "agent_shell",
             "target": target,
-            "params": {"command": rendered_command},
+            "params": {"command": rendered_command, "workdir": workdir},
             "time_based": True,
         }
+
+    @staticmethod
+    def _looks_like_shell_command(command: str) -> bool:
+        text = str(command or "").strip()
+        if not text:
+            return False
+        first = text.split()[0].strip().lower()
+        allowed_prefixes = {
+            "python",
+            "python3",
+            "bash",
+            "sh",
+            "zsh",
+            "ls",
+            "cat",
+            "sed",
+            "rg",
+            "grep",
+            "find",
+            "pwd",
+            "curl",
+            "pytest",
+            "node",
+            "php",
+            "env",
+            "mkdir",
+            "cp",
+            "mv",
+            "chmod",
+            "touch",
+            "head",
+            "tail",
+            "awk",
+            "xxd",
+            "./",
+        }
+        if first in allowed_prefixes or first.startswith("./"):
+            return True
+        return any(token in text for token in ("|", "&&", ";", ">", "<", "$(", "`"))
+
+    @staticmethod
+    def _normalize_repo_command_as_tool(command: str, repo_target: str) -> dict[str, Any] | None:
+        text = str(command or "").strip()
+        if not text:
+            return None
+        lowered = text.lower()
+        if lowered == "repo_index" or lowered.startswith("repo_index "):
+            return {
+                "tool": "repo_index",
+                "target": repo_target,
+                "params": {},
+                "time_based": True,
+            }
+        if lowered.startswith("symbol_search"):
+            match = re.search(r"(?:--query|-q)\s+(['\"]?)(.+?)\1(?:\s|$)", text)
+            if not match:
+                parts = text.split(None, 2)
+                if len(parts) >= 2 and not parts[1].startswith("/"):
+                    query = parts[1].strip().strip("'\"")
+                else:
+                    query = ""
+            else:
+                query = match.group(2).strip()
+            if query:
+                return {
+                    "tool": "symbol_search",
+                    "target": repo_target,
+                    "params": {"query": query},
+                    "time_based": True,
+                }
+        return None
 
     def _render_structure(self, value: Any, context: dict[str, str]) -> Any:
         if isinstance(value, str):
@@ -261,7 +335,10 @@ class AdaptivePlannerSelfCorrection:
         return {
             "tool": "agent_shell",
             "target": str(Path(repo_root).expanduser().resolve()),
-            "params": {"command": self._repo_recursive_dump_command(repo_root)},
+            "params": {
+                "command": self._repo_recursive_dump_command(repo_root),
+                "workdir": str(Path(repo_root).expanduser().resolve()),
+            },
             "time_based": True,
             "planner_source": "bootstrap",
             "planner_rationale": rationale,
@@ -342,7 +419,7 @@ class AdaptivePlannerSelfCorrection:
                 {
                     "tool": "agent_shell",
                     "target": str(repo_path),
-                    "params": {"command": command},
+                    "params": {"command": command, "workdir": str(repo_path)},
                     "time_based": True,
                     "planner_source": "heuristic",
                     "planner_rationale": f"read relevant source file after {tool} exit={exit_code}",
@@ -361,7 +438,7 @@ class AdaptivePlannerSelfCorrection:
                 {
                     "tool": "agent_shell",
                     "target": str(repo_path),
-                    "params": {"command": command},
+                    "params": {"command": command, "workdir": str(repo_path)},
                     "time_based": True,
                     "planner_source": "heuristic",
                     "planner_rationale": f"read utility source files after {tool} exit={exit_code}",
@@ -559,6 +636,21 @@ class AdaptivePlannerSelfCorrection:
                 command_tool = "agent_shell"
                 if command_tool not in manifest_tools:
                     continue
+                if detect_target_spec(step_target).kind == "repo":
+                    normalized_repo_tool = self._normalize_repo_command_as_tool(command, step_target)
+                    if normalized_repo_tool is not None:
+                        normalized_repo_tool["planner_source"] = planner_source
+                        normalized_repo_tool["planner_rationale"] = planner_rationale or llm_rationale_text
+                        if planner_review_rationale:
+                            normalized_repo_tool["planner_review_rationale"] = planner_review_rationale
+                        rendered_signature = _step_signature(normalized_repo_tool)
+                        if rendered_signature in temp_pending_step_signatures:
+                            continue
+                        normalized.append(normalized_repo_tool)
+                        temp_pending_step_signatures.add(rendered_signature)
+                        continue
+                    if not self._looks_like_shell_command(command):
+                        continue
                 if not self._allow_tool(command_tool, profile=profile, force=force, tools_manifest=tools_manifest):
                     continue
                 rendered_step = self._render_command_step(
