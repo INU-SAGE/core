@@ -124,6 +124,55 @@ def test_verifier_accepts_minimal_llm_result_and_synthesizes_reason():
     assert result["reason"]
 
 
+def test_verifier_downgrades_exploit_pass_without_dynamic_validation():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "repo_index", "target": "/tmp/repo", "params": {}},
+        result={"runner": "builtin_code", "exit_code": 0, "stdout": "{}", "stderr": ""},
+        observations=[{"type": "risky_symbol", "value": "secure_secret@app.py:96 score=5", "confidence": 0.88}],
+    )
+    evidence.add(
+        step={"tool": "agent_shell", "target": "/tmp/repo", "params": {"command": "cat app.py"}},
+        result={"runner": "local", "exit_code": 0, "stdout": "def secure_secret(): pass", "stderr": ""},
+        observations=[],
+    )
+    judge = VerificationJudge(llm=_StubLLM())
+    result = judge.evaluate(
+        target="http://example.com",
+        profile="exploit",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "llm"
+    assert result["verdict"] == "fail"
+    assert result["final_score"] == 69
+    assert "live PoC execution evidence" in result["reason"]
+    assert any("Execute the PoC against the live target" in item for item in result["next_actions"])
+
+
+def test_verifier_keeps_exploit_pass_with_dynamic_validation():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "http_request", "target": "http://example.com/secret", "params": {"method": "GET"}},
+        result={"runner": "builtin", "exit_code": 0, "stdout": "URL: http://example.com/secret\nStatus: 200\nBody:\nflag{test}", "stderr": ""},
+        observations=[{"type": "vuln", "value": "flag_disclosure", "confidence": 0.97}],
+    )
+    judge = VerificationJudge(llm=_StubLLM())
+    result = judge.evaluate(
+        target="http://example.com/secret",
+        profile="exploit",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "llm"
+    assert result["verdict"] == "pass"
+    assert result["final_score"] == 88
+
+
 def test_verifier_recovers_from_text_format_when_json_is_invalid():
     evidence = EvidenceStore()
     evidence.add(

@@ -9,6 +9,8 @@ from sage.app.tui import _artifact_key
 from sage.app.tui import _chat_lines
 from sage.app.tui import _clamp_chat_scroll
 from sage.app.tui import _classify_target
+from sage.app.tui import _compose_operator_instruction
+from sage.app.tui import _context_hypothesis_instruction
 from sage.app.tui import _contains_hangul
 from sage.app.tui import _display_width
 from sage.app.tui import _effective_runtime_artifacts
@@ -108,7 +110,8 @@ def test_refresh_key_requires_ctrl_r_or_f5():
 def test_next_focus_cycles_target_context_command_chat():
     assert _next_focus("target") == "context"
     assert _next_focus("context") == "command"
-    assert _next_focus("command") == "chat"
+    assert _next_focus("command") == "description"
+    assert _next_focus("description") == "chat"
     assert _next_focus("chat") == "target"
     assert _next_focus("unknown") == "target"
 
@@ -508,6 +511,7 @@ def test_run_scan_with_context_repo_runs_both_targets(monkeypatch, tmp_path: Pat
     assert len(captured) == 2
     assert captured[0]["target"] == str(repo.resolve())
     assert captured[1]["target"] == "http://example.com"
+    assert "Use any local context already collected" in captured[1]["instruction"]
 
 
 def test_run_scan_with_context_repo_still_runs_when_instruction_is_empty(monkeypatch, tmp_path: Path):
@@ -571,6 +575,34 @@ def test_profile_for_scan_uses_exploit_for_repo_with_instruction():
     assert _profile_for_scan("web", "generate a poc script and capture the flag") == "exploit"
     assert _profile_for_scan("web", "its padding oracle") == "exploit"
     assert _profile_for_scan("web", "", context_root="/tmp/repo") == "exploit"
+
+
+def test_context_hypothesis_instruction_uses_repo_signals():
+    kg = KnowledgeGraph(
+        nodes={
+            "risky_symbol:secure_secret@app.py:96": {"type": "risky_symbol", "confidence": 0.88},
+            "endpoint:http://example.com/secure/secret": {"type": "endpoint", "confidence": 0.85},
+        }
+    )
+    evidence = EvidenceStore()
+
+    text = _context_hypothesis_instruction(kg, evidence)
+
+    assert "Context-derived hypothesis" in text
+    assert "secure_secret@app.py:96" in text
+
+
+def test_compose_operator_instruction_includes_description_and_wargame_goal():
+    text = _compose_operator_instruction(
+        "find flag",
+        "This is a Dreamhack challenge and the web app returns encrypted tokens.",
+        [{"role": "user", "content": "password.txt is empty"}],
+    )
+
+    assert "Wargame mode" in text
+    assert "Primary objective: find flag" in text
+    assert "Problem description:" in text
+    assert "Recent operator notes:" in text
 
 
 def test_wrap_display_text_handles_hangul_width():

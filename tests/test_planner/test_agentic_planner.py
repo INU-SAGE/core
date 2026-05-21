@@ -590,6 +590,56 @@ def test_repo_natural_language_command_is_not_executed_as_shell():
     assert next_steps == []
 
 
+def test_repo_low_value_ls_command_is_filtered():
+    planner = AdaptivePlannerSelfCorrection(
+        llm=_StubLLM(
+            {
+                "rationale": "inspect the repo",
+                "next_steps": [
+                    {"command": "ls /tmp/repo", "target": "target"},
+                ],
+            }
+        )
+    )
+
+    next_steps = planner.self_correct(
+        step={"tool": "bootstrap", "target": "/tmp/repo", "params": {}},
+        result={"exit_code": 0, "stdout": ""},
+        observations=[],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        force=True,
+    )
+
+    assert next_steps == []
+
+
+def test_requests_one_liner_is_filtered_in_favor_of_http_tools():
+    planner = AdaptivePlannerSelfCorrection(
+        llm=_StubLLM(
+            {
+                "rationale": "probe with python requests",
+                "next_steps": [
+                    {"command": "python3 -c \"import requests; print(requests.get('http://example.com').text)\"", "target": "web"},
+                ],
+            }
+        )
+    )
+
+    next_steps = planner.self_correct(
+        step={"tool": "bootstrap", "target": "http://example.com", "params": {}},
+        result={"exit_code": 0, "stdout": ""},
+        observations=[],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        force=True,
+    )
+
+    assert next_steps == []
+
+
 def test_repo_symbol_search_command_is_normalized_from_llm_command(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

@@ -23,7 +23,7 @@ from sage.targets import detect_target_spec
 class AdaptivePlannerSelfCorrection:
     """Adaptive planner with heuristic + LLM agentic next-step selection."""
     max_retries_per_tool: int = 1
-    max_llm_steps: int = 3
+    max_llm_steps: int = 7
     llm: LLMClient | None = None
     secondary_llm: LLMClient | None = None
     _retry_count: dict[str, int] = field(default_factory=dict)
@@ -66,7 +66,16 @@ class AdaptivePlannerSelfCorrection:
             tags.add("discovery")
         if any(token in text for token in ["browser", "render", "javascript", "js", "dom"]):
             tags.add("browser")
+        if any(token in text for token in ["context-derived hypothesis", "use the local codebase as the primary guide", "authoritative", "repo-derived leads"]):
+            tags.add("focused")
+        if any(token in text for token in ["flag", "flag.txt", "wargame", "ctf", "dreamhack"]):
+            tags.add("wargame")
         return tags
+
+    @staticmethod
+    def _has_explicit_port(target: str) -> bool:
+        parsed = urlparse(target if target.startswith(("http://", "https://")) else f"http://{target}")
+        return parsed.port is not None
 
     @staticmethod
     def _tool_policy(tool_meta: dict) -> tuple[bool, bool]:
@@ -211,6 +220,28 @@ class AdaptivePlannerSelfCorrection:
         if first in allowed_prefixes or first.startswith("./"):
             return True
         return any(token in text for token in ("|", "&&", ";", ">", "<", "$(", "`"))
+
+    @staticmethod
+    def _is_low_value_shell_command(command: str, target_kind: str) -> bool:
+        text = str(command or "").strip()
+        lowered = text.lower()
+        if not text:
+            return True
+        if "import requests" in lowered and ("requests.get(" in lowered or "requests.post(" in lowered):
+            return True
+        if target_kind != "repo":
+            return False
+        if lowered in {"ls", "pwd"}:
+            return True
+        if lowered.startswith("cd ") and "&&" not in lowered:
+            return True
+        if lowered.startswith("cd ") and "&& ls" in lowered and "sed " not in lowered and "cat " not in lowered and "python" not in lowered:
+            return True
+        if lowered.startswith("find ") and "cat " not in lowered and "sed " not in lowered and "python" not in lowered:
+            return True
+        if lowered.startswith("ls ") and "app.py" not in lowered and "aescrypto" not in lowered and "guestbook" not in lowered:
+            return True
+        return False
 
     @staticmethod
     def _normalize_repo_command_as_tool(command: str, repo_target: str) -> dict[str, Any] | None:
@@ -651,6 +682,8 @@ class AdaptivePlannerSelfCorrection:
                         continue
                     if not self._looks_like_shell_command(command):
                         continue
+                if self._is_low_value_shell_command(command, detect_target_spec(step_target).kind):
+                    continue
                 if not self._allow_tool(command_tool, profile=profile, force=force, tools_manifest=tools_manifest):
                     continue
                 rendered_step = self._render_command_step(
@@ -817,6 +850,7 @@ class AdaptivePlannerSelfCorrection:
         scan_mode: str,
         instruction: str,
         force: bool,
+        kg: Any | None = None,
     ) -> list[dict]:
         if detect_target_spec(target).kind != "web":
             return []
@@ -828,10 +862,15 @@ class AdaptivePlannerSelfCorrection:
         host_target, web_target, _ = self._normalize_targets(target)
         client = self._planner_clients()[0][1]
 
+        exit_code = result.get("exit_code")
+        adaptive_instruction = ""
+        if exit_code != 0:
+            adaptive_instruction = "The previous step FAILED. Analyze stderr/stdout to bypass the issue (e.g., WAF, timeout, missing param) or suggest an alternative tool. "
+
         system_prompt = (
             "You are an autonomous security scan planner. "
             "Return strict JSON with keys: rationale, next_steps. "
-            "next_steps must be a list of up to 3 items. "
+            "next_steps must be a list of up to 5 items. "
             "Each item must contain either tool, command, action=http_request, action=form_submit, action=browser_visit, or action=mcp_call. "
             "tool items use keys: tool, target, params. "
             "command items use keys: command, target. "
@@ -852,8 +891,11 @@ class AdaptivePlannerSelfCorrection:
             "you may propose agent_shell steps that create helper files under {artifact_root}, run them, and capture stdout/stderr as proof. "
             "If the observations, stdout/stderr, source snippets, or instruction suggest crypto-oracle behavior, credential recovery, or a likely flag/challenge secret, "
             "prefer concrete extraction and proof over more reconnaissance, and treat recovered flag-like values as the primary goal. "
+            "If the instruction contains VERIFICATION_HANDOFF_JSON, treat it as authoritative Claude review state: continue from its phase, execute its next actions, and do not stop at explanation. "
+            "If the instruction indicates wargame mode, prioritize credentials, secrets, flags, flag.txt, and shortest exploit path over generic enumeration. "
             "When MCP observations are present, prefer mcp_call actions for initialize, tools/list, resources/list, prompts/list, "
-            "and safe read-only tools/call follow-ups over generic web crawling."
+            "and safe read-only tools/call follow-ups over generic web crawling. "
+            f"{adaptive_instruction}"
         )
         mcp_observations = [item for item in observations[:30] if any(token in str(item.get("type", "")) for token in ("mcp",)) or str(item.get("type", "")) in {"capability", "exposure", "service"}]
         visible_forms = [
@@ -862,15 +904,19 @@ class AdaptivePlannerSelfCorrection:
             if str(item.get("type", "")) == "form"
         ]
         visible_forms = [item for item in visible_forms if isinstance(item, dict)]
+        
+        kg_summary = kg.summary() if kg and hasattr(kg, "summary") else {}
+
         user_prompt = {
             "target": target,
             "profile": profile,
             "scan_mode": scan_mode,
             "instruction": instruction,
+            "global_knowledge_graph": kg_summary,
             "current_step": {
                 "tool": step.get("tool"),
                 "target": step.get("target"),
-                "exit_code": result.get("exit_code"),
+                "exit_code": exit_code,
             },
             "observations": observations[:20],
             "visible_forms": visible_forms[:10],
@@ -926,16 +972,23 @@ class AdaptivePlannerSelfCorrection:
         profile: str,
         instruction: str,
         force: bool,
+        kg: Any | None = None,
     ) -> list[dict]:
         if self._llm_usable is False:
             return []
         tools_manifest = load_tools_manifest()
         available_tools = ["repo_index", "symbol_search", "agent_shell"]
         client = self._planner_clients()[0][1]
+
+        exit_code = result.get("exit_code")
+        adaptive_instruction = ""
+        if exit_code != 0:
+            adaptive_instruction = "The previous step FAILED. Analyze stderr/stdout to bypass the issue or propose an alternative action. "
+
         system_prompt = (
             "You are an autonomous repository security planner. "
             "Return strict JSON with keys: rationale, next_steps. "
-            "next_steps must be a list of up to 3 items. "
+            "next_steps must be a list of up to 5 items. "
             "Each item must contain either tool or command. "
             "Prefer repo_index, symbol_search, and precise rg/python/bash commands that materially advance validation. "
             "If the profile is exploit or the instruction asks for PoC, solve, flag, local run, or execution, "
@@ -943,16 +996,22 @@ class AdaptivePlannerSelfCorrection:
             "or produce a solve.py under {artifact_root} and run it. "
             "If source code or execution output suggests a likely flag, challenge secret, or recoverable credential, "
             "prioritize extracting it and capturing the exact proof instead of stopping at suspicion. "
-            "Avoid destructive commands and keep noise low."
+            "If the instruction contains VERIFICATION_HANDOFF_JSON or a wargame objective, follow the phase order strictly: read_code -> extract_values -> build_payload -> execute_poc -> validate_response. "
+            "Avoid destructive commands and keep noise low. "
+            f"{adaptive_instruction}"
         )
+
+        kg_summary = kg.summary() if kg and hasattr(kg, "summary") else {}
+
         user_prompt = {
             "target": target,
             "profile": profile,
             "instruction": instruction,
+            "global_knowledge_graph": kg_summary,
             "current_step": {
                 "tool": step.get("tool"),
                 "target": step.get("target"),
-                "exit_code": result.get("exit_code"),
+                "exit_code": exit_code,
             },
             "observations": observations[:20],
             "stdout": self._truncate_text(str(result.get("stdout", ""))),
@@ -1056,6 +1115,7 @@ class AdaptivePlannerSelfCorrection:
         instruction: str = "",
         profile: str = "safe",
         force: bool = False,
+        kg: Any | None = None,
     ) -> list[dict]:
         target_spec = detect_target_spec(target)
         if target_spec.kind == "repo":
@@ -1093,6 +1153,7 @@ class AdaptivePlannerSelfCorrection:
                     profile=profile,
                     instruction=instruction,
                     force=force,
+                    kg=kg,
                 )
                 plan.extend(llm_seed)
                 return plan
@@ -1126,11 +1187,13 @@ class AdaptivePlannerSelfCorrection:
         # default/auto/adaptive: start with minimal reconnaissance and let follow-up
         # tools be selected dynamically based on observations.
         if scenario_key in {"default", "auto", "adaptive"}:
-            if not is_local and "." in host:
+            focused_recon = "focused" in tags or (profile == "exploit" and self._has_explicit_port(web_target))
+            if not focused_recon and not is_local and "." in host:
                 plan.append({"tool": "subfinder", "target": host, "params": {}})
-            if not is_local:
+            if not focused_recon and not is_local:
                 plan.append({"tool": "naabu", "target": host, "params": {}, "time_based": True})
             plan.append({"tool": "httpx", "target": web_target, "params": {}, "time_based": True})
+            plan.append({"tool": "http_request", "target": web_target, "params": {"method": "GET", "url": web_target}, "time_based": True})
             if scan_mode == "deep" or "browser" in tags:
                 plan.append({"tool": "browser_visit", "target": web_target, "params": {"path": "/"}, "time_based": True})
             if scan_mode == "deep":
@@ -1161,6 +1224,7 @@ class AdaptivePlannerSelfCorrection:
                 scan_mode=scan_mode,
                 instruction=instruction,
                 force=force,
+                kg=kg,
             )
             plan.extend(llm_seed)
             return plan
@@ -1207,6 +1271,7 @@ class AdaptivePlannerSelfCorrection:
         scan_mode: str = "balanced",
         instruction: str = "",
         force: bool = False,
+        kg: Any | None = None,
     ) -> list[dict]:
         tool = step.get("tool", "")
         exit_code = int(result.get("exit_code", 0))
@@ -1264,6 +1329,7 @@ class AdaptivePlannerSelfCorrection:
                 profile=profile,
                 instruction=instruction,
                 force=force,
+                kg=kg,
             )
             if llm_repo_steps:
                 return llm_repo_steps
@@ -1541,6 +1607,7 @@ class AdaptivePlannerSelfCorrection:
             scan_mode=scan_mode,
             instruction=instruction,
             force=force,
+            kg=kg,
         )
 
         if exit_code == 0:

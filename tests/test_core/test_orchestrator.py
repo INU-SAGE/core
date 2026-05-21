@@ -172,3 +172,30 @@ def test_orchestrator_continues_from_verification_next_actions(monkeypatch, tmp_
 
     assert orchestrator.runtime.calls == ["httpx", "http_request"]
     assert orchestrator.planner.feedback_calls == 1
+
+
+def test_verification_followup_instruction_includes_structured_handoff():
+    orchestrator = SAGECoreOrchestrator(profile="exploit")
+    orchestrator.evidence.add(
+        step={"tool": "repo_index", "target": "/tmp/repo", "params": {}},
+        result={"runner": "builtin_code", "exit_code": 0, "stdout": "password = secret", "stderr": ""},
+        observations=[{"type": "risky_symbol", "value": "secure_secret@app.py:96 score=5", "confidence": 0.88}],
+    )
+
+    steps = orchestrator._verification_feedback_steps(
+        target="http://example.com",
+        verification={"verdict": "fail", "final_score": 60, "reason": "need poc", "next_actions": ["Use the recovered secret in a live request"]},
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        force=True,
+    )
+
+    # No configured verifier LLM means no actual step generation, but the payload helper should still be derivable.
+    handoff = orchestrator._verification_handoff_payload(
+        {"verdict": "fail", "final_score": 60, "reason": "need poc", "next_actions": ["Use the recovered secret in a live request"]}
+    )
+    assert handoff["execution_required"] is True
+    assert handoff["phase"] in {"extract_values", "build_payload", "execute_poc", "validate_response"}
+    assert any("secret" in item.lower() for item in handoff["known_values"])
+    assert steps == []

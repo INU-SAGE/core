@@ -5,6 +5,7 @@ import json
 import locale
 import logging
 from pathlib import Path
+import time
 import textwrap
 import threading
 import unicodedata
@@ -134,6 +135,44 @@ def _profile_for_scan(target_kind: str, instruction: str, context_root: str = ""
     return "safe"
 
 
+def _is_wargame_text(text: str) -> bool:
+    lowered = str(text or "").lower()
+    return any(token in lowered for token in ("flag", "flag.txt", "wargame", "ctf", "dreamhack"))
+
+
+def _recent_chat_notes(chat_history: list[dict], limit: int = 4) -> str:
+    notes: list[str] = []
+    for item in chat_history[-limit:]:
+        role = str(item.get("role", "")).strip().lower()
+        content = " ".join(str(item.get("content", "") or "").split())
+        if not content:
+            continue
+        prefix = "user" if role == "user" else "assistant"
+        notes.append(f"{prefix}: {content[:240]}")
+    return "\n".join(notes)
+
+
+def _compose_operator_instruction(command: str, description: str, chat_history: list[dict]) -> str:
+    command_text = str(command or "").strip()
+    description_text = str(description or "").strip()
+    chat_notes = _recent_chat_notes(chat_history)
+    parts: list[str] = []
+    if command_text:
+        parts.append(f"Primary objective: {command_text}")
+    if description_text:
+        parts.append(f"Problem description: {description_text}")
+    if chat_notes:
+        parts.append("Recent operator notes:\n" + chat_notes)
+    combined = "\n\n".join(parts).strip()
+    if _is_wargame_text(f"{command_text}\n{description_text}\n{chat_notes}"):
+        prefix = (
+            "Wargame mode: prioritize discovering the shortest valid exploit chain, extracting the real flag or flag.txt value, "
+            "and proving it with executable evidence. Prefer concrete credentials, secrets, tokens, and flag-bearing endpoints over broad reconnaissance."
+        )
+        return f"{prefix}\n\n{combined}".strip()
+    return combined
+
+
 def _looks_like_mcp_target(target: str) -> bool:
     parsed = urlparse(str(target or "").strip())
     if parsed.scheme not in {"http", "https"}:
@@ -153,8 +192,33 @@ def _should_use_mcp_audit(target: str, target_kind: str) -> bool:
     return _looks_like_mcp_target(target)
 
 
-def _load_artifacts(target: str) -> dict:
+def _artifact_is_fresh(out_dir: Path, min_mtime: float | None) -> bool:
+    if min_mtime is None:
+        return True
+    candidates = [
+        out_dir / "snapshot.json",
+        out_dir / "runlog.json",
+        out_dir / "runlog.summary.md",
+        out_dir / "report.md",
+        out_dir / "verification.json",
+    ]
+    existing = [path for path in candidates if path.exists()]
+    if not existing:
+        return False
+    latest_mtime = max(path.stat().st_mtime for path in existing)
+    return latest_mtime >= min_mtime
+
+
+def _load_artifacts(target: str, min_mtime: float | None = None) -> dict:
     out_dir, artifact_mode = _select_artifact_dir(target)
+    if not _artifact_is_fresh(out_dir, min_mtime):
+        return {
+            "summary": "",
+            "runlog": [],
+            "snapshot": {"status": "running"},
+            "verification": {},
+            "artifact_mode": artifact_mode,
+        }
     summary_path = out_dir / "runlog.summary.md"
     runlog_path = out_dir / "runlog.json"
     snapshot_path = out_dir / "snapshot.json"
@@ -202,6 +266,45 @@ def _merge_artifacts(primary: dict, context: dict) -> dict:
     merged_snapshot["kg"] = {"nodes": merged_nodes, "edges": merged_edges}
     merged["snapshot"] = merged_snapshot
     return merged
+
+
+def _context_hypothesis_instruction(kg: KnowledgeGraph, evidence: EvidenceStore) -> str:
+    hints: list[str] = []
+    for node_key in list((kg.nodes or {}).keys()):
+        text = str(node_key or "")
+        if any(token in text.lower() for token in ("risky_symbol:", "code_snippet:", "endpoint:", "parameter:", "auth_surface:")):
+            hints.append(text)
+        if len(hints) >= 8:
+            break
+    if len(hints) < 8:
+        for item in evidence.to_list():
+            for obs in item.get("observations", []) or []:
+                obs_type = str(obs.get("type", "")).strip().lower()
+                value = str(obs.get("value", "") or "").strip()
+                if not value:
+                    continue
+                if obs_type in {"risky_symbol", "code_snippet", "endpoint", "parameter", "auth_surface"}:
+                    hints.append(f"{obs_type}:{value}")
+                if len(hints) >= 8:
+                    break
+            if len(hints) >= 8:
+                break
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for hint in hints:
+        short = hint[:180]
+        if short in seen:
+            continue
+        seen.add(short)
+        deduped.append(short)
+    if not deduped:
+        return ""
+    joined = "; ".join(deduped[:6])
+    return (
+        "Context-derived hypothesis: use the local codebase as the primary guide for web validation. "
+        "Treat the provided target URL and port as authoritative, avoid generic SSH or subdomain reconnaissance unless required, "
+        f"and prioritize these repo-derived leads first: {joined}"
+    )
 
 
 def _effective_runtime_artifacts(snapshot: dict, verification: dict, running: bool) -> tuple[dict, dict]:
@@ -683,7 +786,7 @@ def _is_refresh_key(key) -> bool:
 
 
 def _next_focus(current: str) -> str:
-    order = ("target", "context", "command", "chat")
+    order = ("target", "context", "command", "description", "chat")
     try:
         idx = order.index(current)
     except ValueError:
@@ -876,6 +979,9 @@ def _run_scan(
         for edge in context_orchestrator.kg.edges:
             if edge not in orchestrator.kg.edges:
                 orchestrator.kg.edges.append(edge)
+    context_hypothesis = ""
+    if target_kind == "web" and context_root:
+        context_hypothesis = _context_hypothesis_instruction(orchestrator.kg, orchestrator.evidence)
     scenario = _scenario_for_target_kind(target_kind)
     run_result = orchestrator.run(
         target=target,
@@ -889,6 +995,7 @@ def _run_scan(
                 "Use any local context already collected to move beyond reconnaissance into executable validation. "
                 "Create and run small helper scripts under the artifact root when that is the shortest path to a PoC. "
                 "If you see evidence of a likely flag, challenge secret, or recoverable credential, switch the goal to extracting it with proof. "
+                + (context_hypothesis + " " if context_hypothesis else "")
             )
             if target_kind == "web" and context_root
             else ""
@@ -969,6 +1076,7 @@ def run_tui(target: str = "") -> None:
             "input": target,
             "context_input": "",
             "command_input": "",
+            "description_input": "",
             "chat_input": "",
             "chat_history": [],
             "chat_scroll": 0,
@@ -978,6 +1086,7 @@ def run_tui(target: str = "") -> None:
             "scan_message": "",
             "focus": "target",
             "running": False,
+            "run_started_at": None,
             "chat_running": False,
             "worker": None,
         }
@@ -1014,11 +1123,16 @@ def run_tui(target: str = "") -> None:
             state["active_target"] = normalized_target
             state["active_context"] = normalized_context
             state["running"] = True
+            state["run_started_at"] = time.time()
             scenario = _scenario_for_target_kind(target_kind)
             mode_label = "mcp-audit" if use_mcp_audit else scenario
             state["scan_message"] = f"Scanning {normalized_target} ({mode_label}) ..."
             state["message"] = state["scan_message"]
-            instruction = state["command_input"].strip()
+            instruction = _compose_operator_instruction(
+                state["command_input"],
+                state["description_input"],
+                state["chat_history"],
+            )
 
             def _worker():
                 try:
@@ -1041,6 +1155,7 @@ def run_tui(target: str = "") -> None:
                     state["message"] = state["scan_message"]
                 finally:
                     state["running"] = False
+                    state["run_started_at"] = None
 
             worker = threading.Thread(target=_worker, daemon=True)
             state["worker"] = worker
@@ -1060,14 +1175,23 @@ def run_tui(target: str = "") -> None:
             state["message"] = "Sending chat to LLM ..."
 
             target_context = state["active_target"] or "no target selected"
-            artifacts = _load_artifacts(state["active_target"]) if state["active_target"] else {
+            artifacts = _load_artifacts(
+                state["active_target"],
+                min_mtime=state["run_started_at"] if state["running"] else None,
+            ) if state["active_target"] else {
                 "summary": "",
                 "runlog": [],
                 "snapshot": {},
                 "verification": {},
             }
             if state["active_context"]:
-                artifacts = _merge_artifacts(artifacts, _load_artifacts(state["active_context"]))
+                artifacts = _merge_artifacts(
+                    artifacts,
+                    _load_artifacts(
+                        state["active_context"],
+                        min_mtime=state["run_started_at"] if state["running"] else None,
+                    ),
+                )
 
             def _worker():
                 try:
@@ -1093,6 +1217,8 @@ def run_tui(target: str = "") -> None:
                                 "summary": artifacts.get("summary", "")[:2000],
                                 "available_tools_in_runlog": [item.get("tool") for item in artifacts.get("runlog", [])[-10:]],
                                 "preferred_language": "ko" if _contains_hangul(prompt) else "en",
+                                "operator_description": state["description_input"],
+                                "operator_objective": state["command_input"],
                                 "question": prompt,
                             },
                             ensure_ascii=True,
@@ -1113,14 +1239,23 @@ def run_tui(target: str = "") -> None:
             worker.start()
 
         while True:
-            artifacts = _load_artifacts(state["active_target"]) if state["active_target"] else {
+            artifacts = _load_artifacts(
+                state["active_target"],
+                min_mtime=state["run_started_at"] if state["running"] else None,
+            ) if state["active_target"] else {
                 "summary": "No target selected yet.",
                 "runlog": [],
                 "snapshot": {},
                 "verification": {},
             }
             if state["active_context"]:
-                artifacts = _merge_artifacts(artifacts, _load_artifacts(state["active_context"]))
+                artifacts = _merge_artifacts(
+                    artifacts,
+                    _load_artifacts(
+                        state["active_context"],
+                        min_mtime=state["run_started_at"] if state["running"] else None,
+                    ),
+                )
             summary = artifacts["summary"]
             runlog = artifacts["runlog"]
             snapshot = artifacts["snapshot"]
@@ -1152,12 +1287,18 @@ def run_tui(target: str = "") -> None:
             command_width = max(1, w - len(command_label) - 1)
             command_visible = _tail_display_width(state["command_input"], command_width)
             _render_input_value(stdscr, 3, len(command_label), state["command_input"], command_width)
+            description_label = "Description> "
+            description_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "description" else 0)
+            stdscr.addnstr(4, 0, description_label, len(description_label), description_attr)
+            description_width = max(1, w - len(description_label) - 1)
+            description_visible = _tail_display_width(state["description_input"], description_width)
+            _render_input_value(stdscr, 4, len(description_label), state["description_input"], description_width)
             chat_label = "Chat> "
             chat_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "chat" else 0)
-            stdscr.addnstr(4, 0, chat_label, len(chat_label), chat_attr)
+            stdscr.addnstr(5, 0, chat_label, len(chat_label), chat_attr)
             chat_width = max(1, w - len(chat_label) - 1)
             chat_visible = _tail_display_width(state["chat_input"], chat_width)
-            _render_input_value(stdscr, 4, len(chat_label), state["chat_input"], chat_width)
+            _render_input_value(stdscr, 5, len(chat_label), state["chat_input"], chat_width)
 
             status_line = state["message"]
             if state["running"]:
@@ -1173,14 +1314,17 @@ def run_tui(target: str = "") -> None:
             elif state["focus"] == "command":
                 cursor_x = min(w - 1, len(command_label) + _display_width(command_visible))
                 cursor_y = 3
+            elif state["focus"] == "description":
+                cursor_x = min(w - 1, len(description_label) + _display_width(description_visible))
+                cursor_y = 4
             else:
                 cursor_x = min(w - 1, len(chat_label) + _display_width(chat_visible))
-                cursor_y = 4
+                cursor_y = 5
             stdscr.move(cursor_y, cursor_x)
-            stdscr.addnstr(5, 0, status_line, max(1, w - 1))
+            stdscr.addnstr(6, 0, status_line, max(1, w - 1))
 
-            if h < 18 or w < 60:
-                stdscr.addnstr(7, 0, "Resize terminal to at least 60x18.", max(1, w - 1))
+            if h < 19 or w < 60:
+                stdscr.addnstr(8, 0, "Resize terminal to at least 60x19.", max(1, w - 1))
                 stdscr.refresh()
                 key = stdscr.getch()
                 if state["focus"] == "command" and key in (ord("q"), ord("Q")):
@@ -1189,34 +1333,34 @@ def run_tui(target: str = "") -> None:
 
             left_w = max(28, w // 2)
             right_w = w - left_w
-            top_h = max(6, (h - 6) // 3)
-            middle_h = max(5, (h - 6) // 3)
-            bottom_h = h - 6 - top_h - middle_h
+            top_h = max(6, (h - 7) // 3)
+            middle_h = max(5, (h - 7) // 3)
+            bottom_h = h - 7 - top_h - middle_h
             bottom_left_w = max(28, w // 2)
             bottom_right_w = w - bottom_left_w
 
             _render_box(
-                stdscr, 6, 0, top_h, left_w, "Status",
+                stdscr, 7, 0, top_h, left_w, "Status",
                 _status_lines(snapshot, runlog, verification, artifact_mode, left_w - 2, top_h - 2),
             )
             _render_box(
-                stdscr, 6, left_w, top_h, right_w, _live_summary_title(snapshot, verification),
+                stdscr, 7, left_w, top_h, right_w, _live_summary_title(snapshot, verification),
                 _verification_lines(verification, summary, right_w - 2, top_h - 2),
             )
             _render_box(
-                stdscr, 6 + top_h, 0, middle_h, left_w, "Timeline",
+                stdscr, 7 + top_h, 0, middle_h, left_w, "Timeline",
                 _timeline_lines(runlog, left_w - 2, middle_h - 2),
             )
             _render_box(
-                stdscr, 6 + top_h, left_w, middle_h, right_w, "Findings",
+                stdscr, 7 + top_h, left_w, middle_h, right_w, "Findings",
                 _finding_lines(nodes, right_w - 2, middle_h - 2),
             )
             _render_box(
-                stdscr, 6 + top_h + middle_h, 0, bottom_h, bottom_left_w, "Planner Trace",
+                stdscr, 7 + top_h + middle_h, 0, bottom_h, bottom_left_w, "Planner Trace",
                 _planner_lines(snapshot, runlog, bottom_left_w - 2, bottom_h - 2),
             )
             _render_chat_box(
-                stdscr, 6 + top_h + middle_h, bottom_left_w, bottom_h, bottom_right_w, "LLM Chat",
+                stdscr, 7 + top_h + middle_h, bottom_left_w, bottom_h, bottom_right_w, "LLM Chat",
                 _chat_lines(
                     state["chat_history"],
                     bottom_right_w - 2,
@@ -1279,7 +1423,7 @@ def run_tui(target: str = "") -> None:
                 )
                 continue
             if key in ("\n", curses.KEY_ENTER):
-                if state["focus"] in {"target", "context", "command"}:
+                if state["focus"] in {"target", "context", "command", "description"}:
                     _start_scan()
                 else:
                     _submit_chat()
@@ -1289,6 +1433,7 @@ def run_tui(target: str = "") -> None:
                     "input" if state["focus"] == "target"
                     else "context_input" if state["focus"] == "context"
                     else "command_input" if state["focus"] == "command"
+                    else "description_input" if state["focus"] == "description"
                     else "chat_input"
                 )
                 state[field] = state[field][:-1]
@@ -1297,6 +1442,7 @@ def run_tui(target: str = "") -> None:
                 "input" if state["focus"] == "target"
                 else "context_input" if state["focus"] == "context"
                 else "command_input" if state["focus"] == "command"
+                else "description_input" if state["focus"] == "description"
                 else "chat_input"
             )
             state[field] = _append_input(state[field], key)
