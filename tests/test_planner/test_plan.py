@@ -13,3 +13,11 @@ def test_bootstrap_plan_skips_naabu_for_local_web_targets():
     plan = planner.bootstrap_plan("http://localhost:5001")
 
     assert all(step.get("tool") != "naabu" for step in plan)
+
+
+def test_bootstrap_plan_defers_http_request_until_liveness_is_observed():
+    planner = AdaptivePlannerSelfCorrection()
+
+    plan = planner.bootstrap_plan("http://localhost:5001")
+
+    assert all(step.get("tool") != "http_request" for step in plan)

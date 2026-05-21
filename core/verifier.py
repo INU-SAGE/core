@@ -22,6 +22,10 @@ class VerificationJudge:
         keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC"]
         return any(f"{prefix}_{key}" in os.environ for key in keys)
 
+    @staticmethod
+    def _secondary_review_enabled() -> bool:
+        return os.environ.get("SAGE_ENABLE_SECONDARY_REVIEW", "").strip().lower() in {"1", "true", "yes", "on"}
+
     def _verification_stages(self) -> list[tuple[str, str, str]]:
         configured = [
             (
@@ -40,6 +44,8 @@ class VerificationJudge:
                 "Perform the final review. Decide whether the available evidence would support a defensible PoC and final verification outcome.",
             ),
         ]
+        if not self._secondary_review_enabled():
+            configured = [item for item in configured if item[0] != "peer_review"]
         enabled = [item for item in configured if self._role_configured(item[1])]
         if enabled:
             return enabled
@@ -100,6 +106,24 @@ class VerificationJudge:
         return any(item.get("step", {}).get("tool") == "mcp_probe" for item in evidence.to_list())
 
     @staticmethod
+    def _raw_evidence_bundle(evidence: EvidenceStore) -> list[dict[str, Any]]:
+        bundle: list[dict[str, Any]] = []
+        for item in evidence.to_list()[:50]:
+            bundle.append(
+                {
+                    "evidence_id": item.get("evidence_id"),
+                    "tool": item.get("step", {}).get("tool"),
+                    "target": item.get("step", {}).get("target"),
+                    "runner": item.get("runner"),
+                    "exit_code": item.get("exit_code"),
+                    "observations": item.get("observations", []),
+                    "stdout": item.get("stdout", ""),
+                    "stderr": item.get("stderr", ""),
+                }
+            )
+        return bundle
+
+    @staticmethod
     def _mcp_focus_signals(kg: KnowledgeGraph) -> dict[str, list[str]]:
         nodes = list((kg.nodes or {}).keys())
         return {
@@ -108,6 +132,49 @@ class VerificationJudge:
             "methods": sorted(value.split("mcp_method:", 1)[1] for value in nodes if value.startswith("mcp_method:"))[:20],
             "services": sorted(value.split("service:", 1)[1] for value in nodes if value.startswith("service:"))[:20],
         }
+
+    @staticmethod
+    def _summary_llm_configured() -> bool:
+        return VerificationJudge._role_configured("SAGE_LLM")
+
+    @staticmethod
+    def _summarizer_json_contract() -> str:
+        return (
+            "Return exactly one JSON object and nothing else. "
+            "Do not wrap the JSON in markdown. "
+            "Do not repeat or judge pass/fail. "
+            "Allowed top-level keys: evidence_brief, key_markers, proof_candidates, risks, followup_focus. "
+            "evidence_brief must be a short string. "
+            "key_markers, proof_candidates, risks, followup_focus must be short arrays of strings. "
+            "If unsure, still return valid JSON."
+        )
+
+    def _build_summarizer_prompts(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> tuple[str, str]:
+        is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
+        system_prompt = (
+            "You are an evidence summarizer for a security orchestration run. "
+            "Extract the actionable proof points from raw tool responses. "
+            + self._summarizer_json_contract()
+        )
+        if is_mcp_audit:
+            system_prompt += (
+                " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
+                "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
+            )
+        user_prompt = json.dumps(
+            {
+                "target": target,
+                "profile": profile,
+                "audit_kind": "mcp_audit" if is_mcp_audit else "general",
+                "report_excerpt": report_md[:4000],
+                "kg_node_count": len(kg.nodes),
+                "raw_evidence": self._raw_evidence_bundle(evidence),
+                "claims_count": len(evidence.claims_list()),
+                "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
+            },
+            ensure_ascii=True,
+        )
+        return system_prompt, user_prompt
 
     def _heuristic_score(self, report_md: str, evidence: EvidenceStore) -> dict[str, Any]:
         items = evidence.to_list()
@@ -222,7 +289,15 @@ class VerificationJudge:
             return normalized
         return None
 
-    def _build_prompts(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> tuple[str, str]:
+    def _build_prompts(
+        self,
+        target: str,
+        profile: str,
+        report_md: str,
+        evidence: EvidenceStore,
+        kg: KnowledgeGraph,
+        evidence_summary: dict[str, Any] | None = None,
+    ) -> tuple[str, str]:
         is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
@@ -233,16 +308,6 @@ class VerificationJudge:
                 " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
                 "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
             )
-        compact_evidence = [
-            {
-                "evidence_id": item.get("evidence_id"),
-                "tool": item.get("step", {}).get("tool"),
-                "runner": item.get("runner"),
-                "exit_code": item.get("exit_code"),
-                "observations": len(item.get("observations", [])),
-            }
-            for item in evidence.to_list()[:50]
-        ]
         user_prompt = json.dumps(
             {
                 "target": target,
@@ -250,7 +315,7 @@ class VerificationJudge:
                 "audit_kind": "mcp_audit" if is_mcp_audit else "general",
                 "report_excerpt": report_md[:4000],
                 "kg_node_count": len(kg.nodes),
-                "evidence": compact_evidence,
+                "evidence_summary": evidence_summary or {},
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
                 "scoring_policy": {
@@ -277,6 +342,7 @@ class VerificationJudge:
         evidence: EvidenceStore,
         kg: KnowledgeGraph,
         prior_stages: list[dict[str, Any]],
+        evidence_summary: dict[str, Any] | None = None,
     ) -> tuple[str, str]:
         is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
         system_prompt = (
@@ -290,16 +356,6 @@ class VerificationJudge:
                 " The target is an MCP audit. Focus on MCP transport exposure, listed tool risk, remote content trust boundaries, "
                 "instruction-bearing tool output, and what exact follow-up PoC should be attempted next."
             )
-        compact_evidence = [
-            {
-                "evidence_id": item.get("evidence_id"),
-                "tool": item.get("step", {}).get("tool"),
-                "runner": item.get("runner"),
-                "exit_code": item.get("exit_code"),
-                "observations": len(item.get("observations", [])),
-            }
-            for item in evidence.to_list()[:50]
-        ]
         user_prompt = json.dumps(
             {
                 "stage": stage_name,
@@ -309,7 +365,7 @@ class VerificationJudge:
                 "audit_kind": "mcp_audit" if is_mcp_audit else "general",
                 "report_excerpt": report_md[:4000],
                 "kg_node_count": len(kg.nodes),
-                "evidence": compact_evidence,
+                "evidence_summary": evidence_summary or {},
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
                 "prior_stages": prior_stages[-2:],
@@ -329,6 +385,22 @@ class VerificationJudge:
 
     def evaluate(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any]:
         baseline = self._heuristic_score(report_md=report_md, evidence=evidence)
+        evidence_summary: dict[str, Any] | None = None
+        summary_client: Any | None = LLMClient.from_env("SAGE_LLM") if self._summary_llm_configured() else None
+        if summary_client is not None:
+            try:
+                system_prompt, user_prompt = self._build_summarizer_prompts(
+                    target=target,
+                    profile=profile,
+                    report_md=report_md,
+                    evidence=evidence,
+                    kg=kg,
+                )
+                raw_summary = summary_client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt)
+                if isinstance(raw_summary, dict):
+                    evidence_summary = raw_summary
+            except LLMClientError as exc:
+                baseline["llm_error"] = f"evidence summarizer failed: {exc}"
 
         if self.llm is not None:
             try:
@@ -338,6 +410,7 @@ class VerificationJudge:
                     report_md=report_md,
                     evidence=evidence,
                     kg=kg,
+                    evidence_summary=evidence_summary,
                 )
                 llm_result = self._normalize_verification_result(self.llm.generate_json(system_prompt=system_prompt, user_prompt=user_prompt))
                 if not self._is_valid_verification_result(llm_result):
@@ -371,6 +444,7 @@ class VerificationJudge:
                         report_md=report_md,
                         evidence=evidence,
                         kg=kg,
+                        evidence_summary=evidence_summary,
                     )
                 else:
                     system_prompt, user_prompt = self._build_stage_prompts(
@@ -382,6 +456,7 @@ class VerificationJudge:
                         evidence=evidence,
                         kg=kg,
                         prior_stages=stages,
+                        evidence_summary=evidence_summary,
                     )
                 llm_result = self._normalize_verification_result(client.generate_json(system_prompt=system_prompt, user_prompt=user_prompt))
                 if not self._is_valid_verification_result(llm_result):

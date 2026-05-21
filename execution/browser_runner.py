@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html.parser import HTMLParser
+import json
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlparse
 
@@ -133,10 +134,16 @@ class BrowserRunner:
             action = urljoin(final_url, str(form.get("action", "") or ""))
             method = str(form.get("method", "GET")).upper()
             fields = [field for field in form.get("fields", []) if isinstance(field, str)]
+            stored_form = {
+                "action": action,
+                "method": method,
+                "fields": fields,
+                "source_url": final_url,
+            }
             observations.append(
                 {
                     "type": "form",
-                    "value": f'{{"action": "{action}", "method": "{method}", "fields": {fields}, "source_url": "{final_url}"}}',
+                    "value": json.dumps(stored_form, ensure_ascii=True),
                     "confidence": 0.85,
                 }
             )

@@ -25,7 +25,7 @@ class ExecutionRuntime:
     remote: RemoteRunner = field(default_factory=RemoteRunner)
     cache_enabled: bool = True
     cache_ttl_sec: int = 3600
-    cache_schema_version: int = 2
+    cache_schema_version: int = 3
 
     @staticmethod
     def _project_root() -> Path:
@@ -46,10 +46,9 @@ class ExecutionRuntime:
     def _save_cache(self, cache: dict) -> None:
         write_text(str(self._cache_path()), json.dumps(cache, ensure_ascii=True))
 
-    @staticmethod
-    def _cache_key(step: dict, tool: dict) -> str:
+    def _cache_key(self, step: dict, tool: dict) -> str:
         payload = {
-            "cache_schema_version": 2,
+            "cache_schema_version": self.cache_schema_version,
             "tool": step.get("tool"),
             "target": step.get("target"),
             "params": step.get("params", {}),

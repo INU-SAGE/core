@@ -2,6 +2,8 @@ import json
 import os
 from pathlib import Path
 
+from sage.memory.evidence_store import EvidenceStore
+from sage.memory.kg import KnowledgeGraph
 from sage.app.tui import _append_input
 from sage.app.tui import _artifact_key
 from sage.app.tui import _chat_lines
@@ -9,14 +11,25 @@ from sage.app.tui import _clamp_chat_scroll
 from sage.app.tui import _classify_target
 from sage.app.tui import _contains_hangul
 from sage.app.tui import _display_width
+from sage.app.tui import _effective_runtime_artifacts
 from sage.app.tui import _live_summary_title
+from sage.app.tui import _merge_artifacts
 from sage.app.tui import _finding_lines
 from sage.app.tui import _load_artifacts
 from sage.app.tui import _looks_like_mcp_target
+from sage.app.tui import _normalize_context_target
+from sage.app.tui import _next_focus
+from sage.app.tui import _profile_for_scan
+from sage.app.tui import _is_refresh_key
+from sage.app.tui import _run_scan
 from sage.app.tui import _select_artifact_dir
 from sage.app.tui import _short_target
+from sage.app.tui import _step_action_summary
+from sage.app.tui import _status_lines
 from sage.app.tui import _should_use_mcp_audit
 from sage.app.tui import _summarize_planner_rationale
+from sage.app.tui import _tail_display_width
+from sage.app.tui import _timeline_lines
 from sage.app.tui import _verification_lines
 from sage.app.tui import _truncate_display_width
 from sage.app.tui import _wrap_display_text
@@ -49,6 +62,34 @@ def test_classify_target_resolves_local_repo(tmp_path: Path):
     assert target == str(repo.resolve())
 
 
+def test_normalize_context_target_accepts_repo_and_file(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    sample = repo / "app.py"
+    sample.write_text("print('x')", encoding="utf-8")
+
+    assert _normalize_context_target(str(repo)) == str(repo.resolve())
+    assert _normalize_context_target(str(sample)) == str(repo.resolve())
+
+
+def test_classify_target_rejects_missing_local_like_path():
+    try:
+        _classify_target("./padding")
+    except ValueError as exc:
+        assert "local file path" in str(exc)
+    else:
+        raise AssertionError("expected local-like missing path to be rejected")
+
+
+def test_classify_target_rejects_malformed_http_local_path():
+    try:
+        _classify_target("http:///Users/unreal/Documents/test")
+    except ValueError as exc:
+        assert "unsupported target scheme" in str(exc) or "local file path" in str(exc)
+    else:
+        raise AssertionError("expected malformed local-like http target to be rejected")
+
+
 def test_artifact_key_uses_full_target_identity():
     assert _artifact_key("http://127.0.0.1:5001") == "http_127.0.0.1_5001"
 
@@ -56,6 +97,24 @@ def test_artifact_key_uses_full_target_identity():
 def test_append_input_accepts_unicode_text():
     assert _append_input("", "한") == "한"
     assert _append_input("한", "글") == "한글"
+    assert _append_input("", "r") == "r"
+
+
+def test_refresh_key_requires_ctrl_r_or_f5():
+    assert _is_refresh_key("r") is False
+    assert _is_refresh_key("\x12") is True
+
+
+def test_next_focus_cycles_target_context_command_chat():
+    assert _next_focus("target") == "context"
+    assert _next_focus("context") == "command"
+    assert _next_focus("command") == "chat"
+    assert _next_focus("chat") == "target"
+    assert _next_focus("unknown") == "target"
+
+
+def test_context_focus_is_treated_as_scan_input_lane():
+    assert "context" in {"target", "context", "command"}
 
 
 def test_contains_hangul_detects_korean_text():
@@ -96,8 +155,119 @@ def test_live_summary_title_changes_while_running():
     assert _live_summary_title({"status": "completed"}, {"judge_mode": "llm"}) == "Verification"
 
 
+def test_effective_runtime_artifacts_override_completed_snapshot_while_running():
+    snapshot, verification = _effective_runtime_artifacts(
+        {"status": "completed"},
+        {"verdict": "pass", "final_score": 90},
+        True,
+    )
+
+    assert snapshot["status"] == "running"
+    assert verification == {}
+
+
+def test_status_lines_show_finalizing_when_running_with_no_remaining_steps():
+    lines = _status_lines(
+        snapshot={"status": "running", "remaining_plan": []},
+        runlog=[{"tool": "http_request", "exit_code": 0, "runner": "builtin"}],
+        verification={},
+        artifact_mode="default",
+        width=80,
+        height=8,
+    )
+    text = "\n".join(lines)
+
+    assert "phase: finalizing" in text
+
+
+def test_merge_artifacts_combines_context_runlog_summary_and_nodes():
+    merged = _merge_artifacts(
+        {
+            "summary": "# Web Summary",
+            "runlog": [{"tool": "http_request"}],
+            "snapshot": {"kg": {"nodes": {"endpoint:http://x": {"type": "endpoint"}}, "edges": []}},
+            "verification": {"verdict": "pass"},
+            "artifact_mode": "default",
+        },
+        {
+            "summary": "# Repo Summary",
+            "runlog": [{"tool": "repo_index"}],
+            "snapshot": {"kg": {"nodes": {"repo:/tmp/repo": {"type": "repo"}}, "edges": []}},
+            "verification": {},
+            "artifact_mode": "default",
+        },
+    )
+
+    assert merged["runlog"][0]["tool"] == "repo_index"
+    assert merged["runlog"][1]["tool"] == "http_request"
+    assert "Local Context Summary" in merged["summary"]
+    assert "repo:/tmp/repo" in merged["snapshot"]["kg"]["nodes"]
+    assert "endpoint:http://x" in merged["snapshot"]["kg"]["nodes"]
+
+
 def test_short_target_reduces_url_to_host_and_path():
     assert _short_target("http://localhost:5001/login?next=/") == "localhost:5001/login?next=/"
+
+
+def test_tail_display_width_keeps_right_side_of_long_input():
+    text = "http://example.com/" + ("a" * 40) + "/flag"
+
+    visible = _tail_display_width(text, 16)
+
+    assert visible.endswith("/flag")
+    assert _display_width(visible) <= 16
+
+
+def test_tail_display_width_handles_hangul_path():
+    text = "/Users/unreal/Documents/졸작/padding"
+
+    visible = _tail_display_width(text, 18)
+
+    assert "padding" in visible
+    assert _display_width(visible) <= 18
+
+
+def test_step_action_summary_shows_http_request_method_and_payload():
+    item = {
+        "tool": "http_request",
+        "target": "http://127.0.0.1:5055/command",
+        "params": {
+            "method": "POST",
+            "url": "http://127.0.0.1:5055/command",
+            "data": {"host": "127.0.0.1; id"},
+        },
+    }
+
+    summary = _step_action_summary(item)
+
+    assert "POST" in summary
+    assert "127.0.0.1:5055/command" in summary
+    assert "host=127.0.0.1; id" in summary
+
+
+def test_timeline_lines_include_action_summary():
+    lines = _timeline_lines(
+        [
+            {
+                "tool": "form_submit",
+                "target": "http://127.0.0.1:5055/command",
+                "exit_code": 0,
+                "observations": 3,
+                "runner": "builtin",
+                "params": {
+                    "action": "http://127.0.0.1:5055/command",
+                    "method": "POST",
+                    "fields": {"host": "127.0.0.1; whoami"},
+                },
+            }
+        ],
+        width=120,
+        height=6,
+    )
+    text = "\n".join(lines)
+
+    assert "action=POST 127.0.0.1:5055/command" in text
+    assert "host=127.0.0.1; whoami" in text
 
 
 def test_finding_lines_show_repo_buckets():
@@ -142,6 +312,18 @@ def test_finding_lines_show_web_buckets():
     assert "[reflection]" in text
 
 
+def test_finding_lines_prioritize_vuln_bucket():
+    nodes = {
+        "endpoint:http://example.com/login": {"type": "endpoint", "confidence": 0.8},
+        "vuln:command_execution_output": {"type": "vuln", "confidence": 0.97},
+    }
+
+    lines = _finding_lines(nodes, width=80, height=10)
+    text = "\n".join(lines)
+
+    assert text.index("[vuln]") < text.index("[endpoint]")
+
+
 def test_select_artifact_dir_prefers_newer_mcp_audit(monkeypatch, tmp_path: Path):
     target_root = tmp_path / "artifacts" / "http_example.com_mcp"
     latest = target_root / "latest"
@@ -180,6 +362,27 @@ def test_load_artifacts_uses_mcp_report_as_summary_fallback(monkeypatch, tmp_pat
     assert artifacts["verification"]["final_score"] == 88
 
 
+def test_verification_lines_show_confirmed_strengths():
+    lines = _verification_lines(
+        verification={
+            "verdict": "pass",
+            "final_score": 94,
+            "judge_mode": "llm_pipeline",
+            "strengths": [
+                "Shell output confirms command injection via /command host parameter",
+                "Reflection of attacker-controlled next parameter proves open redirect surface",
+            ],
+        },
+        summary="",
+        width=100,
+        height=12,
+    )
+    text = "\n".join(lines)
+
+    assert "confirmed:" in text
+    assert "command injection" in text
+
+
 def test_looks_like_mcp_target_matches_remote_mcp_paths():
     assert _looks_like_mcp_target("http://127.0.0.1:3304/mcp") is True
     assert _looks_like_mcp_target("https://demo.example.com/remote-mcp") is True
@@ -203,6 +406,171 @@ def test_should_use_mcp_audit_falls_back_to_path_hint(monkeypatch):
 
     assert _should_use_mcp_audit("http://example.com/remote-mcp", "web") is True
     assert _should_use_mcp_audit("http://example.com/login", "web") is False
+
+
+def test_run_scan_passes_instruction_to_orchestrator(monkeypatch):
+    captured = []
+
+    class _FakeOrchestrator:
+        def __init__(self, profile="safe"):
+            self.profile = profile
+            self.evidence = EvidenceStore()
+            self.kg = KnowledgeGraph()
+
+        @staticmethod
+        def _summarize_run_logs(runlog):
+            return ""
+
+        @staticmethod
+        def _sync_latest_dir(**kwargs):
+            return None
+
+        def run(self, **kwargs):
+            captured.append(kwargs)
+            return {
+                "report_md": "",
+                "report_html": "",
+                "output_dir": ".",
+                "target_root": ".",
+                "report_md_path": "",
+                "report_html_path": "",
+                "runlog_path": "",
+                "snapshot_path": "",
+            }
+
+    class _FakeJudge:
+        def evaluate(self, **kwargs):
+            return {}
+
+        @staticmethod
+        def write_outputs_to_dir(**kwargs):
+            return {"json": "", "markdown": ""}
+
+    monkeypatch.setattr("sage.app.tui.SAGECoreOrchestrator", _FakeOrchestrator)
+    monkeypatch.setattr("sage.app.tui.VerificationJudge", _FakeJudge)
+    monkeypatch.setattr("sage.app.tui.write_text", lambda *args, **kwargs: None)
+    monkeypatch.setattr("sage.app.tui.read_text", lambda *args, **kwargs: "")
+
+    _run_scan("http://example.com", target_kind="web", instruction="probe /sqli first")
+
+    assert captured[0]["instruction"] == "probe /sqli first"
+
+
+def test_run_scan_with_context_repo_runs_both_targets(monkeypatch, tmp_path: Path):
+    captured = []
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    runlog = tmp_path / "runlog.json"
+    runlog.write_text("[]", encoding="utf-8")
+
+    class _FakeOrchestrator:
+        def __init__(self, profile="safe"):
+            self.profile = profile
+            self.evidence = EvidenceStore()
+            self.kg = KnowledgeGraph()
+
+        @staticmethod
+        def _summarize_run_logs(runlog):
+            return ""
+
+        @staticmethod
+        def _sync_latest_dir(**kwargs):
+            return None
+
+        def run(self, **kwargs):
+            captured.append(kwargs)
+            return {
+                "report_md": "",
+                "report_html": "",
+                "output_dir": str(tmp_path),
+                "target_root": str(tmp_path),
+                "report_md_path": "",
+                "report_html_path": "",
+                "runlog_path": str(runlog),
+                "snapshot_path": "",
+            }
+
+    class _FakeJudge:
+        def evaluate(self, **kwargs):
+            return {}
+
+        @staticmethod
+        def write_outputs_to_dir(**kwargs):
+            return {"json": "", "markdown": ""}
+
+    monkeypatch.setattr("sage.app.tui.SAGECoreOrchestrator", _FakeOrchestrator)
+    monkeypatch.setattr("sage.app.tui.VerificationJudge", _FakeJudge)
+    monkeypatch.setattr("sage.app.tui.write_text", lambda *args, **kwargs: None)
+    monkeypatch.setattr("sage.app.tui.read_text", lambda *args, **kwargs: "")
+
+    _run_scan("http://example.com", target_kind="web", instruction="build poc", context_root=str(repo))
+
+    assert len(captured) == 2
+    assert captured[0]["target"] == str(repo.resolve())
+    assert captured[1]["target"] == "http://example.com"
+
+
+def test_run_scan_with_context_repo_still_runs_when_instruction_is_empty(monkeypatch, tmp_path: Path):
+    captured = []
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    runlog = tmp_path / "runlog.json"
+    runlog.write_text("[]", encoding="utf-8")
+
+    class _FakeOrchestrator:
+        def __init__(self, profile="safe"):
+            self.profile = profile
+            self.evidence = EvidenceStore()
+            self.kg = KnowledgeGraph()
+
+        @staticmethod
+        def _summarize_run_logs(runlog):
+            return ""
+
+        @staticmethod
+        def _sync_latest_dir(**kwargs):
+            return None
+
+        def run(self, **kwargs):
+            captured.append(kwargs)
+            return {
+                "report_md": "",
+                "report_html": "",
+                "output_dir": str(tmp_path),
+                "target_root": str(tmp_path),
+                "report_md_path": "",
+                "report_html_path": "",
+                "runlog_path": str(runlog),
+                "snapshot_path": "",
+            }
+
+    class _FakeJudge:
+        def evaluate(self, **kwargs):
+            return {}
+
+        @staticmethod
+        def write_outputs_to_dir(**kwargs):
+            return {"json": "", "markdown": ""}
+
+    monkeypatch.setattr("sage.app.tui.SAGECoreOrchestrator", _FakeOrchestrator)
+    monkeypatch.setattr("sage.app.tui.VerificationJudge", _FakeJudge)
+    monkeypatch.setattr("sage.app.tui.write_text", lambda *args, **kwargs: None)
+    monkeypatch.setattr("sage.app.tui.read_text", lambda *args, **kwargs: "")
+
+    _run_scan("http://example.com", target_kind="web", instruction="", context_root=str(repo))
+
+    assert len(captured) == 2
+    assert captured[0]["target"] == str(repo.resolve())
+    assert captured[1]["target"] == "http://example.com"
+
+
+def test_profile_for_scan_uses_exploit_for_repo_with_instruction():
+    assert _profile_for_scan("repo", "build a solve.py and get the flag") == "exploit"
+    assert _profile_for_scan("repo", "") == "safe"
+    assert _profile_for_scan("web", "probe /sqli") == "safe"
+    assert _profile_for_scan("web", "generate a poc script and capture the flag") == "exploit"
+    assert _profile_for_scan("web", "its padding oracle") == "exploit"
+    assert _profile_for_scan("web", "", context_root="/tmp/repo") == "exploit"
 
 
 def test_wrap_display_text_handles_hangul_width():

@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,16 +14,43 @@ from sage.registry.loader import load_tools_manifest
 from sage.utils.logger import get_logger
 
 
+def _load_local_env() -> None:
+    candidate_paths = [
+        Path(".env"),
+        Path(__file__).resolve().parents[1] / ".env",
+    ]
+    seen: set[Path] = set()
+    for env_path in candidate_paths:
+        env_path = env_path.resolve()
+        if env_path in seen or not env_path.exists():
+            continue
+        seen.add(env_path)
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if not key or key in os.environ:
+                continue
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                value = value[1:-1]
+            os.environ[key] = value
+
+
 def _warmup_local_llms() -> None:
     roles = [
         ("SAGE_PLANNER_LLM", "SAGE_LLM"),
-        ("SAGE_PLANNER_SECONDARY_LLM", "SAGE_LLM"),
         ("SAGE_CHAT_LLM", "SAGE_LLM"),
         ("SAGE_VERIFY_LLM", "SAGE_LLM"),
         ("SAGE_REVIEW_PRIMARY_LLM", "SAGE_VERIFY_LLM"),
-        ("SAGE_REVIEW_SECONDARY_LLM", "SAGE_VERIFY_LLM"),
         ("SAGE_POC_LLM", "SAGE_VERIFY_LLM"),
     ]
+    if os.environ.get("SAGE_ENABLE_SECONDARY_PLANNER", "").strip().lower() in {"1", "true", "yes", "on"}:
+        roles.append(("SAGE_PLANNER_SECONDARY_LLM", "SAGE_LLM"))
+    if os.environ.get("SAGE_ENABLE_SECONDARY_REVIEW", "").strip().lower() in {"1", "true", "yes", "on"}:
+        roles.append(("SAGE_REVIEW_SECONDARY_LLM", "SAGE_VERIFY_LLM"))
     for prefix, fallback in roles:
         try:
             LLMClient.warmup_from_env(prefix=prefix, fallback_prefix=fallback)
@@ -68,7 +96,13 @@ def _build_parser() -> argparse.ArgumentParser:
     install_p.add_argument("tool", nargs="*", help="specific tool names to install (default: all)")
 
     sub.add_parser("check", help="check which tools are installed")
-    sub.add_parser("llm-check", help="check local LLM connectivity and JSON output")
+    llm_check_p = sub.add_parser("llm-check", help="check LLM connectivity and JSON output")
+    llm_check_p.add_argument(
+        "--role",
+        default="verify",
+        choices=["shared", "planner", "verify", "review", "poc", "chat"],
+        help="which configured LLM role to check",
+    )
 
     tui_p = sub.add_parser("tui", help="open local terminal dashboard")
     tui_p.add_argument("target", nargs="?", default="localhost", help="target to inspect artifacts")
@@ -76,6 +110,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _load_local_env()
     args = _build_parser().parse_args(argv)
     log = get_logger(__name__)
 
@@ -212,8 +247,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "llm-check":
-        client = LLMClient.from_env("SAGE_VERIFY_LLM")
+        role_prefix = {
+            "shared": "SAGE_LLM",
+            "planner": "SAGE_PLANNER_LLM",
+            "verify": "SAGE_VERIFY_LLM",
+            "review": "SAGE_REVIEW_PRIMARY_LLM",
+            "poc": "SAGE_POC_LLM",
+            "chat": "SAGE_CHAT_LLM",
+        }[args.role]
+        client = LLMClient.from_env(role_prefix)
         try:
+            configured = {
+                "role": args.role,
+                "provider": client.provider,
+                "base_url": client.base_url,
+                "model": client.model,
+            }
+            resolved_provider, resolved_base_url, resolved_model = client._resolve_runtime_config()
             result = client.generate_json(
                 system_prompt=(
                     "You are a strict JSON generator. "
@@ -224,7 +274,22 @@ def main(argv: list[str] | None = None) -> int:
                     "provider (string)."
                 ),
             )
-            print(json.dumps({"ok": True, "response": result}, indent=2, ensure_ascii=True))
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "configured": configured,
+                        "resolved": {
+                            "provider": resolved_provider,
+                            "base_url": resolved_base_url,
+                            "model": resolved_model,
+                        },
+                        "response": result,
+                    },
+                    indent=2,
+                    ensure_ascii=True,
+                )
+            )
             return 0
         except LLMClientError as exc:
             print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=True))

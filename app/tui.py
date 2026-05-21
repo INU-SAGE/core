@@ -92,6 +92,48 @@ def _scenario_for_target_kind(target_kind: str) -> str:
     return "default"
 
 
+def _normalize_context_target(raw_context: str) -> str:
+    value = str(raw_context or "").strip()
+    if not value:
+        return ""
+    spec = detect_target_spec(value)
+    if spec.kind == "repo":
+        return spec.normalized
+    if spec.kind == "file":
+        return str(Path(spec.normalized).resolve().parent)
+    raise ValueError("context must be a local repository path or a local file inside that repository")
+
+
+def _profile_for_scan(target_kind: str, instruction: str, context_root: str = "") -> str:
+    text = str(instruction or "").strip().lower()
+    if target_kind == "repo" and text:
+        return "exploit"
+    if target_kind == "web" and str(context_root or "").strip():
+        return "exploit"
+    if text and any(
+        token in text
+        for token in (
+            "poc",
+            "solve",
+            "flag",
+            "exploit",
+            "script",
+            "helper",
+            "agent_shell",
+            "oracle",
+            "padding",
+            "cbc",
+            "aes",
+            "decrypt",
+            "recover",
+            "extract",
+            "secret",
+        )
+    ):
+        return "exploit"
+    return "safe"
+
+
 def _looks_like_mcp_target(target: str) -> bool:
     parsed = urlparse(str(target or "").strip())
     if parsed.scheme not in {"http", "https"}:
@@ -129,6 +171,45 @@ def _load_artifacts(target: str) -> dict:
         "verification": _load_json(verification_path, {}),
         "artifact_mode": artifact_mode,
     }
+
+
+def _merge_artifacts(primary: dict, context: dict) -> dict:
+    merged = {
+        "summary": "",
+        "runlog": list(context.get("runlog", [])) + list(primary.get("runlog", [])),
+        "snapshot": dict(primary.get("snapshot", {})),
+        "verification": primary.get("verification", {}),
+        "artifact_mode": primary.get("artifact_mode", "default"),
+    }
+    primary_summary = str(primary.get("summary", "") or "").strip()
+    context_summary = str(context.get("summary", "") or "").strip()
+    if primary_summary and context_summary:
+        merged["summary"] = f"{primary_summary}\n\n## Local Context Summary\n{context_summary}"
+    else:
+        merged["summary"] = primary_summary or context_summary
+
+    primary_snapshot = dict(primary.get("snapshot", {}) or {})
+    context_snapshot = dict(context.get("snapshot", {}) or {})
+    primary_kg = dict(primary_snapshot.get("kg", {}) or {})
+    context_kg = dict(context_snapshot.get("kg", {}) or {})
+    merged_nodes = dict(context_kg.get("nodes", {}) or {})
+    merged_nodes.update(primary_kg.get("nodes", {}) or {})
+    merged_edges = list(context_kg.get("edges", []) or [])
+    for edge in primary_kg.get("edges", []) or []:
+        if edge not in merged_edges:
+            merged_edges.append(edge)
+    merged_snapshot = dict(primary_snapshot)
+    merged_snapshot["kg"] = {"nodes": merged_nodes, "edges": merged_edges}
+    merged["snapshot"] = merged_snapshot
+    return merged
+
+
+def _effective_runtime_artifacts(snapshot: dict, verification: dict, running: bool) -> tuple[dict, dict]:
+    if not running:
+        return snapshot, verification
+    live_snapshot = dict(snapshot or {})
+    live_snapshot["status"] = "running"
+    return live_snapshot, {}
 
 
 def _load_snapshot_graph(snapshot: dict) -> tuple[dict, list]:
@@ -171,6 +252,22 @@ def _truncate_display_width(text: str, width: int) -> str:
     return "".join(out)
 
 
+def _tail_display_width(text: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    if _display_width(text) <= width:
+        return text
+    out: list[str] = []
+    used = 0
+    for ch in reversed(text):
+        ch_width = 0 if unicodedata.combining(ch) else (2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1)
+        if used + ch_width > width:
+            break
+        out.append(ch)
+        used += ch_width
+    return "".join(reversed(out))
+
+
 def _wrap_display_text(text: str, width: int) -> list[str]:
     if width <= 1:
         return [""]
@@ -195,6 +292,15 @@ def _wrap_display_text(text: str, width: int) -> list[str]:
             remaining = remaining[len(chunk) :]
         wrapped.append(line)
     return wrapped or [""]
+
+
+def _render_input_value(stdscr, y: int, x: int, value: str, width: int) -> None:
+    visible = _tail_display_width(value, width)
+    stdscr.addnstr(y, x, visible, max(0, width))
+    visible_width = _display_width(visible)
+    padding = max(0, width - visible_width)
+    if padding:
+        stdscr.addstr(y, x + visible_width, " " * padding)
 
 
 def _render_box(stdscr, top: int, left: int, height: int, width: int, title: str, lines: list[str]) -> None:
@@ -276,6 +382,46 @@ def _short_target(value: str) -> str:
     return text
 
 
+def _step_action_summary(item: dict) -> str:
+    tool = str(item.get("tool", "") or "")
+    params = item.get("params", {}) or {}
+    if tool == "http_request":
+        method = str(params.get("method", "GET")).upper()
+        raw_url = str(params.get("url") or "")
+        if not raw_url:
+            path = str(params.get("path") or "")
+            target = str(item.get("target") or "")
+            if path and target.startswith(("http://", "https://")):
+                raw_url = target.rstrip("/") + (path if path.startswith("/") else f"/{path}")
+        target_text = _short_target(raw_url or item.get("target", ""))
+        extras: list[str] = []
+        query_params = params.get("params", {}) or {}
+        body_data = params.get("data", {}) or {}
+        if isinstance(query_params, dict) and query_params:
+            extras.append("q=" + ",".join(f"{k}={v}" for k, v in list(query_params.items())[:2]))
+        if isinstance(body_data, dict) and body_data:
+            extras.append("body=" + ",".join(f"{k}={v}" for k, v in list(body_data.items())[:2]))
+        return " ".join(part for part in [method, target_text, " ".join(extras).strip()] if part).strip()
+    if tool == "form_submit":
+        action = _short_target(str(params.get("action") or item.get("target", "")))
+        method = str(params.get("method", "POST")).upper()
+        fields = params.get("fields", {}) or {}
+        if isinstance(fields, dict) and fields:
+            preview = ",".join(f"{k}={v}" for k, v in list(fields.items())[:2])
+            return f"{method} {action} fields={preview}"
+        return f"{method} {action}"
+    if tool == "browser_visit":
+        target_text = _short_target(str(params.get("url") or item.get("target", "")))
+        return f"OPEN {target_text}"
+    if tool == "agent_shell":
+        command = str(params.get("command") or "")
+        compact = " ".join(command.split())
+        if len(compact) > 70:
+            compact = compact[:67].rstrip() + "..."
+        return compact or "shell"
+    return ""
+
+
 def _status_lines(
     snapshot: dict,
     runlog: list[dict],
@@ -289,8 +435,14 @@ def _status_lines(
     tool_health = snapshot.get("tool_health", {}) or {}
     judge_mode = verification.get("judge_mode", "-")
     score = verification.get("final_score", "-")
+    phase = "idle"
+    if status == "running":
+        phase = "executing" if remaining > 0 else "finalizing"
+    elif status == "completed":
+        phase = "completed"
     lines = [
         f"status: {status}",
+        f"phase: {phase}",
         f"mode: {artifact_mode}",
         f"steps: {len(runlog)} total / {remaining} remaining",
         f"verification: score={score} mode={judge_mode}",
@@ -325,6 +477,9 @@ def _timeline_lines(runlog: list[dict], width: int, height: int) -> list[str]:
         target_text = _short_target(item.get("target", ""))
         if target_text != "-":
             lines.append(f"  target={target_text}")
+        action_summary = _step_action_summary(item)
+        if action_summary:
+            lines.append(f"  action={action_summary}")
     return _render_lines("\n".join(lines), width, height)
 
 
@@ -381,7 +536,7 @@ def _finding_lines(nodes: dict, width: int, height: int) -> list[str]:
         grouped[bucket].append(f"{key} c={node.get('confidence', 0)}")
 
     lines: list[str] = []
-    for bucket in ["repo", "language", "risky", "symbol", "code", "service", "endpoint", "parameter", "form", "auth", "api", "control", "reflection", "vuln", "capability", "exposure", "other"]:
+    for bucket in ["vuln", "capability", "exposure", "repo", "language", "risky", "symbol", "code", "service", "endpoint", "parameter", "form", "auth", "api", "control", "reflection", "other"]:
         values = grouped[bucket]
         if not values:
             continue
@@ -390,7 +545,7 @@ def _finding_lines(nodes: dict, width: int, height: int) -> list[str]:
             lines.extend(values[:2])
         elif bucket == "risky":
             lines.extend(values[:5])
-        elif bucket in {"endpoint", "parameter", "form", "auth", "api", "control", "reflection"}:
+        elif bucket in {"endpoint", "parameter", "form", "auth", "api", "control", "reflection", "vuln", "capability", "exposure"}:
             lines.extend(values[:4])
         elif bucket == "symbol":
             lines.extend(values[:5])
@@ -406,6 +561,10 @@ def _verification_lines(verification: dict, summary: str, width: int, height: in
             f"final_score: {verification.get('final_score', '-')}",
             f"judge_mode: {verification.get('judge_mode', '-')}",
         ]
+        strengths = verification.get("strengths", []) or []
+        if strengths:
+            lines.append("confirmed:")
+            lines.extend(f"- {item}" for item in strengths[:3])
         stages = verification.get("verification_stages", []) or []
         if stages:
             lines.append(f"stages: {len(stages)}")
@@ -519,6 +678,36 @@ def _append_input(current: str, key) -> str:
     return current
 
 
+def _is_refresh_key(key) -> bool:
+    return key in ("\x12", curses.KEY_F5)
+
+
+def _next_focus(current: str) -> str:
+    order = ("target", "context", "command", "chat")
+    try:
+        idx = order.index(current)
+    except ValueError:
+        return "target"
+    return order[(idx + 1) % len(order)]
+
+
+def _aggregate_tool_health(runlog: list[dict]) -> dict[str, dict[str, int]]:
+    health: dict[str, dict[str, int]] = {}
+    for item in runlog:
+        tool = str(item.get("tool", "") or "")
+        if not tool:
+            continue
+        bucket = health.setdefault(tool, {"runs": 0, "failures": 0, "ok": 0, "fail": 0})
+        bucket["runs"] += 1
+        exit_code = int(item.get("exit_code", 1))
+        if exit_code == 0:
+            bucket["ok"] += 1
+        else:
+            bucket["fail"] += 1
+            bucket["failures"] += 1
+    return health
+
+
 def _write_local_file_artifacts(target: str) -> dict[str, str]:
     kg = KnowledgeGraph()
     evidence = EvidenceStore()
@@ -612,15 +801,21 @@ def _write_local_file_artifacts(target: str) -> dict[str, str]:
     }
 
 
-def _run_scan(target: str, target_kind: str, use_mcp_audit: bool = False) -> dict[str, str]:
+def _run_scan(
+    target: str,
+    target_kind: str,
+    use_mcp_audit: bool = False,
+    instruction: str = "",
+    context_root: str = "",
+) -> dict[str, str]:
     if target_kind == "file":
         return _write_local_file_artifacts(target)
     if target_kind == "web" and use_mcp_audit:
-        runner = MCPAuditRunner(profile="safe")
-        audit_result = runner.run(target=target, instruction="mcp audit from tui")
+        runner = MCPAuditRunner(profile=_profile_for_scan(target_kind, instruction, context_root))
+        audit_result = runner.run(target=target, instruction=instruction or "mcp audit from tui")
         verification = VerificationJudge().evaluate(
             target=target,
-            profile="safe",
+            profile=_profile_for_scan(target_kind, instruction, context_root),
             report_md=audit_result.get("report_md", ""),
             evidence=runner.evidence,
             kg=runner.kg,
@@ -654,7 +849,33 @@ def _run_scan(target: str, target_kind: str, use_mcp_audit: bool = False) -> dic
             "verification_md": verification_paths["markdown"],
         }
 
-    orchestrator = SAGECoreOrchestrator(profile="safe")
+    profile = _profile_for_scan(target_kind, instruction, context_root)
+    orchestrator = SAGECoreOrchestrator(profile=profile)
+    context_result: dict[str, str] | None = None
+    if target_kind == "web" and context_root:
+        context_orchestrator = SAGECoreOrchestrator(profile=profile)
+        context_instruction = (
+            f"Use this repository as local source context for target {target}. "
+            "Validate likely vulnerabilities with concrete execution, create helper scripts if needed, "
+            "and if a likely flag or challenge secret is discovered, prioritize extracting it with proof. "
+            f"{instruction}".strip()
+        )
+        context_result = context_orchestrator.run(
+            target=context_root,
+            force=False,
+            resume=False,
+            scenario="repo_audit",
+            scope_allowlist=[],
+            scan_mode="balanced",
+            instruction=context_instruction,
+        )
+        for item in context_orchestrator.evidence.to_list():
+            orchestrator.evidence.items.append(item)
+            orchestrator.kg.apply_observations(item.get("observations", []) or [])
+        orchestrator.evidence.claims.extend(context_orchestrator.evidence.claims_list())
+        for edge in context_orchestrator.kg.edges:
+            if edge not in orchestrator.kg.edges:
+                orchestrator.kg.edges.append(edge)
     scenario = _scenario_for_target_kind(target_kind)
     run_result = orchestrator.run(
         target=target,
@@ -663,11 +884,54 @@ def _run_scan(target: str, target_kind: str, use_mcp_audit: bool = False) -> dic
         scenario=scenario,
         scope_allowlist=[],
         scan_mode="balanced",
-        instruction="",
+        instruction=(
+            (
+                "Use any local context already collected to move beyond reconnaissance into executable validation. "
+                "Create and run small helper scripts under the artifact root when that is the shortest path to a PoC. "
+                "If you see evidence of a likely flag, challenge secret, or recoverable credential, switch the goal to extracting it with proof. "
+            )
+            if target_kind == "web" and context_root
+            else ""
+        )
+        + instruction,
     )
+    if target_kind == "web" and context_root and context_result is not None:
+
+        web_runlog = _load_json(Path(run_result.get("runlog_path", "")), [])
+        context_runlog = _load_json(Path(context_result.get("runlog_path", "")), [])
+        combined_runlog = list(web_runlog) + list(context_runlog)
+        combined_target = f"{target} [context: {context_root}]"
+        report_md = build_markdown_report(target=combined_target, kg=orchestrator.kg, evidence=orchestrator.evidence)
+        report_html = build_html_report(target=combined_target, kg=orchestrator.kg, evidence=orchestrator.evidence)
+        out_dir = Path(run_result.get("output_dir", ""))
+        target_root = Path(run_result.get("target_root", ""))
+        snapshot_payload = {
+            "status": "completed",
+            "remaining_plan": [],
+            "run_logs": combined_runlog,
+            "kg": orchestrator.kg.to_dict(),
+            "evidence": orchestrator.evidence.to_list(),
+            "claims": orchestrator.evidence.claims_list(),
+            "planner_retry_count": {},
+            "tool_health": _aggregate_tool_health(combined_runlog),
+            "context_root": context_root,
+        }
+        write_text(str(out_dir / "report.md"), report_md)
+        write_text(str(out_dir / "report.html"), report_html)
+        write_text(str(out_dir / "runlog.json"), json.dumps(combined_runlog, ensure_ascii=True))
+        write_text(str(out_dir / "runlog.summary.md"), SAGECoreOrchestrator._summarize_run_logs(combined_runlog))
+        write_text(str(out_dir / "snapshot.json"), json.dumps(snapshot_payload, ensure_ascii=True))
+        SAGECoreOrchestrator._sync_latest_dir(
+            target_root=target_root,
+            out_dir=out_dir,
+            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json"],
+        )
+        run_result["report_md"] = report_md
+        run_result["report_html"] = report_html
+
     verification = VerificationJudge().evaluate(
         target=target,
-        profile="safe",
+        profile=profile,
         report_md=run_result.get("report_md", ""),
         evidence=orchestrator.evidence,
         kg=orchestrator.kg,
@@ -703,10 +967,13 @@ def run_tui(target: str = "") -> None:
 
         state = {
             "input": target,
+            "context_input": "",
+            "command_input": "",
             "chat_input": "",
             "chat_history": [],
             "chat_scroll": 0,
             "active_target": "",
+            "active_context": "",
             "message": "Enter a local file path, local repository path, or an http/https target, then press Enter.",
             "scan_message": "",
             "focus": "target",
@@ -735,23 +1002,36 @@ def run_tui(target: str = "") -> None:
             except ValueError as exc:
                 state["message"] = str(exc)
                 return
+            try:
+                normalized_context = _normalize_context_target(state["context_input"])
+            except ValueError as exc:
+                state["message"] = str(exc)
+                return
 
             use_mcp_audit = _should_use_mcp_audit(normalized_target, target_kind)
 
             state["input"] = normalized_target
             state["active_target"] = normalized_target
+            state["active_context"] = normalized_context
             state["running"] = True
             scenario = _scenario_for_target_kind(target_kind)
             mode_label = "mcp-audit" if use_mcp_audit else scenario
             state["scan_message"] = f"Scanning {normalized_target} ({mode_label}) ..."
             state["message"] = state["scan_message"]
+            instruction = state["command_input"].strip()
 
             def _worker():
                 try:
                     previous_disable = logging.root.manager.disable
                     logging.disable(logging.CRITICAL)
                     try:
-                        _run_scan(target=normalized_target, target_kind=target_kind, use_mcp_audit=use_mcp_audit)
+                        _run_scan(
+                            target=normalized_target,
+                            target_kind=target_kind,
+                            use_mcp_audit=use_mcp_audit,
+                            instruction=instruction,
+                            context_root=normalized_context,
+                        )
                     finally:
                         logging.disable(previous_disable)
                     state["scan_message"] = f"Completed: {normalized_target}"
@@ -786,6 +1066,8 @@ def run_tui(target: str = "") -> None:
                 "snapshot": {},
                 "verification": {},
             }
+            if state["active_context"]:
+                artifacts = _merge_artifacts(artifacts, _load_artifacts(state["active_context"]))
 
             def _worker():
                 try:
@@ -837,29 +1119,45 @@ def run_tui(target: str = "") -> None:
                 "snapshot": {},
                 "verification": {},
             }
+            if state["active_context"]:
+                artifacts = _merge_artifacts(artifacts, _load_artifacts(state["active_context"]))
             summary = artifacts["summary"]
             runlog = artifacts["runlog"]
             snapshot = artifacts["snapshot"]
             verification = artifacts["verification"]
             artifact_mode = artifacts.get("artifact_mode", "default")
-            if snapshot.get("status") == "running":
-                verification = {}
+            snapshot, verification = _effective_runtime_artifacts(snapshot, verification, state["running"])
             nodes, edges = _load_snapshot_graph(snapshot)
 
             stdscr.erase()
             h, w = stdscr.getmaxyx()
-            title = "SAGE TUI | Enter:run/send Tab:focus j/k:chat-scroll q:quit r:refresh"
+            title = "SAGE TUI | Enter:run/send Tab:focus j/k:chat-scroll q:quit@command Ctrl+R/F5:refresh"
             stdscr.addnstr(0, 0, title, max(1, w - 1), curses.A_BOLD)
 
             input_label = "Target> "
             input_width = max(1, w - len(input_label) - 1)
             input_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "target" else 0)
             stdscr.addnstr(1, 0, input_label, len(input_label), input_attr)
-            stdscr.addnstr(1, len(input_label), state["input"], input_width)
+            target_visible = _tail_display_width(state["input"], input_width)
+            _render_input_value(stdscr, 1, len(input_label), state["input"], input_width)
+            context_label = "Context> "
+            context_width = max(1, w - len(context_label) - 1)
+            context_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "context" else 0)
+            stdscr.addnstr(2, 0, context_label, len(context_label), context_attr)
+            context_visible = _tail_display_width(state["context_input"], context_width)
+            _render_input_value(stdscr, 2, len(context_label), state["context_input"], context_width)
+            command_label = "Command> "
+            command_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "command" else 0)
+            stdscr.addnstr(3, 0, command_label, len(command_label), command_attr)
+            command_width = max(1, w - len(command_label) - 1)
+            command_visible = _tail_display_width(state["command_input"], command_width)
+            _render_input_value(stdscr, 3, len(command_label), state["command_input"], command_width)
             chat_label = "Chat> "
             chat_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "chat" else 0)
-            stdscr.addnstr(2, 0, chat_label, len(chat_label), chat_attr)
-            stdscr.addnstr(2, len(chat_label), state["chat_input"], max(1, w - len(chat_label) - 1))
+            stdscr.addnstr(4, 0, chat_label, len(chat_label), chat_attr)
+            chat_width = max(1, w - len(chat_label) - 1)
+            chat_visible = _tail_display_width(state["chat_input"], chat_width)
+            _render_input_value(stdscr, 4, len(chat_label), state["chat_input"], chat_width)
 
             status_line = state["message"]
             if state["running"]:
@@ -867,52 +1165,58 @@ def run_tui(target: str = "") -> None:
             if state["chat_running"]:
                 status_line = f"{status_line} [chat]"
             if state["focus"] == "target":
-                cursor_x = min(w - 1, len(input_label) + len(state["input"]))
+                cursor_x = min(w - 1, len(input_label) + _display_width(target_visible))
                 cursor_y = 1
-            else:
-                cursor_x = min(w - 1, len(chat_label) + len(state["chat_input"]))
+            elif state["focus"] == "context":
+                cursor_x = min(w - 1, len(context_label) + _display_width(context_visible))
                 cursor_y = 2
+            elif state["focus"] == "command":
+                cursor_x = min(w - 1, len(command_label) + _display_width(command_visible))
+                cursor_y = 3
+            else:
+                cursor_x = min(w - 1, len(chat_label) + _display_width(chat_visible))
+                cursor_y = 4
             stdscr.move(cursor_y, cursor_x)
-            stdscr.addnstr(3, 0, status_line, max(1, w - 1))
+            stdscr.addnstr(5, 0, status_line, max(1, w - 1))
 
-            if h < 16 or w < 60:
-                stdscr.addnstr(5, 0, "Resize terminal to at least 60x16.", max(1, w - 1))
+            if h < 18 or w < 60:
+                stdscr.addnstr(7, 0, "Resize terminal to at least 60x18.", max(1, w - 1))
                 stdscr.refresh()
                 key = stdscr.getch()
-                if key in (ord("q"), ord("Q")):
+                if state["focus"] == "command" and key in (ord("q"), ord("Q")):
                     break
                 continue
 
             left_w = max(28, w // 2)
             right_w = w - left_w
-            top_h = max(6, (h - 4) // 3)
-            middle_h = max(5, (h - 4) // 3)
-            bottom_h = h - 4 - top_h - middle_h
+            top_h = max(6, (h - 6) // 3)
+            middle_h = max(5, (h - 6) // 3)
+            bottom_h = h - 6 - top_h - middle_h
             bottom_left_w = max(28, w // 2)
             bottom_right_w = w - bottom_left_w
 
             _render_box(
-                stdscr, 4, 0, top_h, left_w, "Status",
+                stdscr, 6, 0, top_h, left_w, "Status",
                 _status_lines(snapshot, runlog, verification, artifact_mode, left_w - 2, top_h - 2),
             )
             _render_box(
-                stdscr, 4, left_w, top_h, right_w, _live_summary_title(snapshot, verification),
+                stdscr, 6, left_w, top_h, right_w, _live_summary_title(snapshot, verification),
                 _verification_lines(verification, summary, right_w - 2, top_h - 2),
             )
             _render_box(
-                stdscr, 4 + top_h, 0, middle_h, left_w, "Timeline",
+                stdscr, 6 + top_h, 0, middle_h, left_w, "Timeline",
                 _timeline_lines(runlog, left_w - 2, middle_h - 2),
             )
             _render_box(
-                stdscr, 4 + top_h, left_w, middle_h, right_w, "Findings",
+                stdscr, 6 + top_h, left_w, middle_h, right_w, "Findings",
                 _finding_lines(nodes, right_w - 2, middle_h - 2),
             )
             _render_box(
-                stdscr, 4 + top_h + middle_h, 0, bottom_h, bottom_left_w, "Planner Trace",
+                stdscr, 6 + top_h + middle_h, 0, bottom_h, bottom_left_w, "Planner Trace",
                 _planner_lines(snapshot, runlog, bottom_left_w - 2, bottom_h - 2),
             )
             _render_chat_box(
-                stdscr, 4 + top_h + middle_h, bottom_left_w, bottom_h, bottom_right_w, "LLM Chat",
+                stdscr, 6 + top_h + middle_h, bottom_left_w, bottom_h, bottom_right_w, "LLM Chat",
                 _chat_lines(
                     state["chat_history"],
                     bottom_right_w - 2,
@@ -935,12 +1239,12 @@ def run_tui(target: str = "") -> None:
                 break
             if key == curses.KEY_RESIZE:
                 continue
-            if key in ("q", "Q"):
+            if state["focus"] == "command" and key in ("q", "Q"):
                 break
-            if key in ("r", "R"):
+            if _is_refresh_key(key):
                 continue
             if key == "\t":
-                state["focus"] = "chat" if state["focus"] == "target" else "target"
+                state["focus"] = _next_focus(state["focus"])
                 continue
             if key in ("j", "J") and state["focus"] == "chat" and not state["chat_input"]:
                 state["chat_scroll"] = _clamp_chat_scroll(
@@ -975,16 +1279,26 @@ def run_tui(target: str = "") -> None:
                 )
                 continue
             if key in ("\n", curses.KEY_ENTER):
-                if state["focus"] == "target":
+                if state["focus"] in {"target", "context", "command"}:
                     _start_scan()
                 else:
                     _submit_chat()
                 continue
             if key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
-                field = "input" if state["focus"] == "target" else "chat_input"
+                field = (
+                    "input" if state["focus"] == "target"
+                    else "context_input" if state["focus"] == "context"
+                    else "command_input" if state["focus"] == "command"
+                    else "chat_input"
+                )
                 state[field] = state[field][:-1]
                 continue
-            field = "input" if state["focus"] == "target" else "chat_input"
+            field = (
+                "input" if state["focus"] == "target"
+                else "context_input" if state["focus"] == "context"
+                else "command_input" if state["focus"] == "command"
+                else "chat_input"
+            )
             state[field] = _append_input(state[field], key)
 
     try:

@@ -146,6 +146,7 @@ def test_verifier_recovers_from_text_format_when_json_is_invalid():
 
 
 def test_verifier_runs_multi_stage_pipeline(monkeypatch):
+    monkeypatch.setenv("SAGE_ENABLE_SECONDARY_REVIEW", "1")
     monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "gpt-stage")
     monkeypatch.setenv("SAGE_REVIEW_SECONDARY_LLM_MODEL", "claude-stage")
     monkeypatch.setenv("SAGE_POC_LLM_MODEL", "gpt-poc-stage")
@@ -183,6 +184,7 @@ def test_verifier_runs_multi_stage_pipeline(monkeypatch):
 
 
 def test_verifier_returns_last_success_when_pipeline_stage_fails(monkeypatch):
+    monkeypatch.setenv("SAGE_ENABLE_SECONDARY_REVIEW", "1")
     monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "gpt-stage")
     monkeypatch.setenv("SAGE_REVIEW_SECONDARY_LLM_MODEL", "claude-stage")
 
@@ -248,6 +250,7 @@ def test_verifier_pipeline_falls_back_when_stage_schema_is_invalid(monkeypatch):
 
 def test_verifier_includes_mcp_context_in_stage_prompt(monkeypatch):
     prompts: list[tuple[str, str]] = []
+    monkeypatch.setenv("SAGE_ENABLE_SECONDARY_REVIEW", "1")
     monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "gpt-stage")
     monkeypatch.setenv("SAGE_REVIEW_SECONDARY_LLM_MODEL", "claude-stage")
     monkeypatch.setenv("SAGE_POC_LLM_MODEL", "gpt-poc-stage")
@@ -330,3 +333,111 @@ def test_verifier_uses_only_configured_stage_roles(monkeypatch):
     assert result["final_score"] == 95
     assert [item["stage"] for item in result["verification_stages"]] == ["triage", "poc_review"]
     assert calls == ["SAGE_REVIEW_PRIMARY_LLM", "SAGE_POC_LLM"]
+
+
+def test_verifier_skips_secondary_review_without_opt_in(monkeypatch):
+    monkeypatch.delenv("SAGE_ENABLE_SECONDARY_REVIEW", raising=False)
+    monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "claude-stage")
+    monkeypatch.setenv("SAGE_REVIEW_SECONDARY_LLM_MODEL", "unused-stage")
+    monkeypatch.setenv("SAGE_POC_LLM_MODEL", "codex-stage")
+
+    calls: list[str] = []
+
+    def _fake_from_env(prefix: str):
+        calls.append(prefix)
+        mapping = {
+            "SAGE_REVIEW_PRIMARY_LLM": _StageStubLLM("triage"),
+            "SAGE_POC_LLM": _StageStubLLM("poc_review"),
+        }
+        return mapping[prefix]
+
+    monkeypatch.setattr("sage.core.verifier.LLMClient.from_env", _fake_from_env)
+
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "httpx", "target": "http://example.com", "params": {}},
+        result={"runner": "local", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{"type": "service", "value": "nginx", "confidence": 0.75}],
+    )
+    judge = VerificationJudge()
+    result = judge.evaluate(
+        target="example.com",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["judge_mode"] == "llm_pipeline"
+    assert [item["stage"] for item in result["verification_stages"]] == ["triage", "poc_review"]
+    assert calls == ["SAGE_REVIEW_PRIMARY_LLM", "SAGE_POC_LLM"]
+
+
+def test_summarizer_prompts_include_raw_stdout_for_evidence():
+    judge = VerificationJudge()
+    evidence = EvidenceStore(
+        items=[
+            {
+                "evidence_id": "evi-1",
+                "step": {"tool": "form_submit"},
+                "runner": "builtin",
+                "exit_code": 0,
+                "observations": [{"type": "vuln", "value": "command_execution_output", "confidence": 0.97}],
+                "stdout": "URL: http://example.com/command\nStatus: 200\nBody:\nuid=1000(user) gid=1000(user)",
+                "stderr": "",
+            }
+        ]
+    )
+    kg = KnowledgeGraph()
+
+    _, user_prompt = judge._build_summarizer_prompts(
+        target="http://example.com/command",
+        profile="safe",
+        report_md="# SAGE Report",
+        evidence=evidence,
+        kg=kg,
+    )
+
+    assert "raw_evidence" in user_prompt
+    assert "stdout" in user_prompt
+    assert "uid=1000(user)" in user_prompt
+
+
+def test_build_stage_prompts_use_summarized_evidence_only():
+    judge = VerificationJudge()
+    evidence = EvidenceStore(
+        items=[
+            {
+                "evidence_id": "evi-1",
+                "step": {"tool": "form_submit"},
+                "runner": "builtin",
+                "exit_code": 0,
+                "observations": [{"type": "vuln", "value": "command_execution_output", "confidence": 0.97}],
+                "stdout": "URL: http://example.com/command\nStatus: 200\nBody:\nCOMMAND_INJECTION_TEST",
+                "stderr": "",
+            }
+        ]
+    )
+    kg = KnowledgeGraph()
+    summary = {
+        "evidence_brief": "Command output marker observed in HTTP body.",
+        "key_markers": ["COMMAND_INJECTION_TEST"],
+        "proof_candidates": ["/command host parameter"],
+        "risks": ["PoC still needs stronger payload"],
+        "followup_focus": ["Submit crafted host payload"],
+    }
+
+    _, user_prompt = judge._build_stage_prompts(
+        stage_name="triage",
+        stage_goal="review evidence",
+        target="http://example.com/command",
+        profile="safe",
+        report_md="# SAGE Report",
+        evidence=evidence,
+        kg=kg,
+        prior_stages=[],
+        evidence_summary=summary,
+    )
+
+    assert "evidence_summary" in user_prompt
+    assert "COMMAND_INJECTION_TEST" in user_prompt

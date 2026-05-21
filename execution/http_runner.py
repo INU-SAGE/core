@@ -183,12 +183,15 @@ class HTTPRunner:
                 observations.append({"type": "reflection", "value": value, "confidence": 0.85})
 
         lowered_body = body.lower()
+        observations.extend(self._marker_execution_hints(request_values, body))
         if "__schema" in lowered_body or '"query"' in lowered_body and "graphql" in lowered_body:
             observations.append({"type": "api_finding", "value": "graphql_response_hint", "confidence": 0.76})
         if any(token in lowered_body for token in ("csrf", "csrf_token", "_token")):
             observations.append({"type": "security_control", "value": "csrf_token_present", "confidence": 0.72})
         if response.status_code in {401, 403}:
             observations.append({"type": "auth_signal", "value": str(response.status_code), "confidence": 0.78})
+
+        observations.extend(self._impact_hints_from_body(body))
 
         deduped: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -199,6 +202,40 @@ class HTTPRunner:
             seen.add(key)
             deduped.append(item)
         return deduped
+
+    @staticmethod
+    def _marker_execution_hints(request_values: list[str], body: str) -> list[dict[str, Any]]:
+        lowered_body = (body or "").lower()
+        hints: list[dict[str, Any]] = []
+        for value in request_values[:20]:
+            text = str(value or "")
+            lowered_value = text.lower()
+            if "echo " not in lowered_value:
+                continue
+            if not any(token in text for token in ("&&", ";", "|", "$(", "`")):
+                continue
+            marker = lowered_value.split("echo ", 1)[1].strip().split()[0] if "echo " in lowered_value else ""
+            if marker and marker in lowered_body and ("ping statistics" in lowered_body or "64 bytes from" in lowered_body):
+                hints.append({"type": "vuln", "value": "command_execution_output", "confidence": 0.98})
+                hints.append({"type": "capability", "value": "shell_command_execution", "confidence": 0.97})
+                break
+        return hints
+
+    @staticmethod
+    def _impact_hints_from_body(body: str) -> list[dict[str, Any]]:
+        lowered = (body or "").lower()
+        hints: list[dict[str, Any]] = []
+        if "uid=" in lowered and "gid=" in lowered:
+            hints.append({"type": "vuln", "value": "command_execution_output", "confidence": 0.97})
+            hints.append({"type": "capability", "value": "shell_command_execution", "confidence": 0.95})
+        elif "uid=" in lowered or "gid=" in lowered or " groups=" in lowered:
+            hints.append({"type": "vuln", "value": "possible_command_output", "confidence": 0.88})
+        if "root:x:0:0:" in lowered or "/bin/bash" in lowered and "root:" in lowered:
+            hints.append({"type": "vuln", "value": "file_read_output", "confidence": 0.96})
+            hints.append({"type": "capability", "value": "arbitrary_file_read", "confidence": 0.93})
+        if "ping statistics" in lowered or "bytes from" in lowered:
+            hints.append({"type": "capability", "value": "network_command_output", "confidence": 0.8})
+        return hints
 
     @staticmethod
     def _http_like_output(response: requests.Response, body_override: str | None = None) -> str:

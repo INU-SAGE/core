@@ -17,6 +17,15 @@ def test_extract_json_object_raises_without_object():
     raise AssertionError("expected LLMClientError")
 
 
+def test_extract_json_object_wraps_invalid_json_error():
+    try:
+        LLMClient._extract_json_object('{"ok": true "value": 1}')
+    except LLMClientError as exc:
+        assert "invalid JSON" in str(exc)
+        return
+    raise AssertionError("expected LLMClientError")
+
+
 def test_provider_auto_detects_ollama():
     client = LLMClient(base_url="http://127.0.0.1:11434", provider="auto")
     assert client._provider_kind() == "ollama"
@@ -58,13 +67,13 @@ def test_resolve_runtime_config_prefers_reachable_ollama(monkeypatch):
     client = LLMClient(provider="auto")
 
     monkeypatch.setattr(client, "_ensure_ollama_running", lambda: None)
-    monkeypatch.setattr(client, "_resolve_ollama_model", lambda base_url, requested_model: "qwen2.5")
+    monkeypatch.setattr(client, "_resolve_ollama_model", lambda base_url, requested_model: "llama3.1")
 
     provider, base_url, model = client._resolve_runtime_config()
 
     assert provider == "ollama"
     assert base_url == "http://127.0.0.1:11434"
-    assert model == "qwen2.5"
+    assert model == "llama3.1"
 
 
 def test_from_env_prefers_scoped_prefix(monkeypatch):
@@ -131,3 +140,109 @@ def test_request_json_wraps_timeout(monkeypatch):
         assert "timed out after 3s" in str(exc)
         return
     raise AssertionError("expected LLMClientError")
+
+
+def test_request_get_json_sends_bearer_token(monkeypatch):
+    client = LLMClient(api_key="secret-token")
+    captured = {"auth": None}
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return b'{"data":[]}'
+
+    def _fake_urlopen(req, timeout=5):
+        captured["auth"] = req.headers.get("Authorization")
+        return _Resp()
+
+    monkeypatch.setattr("sage.llm.client.request.urlopen", _fake_urlopen)
+
+    payload = client._request_get_json("https://api.openai.com/v1/models")
+
+    assert payload == {"data": []}
+    assert captured["auth"] == "Bearer secret-token"
+
+
+def test_resolve_openai_model_skips_probe_for_anthropic_compat(monkeypatch):
+    client = LLMClient(base_url="https://api.anthropic.com/v1/", model="claude-sonnet-4-20250514")
+
+    def _fail(*args, **kwargs):
+        raise AssertionError("probe should not run for anthropic compatibility base url")
+
+    monkeypatch.setattr(client, "_request_get_json", _fail)
+
+    assert client._resolve_openai_model(client.base_url, client.model) == "claude-sonnet-4-20250514"
+
+
+def test_generate_openai_json_omits_response_format_for_anthropic_compat(monkeypatch):
+    client = LLMClient(base_url="https://api.anthropic.com/v1/", model="claude-sonnet-4-20250514")
+    captured = {}
+
+    def _fake_request_json(url: str, payload: dict):
+        captured["payload"] = payload
+        return {"choices": [{"message": {"content": "{\"ok\": true}"}}]}
+
+    monkeypatch.setattr(client, "_request_json", _fake_request_json)
+
+    result = client._generate_openai_json("sys", "user")
+
+    assert result == {"ok": True}
+    assert "response_format" not in captured["payload"]
+
+
+def test_generate_json_uses_responses_api_for_gpt5_family(monkeypatch):
+    client = LLMClient(base_url="https://api.openai.com/v1", model="gpt-5.1-codex-mini", provider="openai")
+    captured = {"url": None, "payload": None}
+
+    def _fake_request_json(url: str, payload: dict):
+        captured["url"] = url
+        captured["payload"] = payload
+        return {"output": [{"content": [{"type": "output_text", "text": "{\"ok\": true}"}]}]}
+
+    monkeypatch.setattr(client, "_request_json", _fake_request_json)
+    monkeypatch.setattr(client, "_resolve_runtime_config", lambda: ("openai", "https://api.openai.com/v1", "gpt-5.1-codex-mini"))
+
+    result = client.generate_json("sys", "user")
+
+    assert result == {"ok": True}
+    assert captured["url"] == "https://api.openai.com/v1/responses"
+    assert captured["payload"]["model"] == "gpt-5.1-codex-mini"
+    assert "messages" not in captured["payload"]
+    assert "input" in captured["payload"]
+    assert "temperature" not in captured["payload"]
+
+
+def test_generate_text_uses_responses_output_text_when_available(monkeypatch):
+    client = LLMClient(base_url="https://api.openai.com/v1", model="gpt-5.1-codex-mini", provider="openai")
+
+    monkeypatch.setattr(
+        client,
+        "_request_json",
+        lambda url, payload: {"output": [{"content": [{"type": "output_text", "text": "hello"}]}]},
+    )
+    monkeypatch.setattr(client, "_resolve_runtime_config", lambda: ("openai", "https://api.openai.com/v1", "gpt-5.1-codex-mini"))
+
+    result = client.generate_text("sys", "user")
+
+    assert result == "hello"
+
+
+def test_generate_openai_json_keeps_temperature_for_anthropic_compat(monkeypatch):
+    client = LLMClient(base_url="https://api.anthropic.com/v1/", model="claude-sonnet-4-6")
+    captured = {}
+
+    def _fake_request_json(url: str, payload: dict):
+        captured["payload"] = payload
+        return {"choices": [{"message": {"content": "{\"ok\": true}"}}]}
+
+    monkeypatch.setattr(client, "_request_json", _fake_request_json)
+
+    result = client._generate_openai_json("sys", "user")
+
+    assert result == {"ok": True}
+    assert captured["payload"]["temperature"] == 0.1

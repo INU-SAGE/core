@@ -4,6 +4,7 @@ from collections import deque
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
 from sage.core.planner import AdaptivePlannerSelfCorrection
@@ -16,6 +17,7 @@ from sage.memory.evidence_store import EvidenceStore
 from sage.registry.loader import load_tools_manifest
 from sage.reporting.report_html import build_html_report
 from sage.reporting.report_md import build_markdown_report
+from sage.core.verifier import VerificationJudge
 from sage.utils.io import read_text
 from sage.utils.io import write_text
 from sage.utils.logger import get_logger
@@ -96,6 +98,42 @@ class SAGECoreOrchestrator:
         tool = str(step.get("tool", ""))
         target = str(step.get("target", ""))
         params = step.get("params", {})
+        if tool == "http_request" and isinstance(params, dict):
+            method = str(params.get("method", "GET")).upper()
+            url = str(params.get("url", "") or "").strip()
+            path = str(params.get("path", "") or "").strip()
+            if not url and path:
+                if path.startswith(("http://", "https://")):
+                    url = path
+                else:
+                    url = urljoin(target.rstrip("/") + "/", path.lstrip("/"))
+            if url:
+                parsed = urlparse(url)
+                canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+                query_params = params.get("params", {})
+                body_data = params.get("data", {})
+                json_body = params.get("json", {})
+                signature_payload = {
+                    "method": method,
+                    "url": canonical_url,
+                    "params": query_params if isinstance(query_params, dict) else query_params,
+                    "data": body_data if isinstance(body_data, dict) else body_data,
+                    "json": json_body if isinstance(json_body, dict) else json_body,
+                }
+                try:
+                    params_text = json.dumps(signature_payload, sort_keys=True, ensure_ascii=True)
+                except TypeError:
+                    params_text = str(signature_payload)
+                return f"{tool}|{params_text}"
+        if tool == "browser_visit" and isinstance(params, dict):
+            url = str(params.get("url", "") or "").strip()
+            path = str(params.get("path", "") or "").strip()
+            if not url and path:
+                url = urljoin(target.rstrip("/") + "/", path.lstrip("/"))
+            if url:
+                parsed = urlparse(url)
+                canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+                return f"{tool}|{canonical_url}"
         try:
             params_text = json.dumps(params, sort_keys=True, ensure_ascii=True)
         except TypeError:
@@ -105,6 +143,87 @@ class SAGECoreOrchestrator:
     @staticmethod
     def _is_multi_instance_tool(tool_name: str) -> bool:
         return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe"}
+
+    @staticmethod
+    def _verification_driven_max_loops() -> int:
+        raw = str(__import__("os").environ.get("SAGE_VERIFY_DRIVEN_MAX_LOOPS", "2")).strip()
+        try:
+            return max(0, min(int(raw), 5))
+        except Exception:
+            return 2
+
+    @staticmethod
+    def _verification_llm_configured() -> bool:
+        prefixes = (
+            "SAGE_VERIFY_LLM",
+            "SAGE_REVIEW_PRIMARY_LLM",
+            "SAGE_REVIEW_SECONDARY_LLM",
+            "SAGE_POC_LLM",
+        )
+        suffixes = ("BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC")
+        env = __import__("os").environ
+        return any(f"{prefix}_{suffix}" in env for prefix in prefixes for suffix in suffixes)
+
+    @staticmethod
+    def _verification_followup_instruction(verification: dict) -> str:
+        next_actions = [str(item).strip() for item in (verification.get("next_actions", []) or []) if str(item).strip()]
+        reason = str(verification.get("reason", "") or "").strip()
+        parts = [
+            "Use verification feedback to plan the next highest-signal validation steps.",
+        ]
+        if reason:
+            parts.append(f"Verification reason: {reason}")
+        if next_actions:
+            parts.append("Required follow-up actions:")
+            parts.extend(f"- {item}" for item in next_actions[:5])
+        return "\n".join(parts)
+
+    def _verification_feedback_steps(
+        self,
+        target: str,
+        verification: dict,
+        completed_tools: set[str],
+        pending_tools: set[str],
+        scan_mode: str,
+        force: bool,
+    ) -> list[dict]:
+        if not self._verification_llm_configured():
+            return []
+        instruction = self._verification_followup_instruction(verification)
+        pseudo_step = {"tool": "verification_feedback", "target": target, "params": {}}
+        pseudo_result = {
+            "exit_code": 0,
+            "stdout": json.dumps(
+                {
+                    "verdict": verification.get("verdict"),
+                    "score": verification.get("final_score"),
+                    "reason": verification.get("reason", ""),
+                    "next_actions": verification.get("next_actions", []),
+                },
+                ensure_ascii=True,
+            ),
+            "stderr": "",
+        }
+        return self.planner.self_correct(
+            step=pseudo_step,
+            result=pseudo_result,
+            observations=[],
+            profile=self.profile,
+            completed_tools=completed_tools,
+            pending_tools=pending_tools,
+            scan_mode=scan_mode,
+            instruction=instruction,
+            force=force,
+        )
+
+    @staticmethod
+    def _should_continue_from_verification(verification: dict, loop_index: int) -> bool:
+        if loop_index >= SAGECoreOrchestrator._verification_driven_max_loops():
+            return False
+        if str(verification.get("verdict", "")).strip().lower() == "pass":
+            return False
+        next_actions = verification.get("next_actions", []) or []
+        return any(str(item).strip() for item in next_actions)
 
     @staticmethod
     def _summarize_run_logs(run_logs: list[dict]) -> str:
@@ -219,91 +338,141 @@ class SAGECoreOrchestrator:
 
         self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
         self._sync_latest_dir(target_root=target_root, out_dir=out_dir, file_names=["snapshot.json"])
-        while plan:
-            step = plan.popleft()
-            tool_name = step.get("tool")
-            if tool_name:
-                pending_tools.discard(str(tool_name))
-                pending_step_signatures.discard(self._step_signature(step))
-            tool_meta = manifest.get("tools", {}).get(tool_name, {})
-            destructive = bool(tool_meta.get("policy", {}).get("destructive", False))
-            high_risk = bool(tool_meta.get("policy", {}).get("high_risk", False))
-            rationale = {
-                "observation": f"kg_nodes={len(self.kg.nodes)}",
-                "hypothesis": f"{tool_name} can produce {','.join(output.get('type', '') for output in tool_meta.get('outputs', [])) or 'unknown'} observations",
-                "next_action": tool_name,
-                "capability": {
-                    "category": tool_meta.get("category"),
-                    "outputs": [output.get("type") for output in tool_meta.get("outputs", [])],
-                    "runners": list(tool_meta.get("runners", {}).keys()),
-                },
-                "policy": {"destructive": destructive, "high_risk": high_risk, "force": force},
-            }
-            gated_step = {**step, "destructive": destructive}
-            gated_step["high_risk"] = high_risk
+        verification_loop = 0
+        while True:
+            while plan:
+                step = plan.popleft()
+                tool_name = step.get("tool")
+                if tool_name:
+                    pending_tools.discard(str(tool_name))
+                    pending_step_signatures.discard(self._step_signature(step))
+                tool_meta = manifest.get("tools", {}).get(tool_name, {})
+                destructive = bool(tool_meta.get("policy", {}).get("destructive", False))
+                high_risk = bool(tool_meta.get("policy", {}).get("high_risk", False))
+                rationale = {
+                    "observation": f"kg_nodes={len(self.kg.nodes)}",
+                    "hypothesis": f"{tool_name} can produce {','.join(output.get('type', '') for output in tool_meta.get('outputs', [])) or 'unknown'} observations",
+                    "next_action": tool_name,
+                    "capability": {
+                        "category": tool_meta.get("category"),
+                        "outputs": [output.get("type") for output in tool_meta.get("outputs", [])],
+                        "runners": list(tool_meta.get("runners", {}).keys()),
+                    },
+                    "policy": {"destructive": destructive, "high_risk": high_risk, "force": force},
+                }
+                gated_step = {**step, "destructive": destructive}
+                gated_step["high_risk"] = high_risk
 
-            if not self.policy.allow(gated_step, profile=self.profile, force=force):
-                log.warning("policy_blocked", extra={"step": step})
+                if not self.policy.allow(gated_step, profile=self.profile, force=force):
+                    log.warning("policy_blocked", extra={"step": step})
+                    run_logs.append(
+                        {
+                            "tool": tool_name,
+                            "target": step.get("target"),
+                            "params": step.get("params", {}),
+                            "exit_code": 403,
+                            "reason": "policy_blocked",
+                            "rationale": rationale,
+                        }
+                    )
+                    if tool_name:
+                        completed_tools.add(str(tool_name))
+                        completed_step_signatures.add(self._step_signature(step))
+                    continue
+                result = self.runtime.execute(step, manifest=manifest)
+                observations = self.planner.ingest_result(step, result)
+                for obs in observations:
+                    obs.setdefault("source_tool", tool_name)
+                log.info(
+                    "step_done tool=%s exit_code=%s observations=%s",
+                    tool_name,
+                    result.get("exit_code"),
+                    len(observations),
+                )
+                self.scheduler.record(tool=tool_name, exit_code=int(result.get("exit_code", 1)))
                 run_logs.append(
                     {
                         "tool": tool_name,
                         "target": step.get("target"),
                         "params": step.get("params", {}),
-                        "exit_code": 403,
-                        "reason": "policy_blocked",
-                        "rationale": rationale,
-                    }
-                )
-                if tool_name:
-                    completed_tools.add(str(tool_name))
-                    completed_step_signatures.add(self._step_signature(step))
-                continue
-            result = self.runtime.execute(step, manifest=manifest)
-            observations = self.planner.ingest_result(step, result)
-            for obs in observations:
-                obs.setdefault("source_tool", tool_name)
-            log.info(
-                "step_done tool=%s exit_code=%s observations=%s",
-                tool_name,
-                result.get("exit_code"),
-                len(observations),
-            )
-            self.scheduler.record(tool=tool_name, exit_code=int(result.get("exit_code", 1)))
-            run_logs.append(
-                {
-                    "tool": tool_name,
-                    "target": step.get("target"),
-                    "params": step.get("params", {}),
-                    "runner": result.get("runner"),
-                    "exit_code": result.get("exit_code"),
-                    "observations": len(observations),
+                        "runner": result.get("runner"),
+                        "exit_code": result.get("exit_code"),
+                        "observations": len(observations),
                         "cached": bool(result.get("cached", False)),
+                        "stderr": str(result.get("stderr", ""))[:500],
                         "rationale": rationale,
                         "planner_source": step.get("planner_source", "bootstrap"),
                         "planner_rationale": step.get("planner_rationale", ""),
                         "planner_review_rationale": step.get("planner_review_rationale", ""),
                     }
+                    )
+                self.kg.apply_observations(observations)
+                evidence_item = self.evidence.add(step, result, observations)
+                claims = self._build_claims(step, evidence_item["evidence_id"], observations)
+                self.evidence.add_claims(claims)
+                if tool_name:
+                    completed_tools.add(str(tool_name))
+                    completed_step_signatures.add(self._step_signature(step))
+                next_steps = self.planner.self_correct(
+                    step,
+                    result,
+                    observations=observations,
+                    profile=self.profile,
+                    completed_tools=completed_tools,
+                    pending_tools=pending_tools,
+                    scan_mode=scan_mode,
+                    instruction=instruction,
+                    force=force,
                 )
-            self.kg.apply_observations(observations)
-            evidence_item = self.evidence.add(step, result, observations)
-            claims = self._build_claims(step, evidence_item["evidence_id"], observations)
-            self.evidence.add_claims(claims)
-            if tool_name:
-                completed_tools.add(str(tool_name))
-                completed_step_signatures.add(self._step_signature(step))
-            next_steps = self.planner.self_correct(
-                step,
-                result,
-                observations=observations,
+                next_steps = self.scheduler.schedule(next_steps, profile=self.profile)
+                for next_step in next_steps:
+                    next_tool = str(next_step.get("tool", ""))
+                    if not next_tool:
+                        continue
+                    next_signature = self._step_signature(next_step)
+                    if self._is_multi_instance_tool(next_tool):
+                        if next_signature in completed_step_signatures or next_signature in pending_step_signatures:
+                            continue
+                    else:
+                        if next_tool in completed_tools or next_tool in pending_tools:
+                            continue
+                    next_step.setdefault("planner_source", "heuristic")
+                    next_step.setdefault("planner_rationale", f"follow-up after {tool_name} exit={result.get('exit_code')}")
+                    log.info("self_correct_append", extra={"step": next_step})
+                    plan.append(next_step)
+                    pending_tools.add(next_tool)
+                    pending_step_signatures.add(next_signature)
+                self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
+                write_text(str(out_dir / "runlog.json"), json.dumps(run_logs, ensure_ascii=True))
+                write_text(str(out_dir / "runlog.summary.md"), self._summarize_run_logs(run_logs))
+                self._sync_latest_dir(
+                    target_root=target_root,
+                    out_dir=out_dir,
+                    file_names=["snapshot.json", "runlog.json", "runlog.summary.md"],
+                )
+
+            report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
+            verification = VerificationJudge().evaluate(
+                target=target,
                 profile=self.profile,
+                report_md=report_md,
+                evidence=self.evidence,
+                kg=self.kg,
+            )
+            if not self._should_continue_from_verification(verification, verification_loop):
+                break
+            verification_loop += 1
+            followup_steps = self._verification_feedback_steps(
+                target=target,
+                verification=verification,
                 completed_tools=completed_tools,
                 pending_tools=pending_tools,
                 scan_mode=scan_mode,
-                instruction=instruction,
                 force=force,
             )
-            next_steps = self.scheduler.schedule(next_steps, profile=self.profile)
-            for next_step in next_steps:
+            followup_steps = self.scheduler.schedule(followup_steps, profile=self.profile)
+            appended = 0
+            for next_step in followup_steps:
                 next_tool = str(next_step.get("tool", ""))
                 if not next_tool:
                     continue
@@ -314,15 +483,18 @@ class SAGECoreOrchestrator:
                 else:
                     if next_tool in completed_tools or next_tool in pending_tools:
                         continue
-                next_step.setdefault("planner_source", "heuristic")
-                next_step.setdefault("planner_rationale", f"follow-up after {tool_name} exit={result.get('exit_code')}")
-                log.info("self_correct_append", extra={"step": next_step})
+                next_step.setdefault("planner_source", "verification_feedback")
+                next_step.setdefault(
+                    "planner_rationale",
+                    self._verification_followup_instruction(verification),
+                )
                 plan.append(next_step)
                 pending_tools.add(next_tool)
                 pending_step_signatures.add(next_signature)
+                appended += 1
+            if appended == 0:
+                break
             self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
-            write_text(str(out_dir / "runlog.json"), json.dumps(run_logs, ensure_ascii=True))
-            write_text(str(out_dir / "runlog.summary.md"), self._summarize_run_logs(run_logs))
             self._sync_latest_dir(
                 target_root=target_root,
                 out_dir=out_dir,

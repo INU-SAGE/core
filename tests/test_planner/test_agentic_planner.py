@@ -111,6 +111,38 @@ def test_agentic_self_correct_normalizes_llm_command_when_forced():
     ]
 
 
+def test_agentic_self_correct_allows_multiple_distinct_agent_shell_steps():
+    planner = AdaptivePlannerSelfCorrection(
+        llm=_StubLLM(
+            {
+                "rationale": "build and run a helper",
+                "next_steps": [
+                    {"command": "mkdir -p {artifact_root}", "target": "web"},
+                    {"command": "printf 'x' > {artifact_root}/solve.py", "target": "web"},
+                ],
+            }
+        )
+    )
+    step = {"tool": "verification_feedback", "target": "http://example.com", "params": {}}
+    result = {"exit_code": 0, "stdout": "need a script"}
+
+    next_steps = planner.self_correct(
+        step=step,
+        result=result,
+        observations=[],
+        profile="exploit",
+        completed_tools={"agent_shell"},
+        pending_tools=set(),
+        force=True,
+    )
+
+    assert len(next_steps) == 2
+    assert next_steps[0]["tool"] == "agent_shell"
+    assert "artifacts/http_example.com/poc" in next_steps[0]["params"]["command"]
+    assert next_steps[1]["tool"] == "agent_shell"
+    assert next_steps[1]["params"]["command"].endswith("/solve.py")
+
+
 def test_agentic_self_correct_normalizes_http_request_action():
     planner = AdaptivePlannerSelfCorrection(
         llm=_StubLLM(
@@ -156,6 +188,39 @@ def test_agentic_self_correct_normalizes_http_request_action():
             "planner_rationale": "probe reflected xss with structured request",
         }
     ]
+
+
+def test_agentic_http_request_survives_even_if_http_request_already_completed():
+    planner = AdaptivePlannerSelfCorrection(
+        llm=_StubLLM(
+            {
+                "rationale": "retry with concrete payload",
+                "next_steps": [
+                    {
+                        "action": "http_request",
+                        "target": "web",
+                        "request": {"method": "POST", "url": "http://example.com/command", "data": {"host": "127.0.0.1;id"}},
+                    }
+                ],
+            }
+        )
+    )
+    step = {"tool": "verification_feedback", "target": "http://example.com", "params": {}}
+    result = {"exit_code": 0, "stdout": "need concrete payload"}
+
+    next_steps = planner.self_correct(
+        step=step,
+        result=result,
+        observations=[],
+        profile="normal",
+        completed_tools={"http_request"},
+        pending_tools=set(),
+        force=True,
+    )
+
+    assert len(next_steps) == 1
+    assert next_steps[0]["tool"] == "http_request"
+    assert next_steps[0]["params"]["data"]["host"] == "127.0.0.1;id"
 
 
 def test_http_request_self_correct_follows_interesting_endpoints_and_graphql():
@@ -212,6 +277,105 @@ def test_http_request_self_correct_generates_form_submit_for_search_form():
     )
 
     assert any(item["tool"] == "form_submit" for item in next_steps)
+
+
+def test_http_request_self_correct_prioritizes_validation_for_high_signal_endpoints():
+    planner = AdaptivePlannerSelfCorrection()
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}}
+    result = {"exit_code": 0}
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/sqli", "confidence": 0.8},
+        {"type": "endpoint", "value": "http://example.com/ssti", "confidence": 0.8},
+        {"type": "endpoint", "value": "http://example.com/login", "confidence": 0.8},
+    ]
+
+    next_steps = planner.self_correct(
+        step=step,
+        result=result,
+        observations=observations,
+        profile="normal",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="",
+        force=True,
+    )
+
+    http_steps = [item for item in next_steps if item["tool"] == "http_request"]
+    assert any(item["params"].get("url") == "http://example.com/sqli" and "id" in item["params"].get("params", {}) for item in http_steps)
+    assert any(item["params"].get("url") == "http://example.com/ssti" and "name" in item["params"].get("params", {}) for item in http_steps)
+
+
+def test_http_request_self_correct_generates_command_form_probe():
+    planner = AdaptivePlannerSelfCorrection()
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}}
+    result = {"exit_code": 0}
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/command", "confidence": 0.8},
+        {
+            "type": "form",
+            "value": "{\"action\": \"http://example.com/command\", \"method\": \"POST\", \"fields\": [\"host\"], \"source_url\": \"http://example.com/command\"}",
+            "confidence": 0.85,
+        },
+    ]
+
+    next_steps = planner.self_correct(
+        step=step,
+        result=result,
+        observations=observations,
+        profile="normal",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="",
+        force=True,
+    )
+
+    assert any(
+        item["tool"] == "form_submit"
+        and item["params"].get("fields", {}).get("host") == "127.0.0.1"
+        for item in next_steps
+    )
+
+
+def test_llm_web_prompt_includes_visible_forms_and_parameters():
+    seen = {}
+
+    class _CaptureLLM:
+        def generate_json(self, system_prompt: str, user_prompt: str) -> dict:
+            seen["system"] = system_prompt
+            seen["user"] = user_prompt
+            return {"rationale": "ok", "next_steps": []}
+
+    planner = AdaptivePlannerSelfCorrection(llm=_CaptureLLM())
+    step = {"tool": "http_request", "target": "http://example.com/command", "params": {"method": "GET", "path": "/command"}}
+    result = {"exit_code": 0, "stdout": "ok"}
+    observations = [
+        {"type": "parameter", "value": "host", "confidence": 0.8},
+        {
+            "type": "form",
+            "value": "{\"action\":\"http://example.com/command\",\"method\":\"POST\",\"fields\":[\"host\"],\"source_url\":\"http://example.com/command\"}",
+            "confidence": 0.85,
+        },
+    ]
+
+    planner.self_correct(
+        step=step,
+        result=result,
+        observations=observations,
+        profile="normal",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="command injection 확인",
+        force=True,
+    )
+
+    assert "visible_forms" in seen["user"]
+    assert "visible_parameters" in seen["user"]
+    assert "host" in seen["user"]
+    assert "likely flag" in seen["system"]
+    assert "crypto-oracle" in seen["system"]
 
 
 def test_agentic_self_correct_normalizes_browser_visit_action():
@@ -288,7 +452,8 @@ def test_agentic_self_correct_normalizes_mcp_call_action():
     )
 
 
-def test_agentic_self_correct_uses_secondary_planner_review():
+def test_agentic_self_correct_uses_secondary_planner_review(monkeypatch):
+    monkeypatch.setenv("SAGE_ENABLE_SECONDARY_PLANNER", "1")
     primary = _SequenceLLM(
         [
             {
@@ -331,7 +496,8 @@ def test_agentic_self_correct_uses_secondary_planner_review():
     assert len(secondary.calls) == 1
 
 
-def test_repo_bootstrap_can_add_llm_seed_steps(tmp_path):
+def test_repo_bootstrap_can_add_llm_seed_steps(tmp_path, monkeypatch):
+    monkeypatch.setenv("SAGE_ENABLE_SECONDARY_PLANNER", "1")
     primary = _SequenceLLM(
         [
             {
@@ -359,3 +525,37 @@ def test_repo_bootstrap_can_add_llm_seed_steps(tmp_path):
     plan = planner.bootstrap_plan(target=str(repo), scenario="default")
 
     assert any(item["tool"] == "symbol_search" and item["params"].get("query") == "oauth" for item in plan)
+
+
+def test_repo_symbol_search_reads_relevant_file_contents(tmp_path):
+    planner = AdaptivePlannerSelfCorrection()
+    repo = tmp_path / "repo"
+    util_dir = repo / "Util"
+    util_dir.mkdir(parents=True)
+    app_file = repo / "app.py"
+    app_file.write_text("def secure_secret():\n    pass\n", encoding="utf-8")
+    crypto_file = util_dir / "AESCrypto.py"
+    crypto_file.write_text("class AESCrypto:\n    pass\n", encoding="utf-8")
+
+    step = {"tool": "symbol_search", "target": str(repo), "params": {"query": "secret"}}
+    result = {"exit_code": 0, "stdout": ""}
+    observations = [
+        {"type": "risky_symbol", "value": "secure_secret@app.py:1 score=5", "confidence": 0.88},
+        {"type": "code_snippet", "value": "Util/AESCrypto.py:1\nclass AESCrypto:\n    pass", "confidence": 0.7},
+    ]
+
+    next_steps = planner.self_correct(
+        step=step,
+        result=result,
+        observations=observations,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="its padding oracle",
+    )
+
+    commands = [item["params"]["command"] for item in next_steps if item["tool"] == "agent_shell"]
+    assert any("app.py" in command and "sed -n '1,260p'" in command for command in commands)
+    assert any("AESCrypto.py" in command for command in commands)
+    assert any("find" in command and "Util" in command for command in commands)

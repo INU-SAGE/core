@@ -21,6 +21,12 @@ class MCPDetectionResult:
     reason: str
 
 
+def _looks_like_local_path(raw: str) -> bool:
+    if not raw or "://" in raw:
+        return False
+    return raw.startswith(("/", "./", "../", "~")) or ("\\" in raw)
+
+
 def detect_target_spec(target: str) -> TargetSpec:
     raw = (target or "").strip()
     path = Path(raw).expanduser()
@@ -29,9 +35,13 @@ def detect_target_spec(target: str) -> TargetSpec:
         if path.is_dir():
             return TargetSpec(original=raw, kind="repo", normalized=resolved)
         return TargetSpec(original=raw, kind="file", normalized=resolved)
+    if _looks_like_local_path(raw):
+        return TargetSpec(original=raw, kind="unknown", normalized=raw)
 
     parsed = urlparse(raw if "://" in raw else f"http://{raw}")
     if parsed.scheme in {"http", "https"} and (parsed.netloc or parsed.path):
+        if "://" in raw and not parsed.netloc and parsed.path.startswith("/"):
+            return TargetSpec(original=raw, kind="unknown", normalized=raw)
         if "://" in raw:
             return TargetSpec(original=raw, kind="web", normalized=raw)
         return TargetSpec(original=raw, kind="web", normalized=f"http://{raw}")

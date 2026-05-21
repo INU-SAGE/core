@@ -1,4 +1,38 @@
+import json
+
 from sage.app import cli
+
+
+def test_main_loads_local_env_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("SAGE_CHAT_LLM_MODEL=codex-test\n", encoding="utf-8")
+    monkeypatch.delenv("SAGE_CHAT_LLM_MODEL", raising=False)
+    monkeypatch.setattr(cli, "run_tui", lambda target="": None)
+
+    rc = cli.main([])
+
+    assert rc == 0
+    assert cli.os.environ["SAGE_CHAT_LLM_MODEL"] == "codex-test"
+
+
+def test_main_loads_project_env_file_outside_project_cwd(tmp_path, monkeypatch):
+    fake_project = tmp_path / "proj"
+    fake_project.mkdir()
+    fake_app_dir = fake_project / "app"
+    fake_app_dir.mkdir()
+    (fake_project / ".env").write_text("SAGE_CHAT_LLM_MODEL=project-codex\n", encoding="utf-8")
+
+    original_file = cli.__file__
+    monkeypatch.setattr(cli, "__file__", str(fake_app_dir / "cli.py"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SAGE_CHAT_LLM_MODEL", raising=False)
+    monkeypatch.setattr(cli, "run_tui", lambda target="": None)
+
+    rc = cli.main([])
+
+    assert rc == 0
+    assert cli.os.environ["SAGE_CHAT_LLM_MODEL"] == "project-codex"
+    monkeypatch.setattr(cli, "__file__", original_file)
 
 
 def test_main_without_command_opens_tui(monkeypatch):
@@ -70,3 +104,65 @@ def test_mcp_audit_command_runs_runner(monkeypatch):
 
     assert rc == 0
     assert called["value"] is True
+
+
+def test_llm_check_prints_configured_and_resolved_models(monkeypatch, capsys):
+    class _StubClient:
+        provider = "openai"
+        base_url = "https://api.openai.com/v1"
+        model = "codex"
+
+        def _resolve_runtime_config(self):
+            return ("openai", "https://api.openai.com/v1", "codex-mini-latest")
+
+        def generate_json(self, system_prompt: str, user_prompt: str):
+            return {"ok": True, "model": "GPT-4", "provider": "OpenAI"}
+
+    seen = {"prefix": None}
+
+    def _fake_from_env(prefix):
+        seen["prefix"] = prefix
+        return _StubClient()
+
+    monkeypatch.setattr(cli.LLMClient, "from_env", _fake_from_env)
+
+    rc = cli.main(["llm-check"])
+
+    out = capsys.readouterr().out
+    payload = json.loads(out)
+    assert rc == 0
+    assert seen["prefix"] == "SAGE_VERIFY_LLM"
+    assert payload["configured"]["role"] == "verify"
+    assert payload["configured"]["model"] == "codex"
+    assert payload["resolved"]["model"] == "codex-mini-latest"
+    assert payload["response"]["model"] == "GPT-4"
+
+
+def test_llm_check_can_target_planner_role(monkeypatch, capsys):
+    class _StubClient:
+        provider = "openai"
+        base_url = "https://api.openai.com/v1"
+        model = "gpt-5.1-codex-mini"
+
+        def _resolve_runtime_config(self):
+            return ("openai", "https://api.openai.com/v1", "gpt-5.1-codex-mini")
+
+        def generate_json(self, system_prompt: str, user_prompt: str):
+            return {"ok": True, "model": "planner-self-report", "provider": "OpenAI"}
+
+    seen = {"prefix": None}
+
+    def _fake_from_env(prefix):
+        seen["prefix"] = prefix
+        return _StubClient()
+
+    monkeypatch.setattr(cli.LLMClient, "from_env", _fake_from_env)
+
+    rc = cli.main(["llm-check", "--role", "planner"])
+
+    out = capsys.readouterr().out
+    payload = json.loads(out)
+    assert rc == 0
+    assert seen["prefix"] == "SAGE_PLANNER_LLM"
+    assert payload["configured"]["role"] == "planner"
+    assert payload["resolved"]["model"] == "gpt-5.1-codex-mini"

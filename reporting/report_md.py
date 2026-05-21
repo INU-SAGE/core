@@ -6,6 +6,13 @@ from sage.memory.kg import KnowledgeGraph
 from sage.memory.evidence_store import EvidenceStore
 
 
+def _excerpt(text: str, limit: int = 600) -> str:
+    compact = " ".join(str(text or "").split())
+    if len(compact) <= limit:
+        return compact
+    return compact[: max(0, limit - 3)].rstrip() + "..."
+
+
 def build_markdown_report(target: str, kg: KnowledgeGraph, evidence: EvidenceStore) -> str:
     ts = datetime.now(timezone.utc).isoformat()
     evidence_items = evidence.to_list()
@@ -36,6 +43,12 @@ def build_markdown_report(target: str, kg: KnowledgeGraph, evidence: EvidenceSto
             f"- `{item.get('evidence_id')}` tool={tool} runner={item.get('runner')} "
             f"exit_code={item.get('exit_code')} observations={len(item.get('observations', []))}"
         )
+        stdout_excerpt = _excerpt(item.get("stdout", ""))
+        stderr_excerpt = _excerpt(item.get("stderr", ""))
+        if stdout_excerpt:
+            lines.append(f"  stdout: {stdout_excerpt}")
+        if stderr_excerpt:
+            lines.append(f"  stderr: {stderr_excerpt}")
     lines.append("")
     lines.append("## Claims")
     for claim in evidence.claims_list():

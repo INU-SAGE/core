@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import ast
 import json
 import os
+from pathlib import Path
+import shlex
 from typing import Any
 from urllib.parse import urlparse
+from urllib.parse import urljoin
 from string import Formatter
 
 from sage.llm.client import LLMClient
@@ -143,6 +147,12 @@ class AdaptivePlannerSelfCorrection:
             rendered = rendered.replace("{" + field_name + "}", context[field_name])
         return rendered
 
+    @staticmethod
+    def _artifact_root(target: str) -> str:
+        project_root = Path(__file__).resolve().parents[1]
+        safe_target = str(target or "").replace("://", "_").replace("/", "_").replace(":", "_")
+        return str(project_root / "artifacts" / safe_target / "poc")
+
     def _render_command_step(self, command: str, target: str, host_target: str, web_target: str) -> dict:
         rendered_command = self._render_command_template(
             command,
@@ -150,6 +160,7 @@ class AdaptivePlannerSelfCorrection:
                 "target": target,
                 "host_target": host_target,
                 "web_target": web_target,
+                "artifact_root": self._artifact_root(target),
             },
         )
         return {
@@ -233,6 +244,132 @@ class AdaptivePlannerSelfCorrection:
         }
 
     @staticmethod
+    def _repo_recursive_dump_command(repo_root: str) -> str:
+        repo = shlex.quote(str(Path(repo_root).expanduser().resolve()))
+        return (
+            f"find {repo} "
+            "\\( -path '*/.git/*' -o -path '*/__pycache__/*' -o -name '*.pyc' \\) -prune -o "
+            "-type f -print | sort | "
+            "while read -r f; do "
+            "printf '===== FILE: %s =====\\n' \"$f\"; "
+            "cat \"$f\"; "
+            "printf '\\n'; "
+            "done"
+        )
+
+    def _repo_recursive_dump_step(self, repo_root: str, rationale: str) -> dict:
+        return {
+            "tool": "agent_shell",
+            "target": str(Path(repo_root).expanduser().resolve()),
+            "params": {"command": self._repo_recursive_dump_command(repo_root)},
+            "time_based": True,
+            "planner_source": "bootstrap",
+            "planner_rationale": rationale,
+        }
+
+    @staticmethod
+    def _repo_observation_paths(observations: list[dict]) -> list[str]:
+        paths: list[str] = []
+        for item in observations:
+            obs_type = str(item.get("type", "")).strip().lower()
+            value = str(item.get("value", "") or "")
+            if not value:
+                continue
+            candidate = ""
+            if obs_type in {"risky_symbol", "symbol", "symbol_match"} and "@" in value:
+                candidate = value.split("@", 1)[1].split(":", 1)[0].strip()
+            elif obs_type == "code_snippet":
+                header = value.splitlines()[0].strip()
+                candidate = header.split(":", 1)[0].strip()
+            if not candidate or candidate.startswith("/"):
+                continue
+            if any(token in candidate for token in ("..", "\x00")):
+                continue
+            if candidate not in paths:
+                paths.append(candidate)
+        return paths
+
+    def _repo_content_followups(
+        self,
+        repo_root: str,
+        observations: list[dict],
+        exit_code: int,
+        tool: str,
+    ) -> list[dict]:
+        repo_path = Path(repo_root).expanduser().resolve()
+        rel_paths = self._repo_observation_paths(observations)
+        if not rel_paths:
+            return []
+
+        prioritized: list[str] = []
+        util_dirs: list[Path] = []
+        for rel_path in rel_paths:
+            rel_lower = rel_path.lower()
+            full_path = (repo_path / rel_path).resolve()
+            try:
+                full_path.relative_to(repo_path)
+            except ValueError:
+                continue
+            if not full_path.exists() or not full_path.is_file():
+                continue
+            if rel_path not in prioritized:
+                if rel_lower.endswith("app.py") or "/app.py" in rel_lower or rel_lower.startswith("app.py"):
+                    prioritized.insert(0, rel_path)
+                else:
+                    prioritized.append(rel_path)
+            for part in Path(rel_path).parts[:-1]:
+                if part.lower() == "util":
+                    util_dir = (repo_path / Path(rel_path).parent).resolve()
+                    try:
+                        util_dir.relative_to(repo_path)
+                    except ValueError:
+                        continue
+                    if util_dir not in util_dirs and util_dir.is_dir():
+                        util_dirs.append(util_dir)
+
+        next_steps: list[dict] = []
+        seen_commands: set[str] = set()
+        for rel_path in prioritized[:3]:
+            full_path = (repo_path / rel_path).resolve()
+            command = (
+                f"printf '===== FILE: %s =====\\n' {shlex.quote(rel_path)}; "
+                f"sed -n '1,260p' {shlex.quote(str(full_path))}"
+            )
+            if command in seen_commands:
+                continue
+            seen_commands.add(command)
+            next_steps.append(
+                {
+                    "tool": "agent_shell",
+                    "target": str(repo_path),
+                    "params": {"command": command},
+                    "time_based": True,
+                    "planner_source": "heuristic",
+                    "planner_rationale": f"read relevant source file after {tool} exit={exit_code}",
+                }
+            )
+
+        for util_dir in util_dirs[:1]:
+            command = (
+                f"find {shlex.quote(str(util_dir))} -maxdepth 2 -type f \\( -name '*.py' -o -name '*.pyw' \\) | sort | "
+                "while read -r f; do printf '===== FILE: %s =====\\n' \"$f\"; sed -n '1,220p' \"$f\"; printf '\\n'; done"
+            )
+            if command in seen_commands:
+                continue
+            seen_commands.add(command)
+            next_steps.append(
+                {
+                    "tool": "agent_shell",
+                    "target": str(repo_path),
+                    "params": {"command": command},
+                    "time_based": True,
+                    "planner_source": "heuristic",
+                    "planner_rationale": f"read utility source files after {tool} exit={exit_code}",
+                }
+            )
+        return next_steps
+
+    @staticmethod
     def _extract_endpoints(observations: list[dict]) -> list[str]:
         endpoints: list[str] = []
         for item in observations:
@@ -252,10 +389,53 @@ class AdaptivePlannerSelfCorrection:
         return deduped
 
     @staticmethod
+    def _canonical_endpoint(value: str) -> str:
+        text = str(value or "").strip()
+        if not text:
+            return ""
+        if text.startswith(("http://", "https://")):
+            parsed = urlparse(text)
+            path = parsed.path or "/"
+            if path != "/" and path.endswith("/"):
+                path = path.rstrip("/")
+            return f"{parsed.scheme}://{parsed.netloc}{path}"
+        return text.rstrip("/") or text
+
+    @staticmethod
+    def _step_url(step: dict) -> str:
+        target = str(step.get("target", "") or "")
+        params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
+        url = str(params.get("url", "") or "").strip()
+        if url:
+            return url
+        path = str(params.get("path", "") or "").strip()
+        if not path:
+            return target
+        if path.startswith(("http://", "https://")):
+            return path
+        return urljoin(target.rstrip("/") + "/", path.lstrip("/"))
+
+    @staticmethod
     def _truncate_text(text: str, limit: int = 2000) -> str:
         if len(text) <= limit:
             return text
         return text[:limit]
+
+    @staticmethod
+    def _safe_json_structure(raw: Any) -> Any | None:
+        if isinstance(raw, (dict, list)):
+            return raw
+        text = str(raw or "").strip()
+        if not text:
+            return None
+        try:
+            return json.loads(text)
+        except Exception:
+            pass
+        try:
+            return ast.literal_eval(text)
+        except Exception:
+            return None
 
     def _normalize_llm_steps(
         self,
@@ -280,6 +460,15 @@ class AdaptivePlannerSelfCorrection:
         manifest_tools = tools_manifest.get("tools", {})
         normalized: list[dict] = []
         temp_pending = set(pending_tools)
+        temp_pending_step_signatures: set[str] = set()
+
+        def _step_signature(step_item: dict) -> str:
+            try:
+                params_text = json.dumps(step_item.get("params", {}), sort_keys=True, ensure_ascii=True)
+            except TypeError:
+                params_text = str(step_item.get("params", {}))
+            return f"{step_item.get('tool', '')}|{step_item.get('target', '')}|{params_text}"
+
         for item in next_steps[: self.max_llm_steps]:
             if not isinstance(item, dict):
                 continue
@@ -330,8 +519,6 @@ class AdaptivePlannerSelfCorrection:
                     request_tool = "form_submit"
                 elif action == "browser_visit":
                     request_tool = "browser_visit"
-                if request_tool in completed_tools or request_tool in temp_pending:
-                    continue
                 if request_tool not in manifest_tools:
                     continue
                 if not self._allow_tool(request_tool, profile=profile, force=force, tools_manifest=tools_manifest):
@@ -361,14 +548,15 @@ class AdaptivePlannerSelfCorrection:
                 rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
                 if planner_review_rationale:
                     rendered_step["planner_review_rationale"] = planner_review_rationale
+                rendered_signature = _step_signature(rendered_step)
+                if rendered_signature in temp_pending_step_signatures:
+                    continue
                 normalized.append(rendered_step)
-                temp_pending.add(request_tool)
+                temp_pending_step_signatures.add(rendered_signature)
                 continue
 
             if command:
                 command_tool = "agent_shell"
-                if command_tool in completed_tools or command_tool in temp_pending:
-                    continue
                 if command_tool not in manifest_tools:
                     continue
                 if not self._allow_tool(command_tool, profile=profile, force=force, tools_manifest=tools_manifest):
@@ -383,8 +571,11 @@ class AdaptivePlannerSelfCorrection:
                 rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
                 if planner_review_rationale:
                     rendered_step["planner_review_rationale"] = planner_review_rationale
+                rendered_signature = _step_signature(rendered_step)
+                if rendered_signature in temp_pending_step_signatures:
+                    continue
                 normalized.append(rendered_step)
-                temp_pending.add(command_tool)
+                temp_pending_step_signatures.add(rendered_signature)
                 continue
 
             if not tool_name:
@@ -409,9 +600,15 @@ class AdaptivePlannerSelfCorrection:
         keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC"]
         return any(f"{prefix}_{key}" in os.environ for key in keys)
 
+    @staticmethod
+    def _secondary_planner_enabled() -> bool:
+        return os.environ.get("SAGE_ENABLE_SECONDARY_PLANNER", "").strip().lower() in {"1", "true", "yes", "on"}
+
     def _planner_clients(self) -> list[tuple[str, LLMClient]]:
         primary = self.llm or LLMClient.from_env("SAGE_PLANNER_LLM")
         clients: list[tuple[str, LLMClient]] = [("planner_primary", primary)]
+        if not self._secondary_planner_enabled():
+            return clients
         if self.secondary_llm is not None:
             clients.append(("planner_secondary", self.secondary_llm))
         elif self._role_configured("SAGE_PLANNER_SECONDARY_LLM"):
@@ -553,12 +750,26 @@ class AdaptivePlannerSelfCorrection:
             "request may contain method, path or url, params, data, json, headers. "
             "target must be one of: host, web, same, target. "
             "For command items, prefer concrete shell commands and you may use placeholders "
-            "{host_target}, {web_target}, or {target}. "
+            "{host_target}, {web_target}, {target}, or {artifact_root}. "
             "Prefer structured http_request actions for web interaction, keep noise low, and avoid destructive commands. "
+            "When forms or parameters are visible, prefer explicit request fields instead of generic revisit steps. "
+            "For high-signal endpoints such as login, graphql, sqli, ssti, lfi, ssrf, command, cmd, or redirect flows, "
+            "propose concrete validation payloads in params/data/fields when you have enough context from observations. "
+            "If you do not have enough context for a concrete payload, prefer a conservative follow-up over guessing. "
+            "If the profile is exploit or the instruction asks for PoC, solve, script generation, or flag capture, "
+            "you may propose agent_shell steps that create helper files under {artifact_root}, run them, and capture stdout/stderr as proof. "
+            "If the observations, stdout/stderr, source snippets, or instruction suggest crypto-oracle behavior, credential recovery, or a likely flag/challenge secret, "
+            "prefer concrete extraction and proof over more reconnaissance, and treat recovered flag-like values as the primary goal. "
             "When MCP observations are present, prefer mcp_call actions for initialize, tools/list, resources/list, prompts/list, "
             "and safe read-only tools/call follow-ups over generic web crawling."
         )
         mcp_observations = [item for item in observations[:30] if any(token in str(item.get("type", "")) for token in ("mcp",)) or str(item.get("type", "")) in {"capability", "exposure", "service"}]
+        visible_forms = [
+            self._safe_json_structure(item.get("value", ""))
+            for item in observations[:30]
+            if str(item.get("type", "")) == "form"
+        ]
+        visible_forms = [item for item in visible_forms if isinstance(item, dict)]
         user_prompt = {
             "target": target,
             "profile": profile,
@@ -570,6 +781,12 @@ class AdaptivePlannerSelfCorrection:
                 "exit_code": result.get("exit_code"),
             },
             "observations": observations[:20],
+            "visible_forms": visible_forms[:10],
+            "visible_parameters": [
+                str(item.get("value", ""))
+                for item in observations[:30]
+                if str(item.get("type", "")) == "parameter"
+            ][:20],
             "stdout": self._truncate_text(str(result.get("stdout", ""))),
             "stderr": self._truncate_text(str(result.get("stderr", ""))),
             "completed_tools": sorted(list(completed_tools)),
@@ -628,7 +845,12 @@ class AdaptivePlannerSelfCorrection:
             "Return strict JSON with keys: rationale, next_steps. "
             "next_steps must be a list of up to 3 items. "
             "Each item must contain either tool or command. "
-            "Prefer repo_index, symbol_search, and precise read-only rg based commands. "
+            "Prefer repo_index, symbol_search, and precise rg/python/bash commands that materially advance validation. "
+            "If the profile is exploit or the instruction asks for PoC, solve, flag, local run, or execution, "
+            "you may propose concrete agent_shell commands to run the local app, create small helper scripts, execute tests, "
+            "or produce a solve.py under {artifact_root} and run it. "
+            "If source code or execution output suggests a likely flag, challenge secret, or recoverable credential, "
+            "prioritize extracting it and capturing the exact proof instead of stopping at suspicion. "
             "Avoid destructive commands and keep noise low."
         )
         user_prompt = {
@@ -680,6 +902,8 @@ class AdaptivePlannerSelfCorrection:
     def _endpoint_priority(endpoint: str) -> tuple[int, int, str]:
         lowered = (endpoint or "").lower()
         score = 0
+        if any(token in lowered for token in ("sqli", "ssti", "ssrf", "lfi", "command", "cmd", "redirect")):
+            score += 7
         if any(token in lowered for token in ("login", "signin", "auth", "oauth", "session")):
             score += 6
         if any(token in lowered for token in ("graphql", "/api", "swagger", "openapi", "rpc")):
@@ -749,6 +973,12 @@ class AdaptivePlannerSelfCorrection:
             scenario_steps = scenarios.get(scenario_key, {}).get("steps", [])
             if scenario_key in {"default", "auto", "adaptive"}:
                 plan = [{"tool": "repo_index", "target": repo_target, "params": {}, "time_based": True}]
+                plan.append(
+                    self._repo_recursive_dump_step(
+                        repo_root=repo_target,
+                        rationale="read the full repository contents before targeted symbol analysis",
+                    )
+                )
                 for query in self._repo_seed_queries():
                     plan.append(
                         {
@@ -782,6 +1012,13 @@ class AdaptivePlannerSelfCorrection:
                     params = params if isinstance(params, dict) else {}
                     if tool:
                         plan.append({"tool": tool, "target": repo_target, "params": params, "time_based": True})
+                        if tool == "repo_index":
+                            plan.append(
+                                self._repo_recursive_dump_step(
+                                    repo_root=repo_target,
+                                    rationale="read the full repository contents before targeted symbol analysis",
+                                )
+                            )
                 if plan:
                     return plan
         host, web_target, _ = self._normalize_targets(target)
@@ -802,7 +1039,6 @@ class AdaptivePlannerSelfCorrection:
             if not is_local:
                 plan.append({"tool": "naabu", "target": host, "params": {}, "time_based": True})
             plan.append({"tool": "httpx", "target": web_target, "params": {}, "time_based": True})
-            plan.append({"tool": "http_request", "target": web_target, "params": {"method": "GET", "path": "/"}, "time_based": True})
             if scan_mode == "deep" or "browser" in tags:
                 plan.append({"tool": "browser_visit", "target": web_target, "params": {"path": "/"}, "time_based": True})
             if scan_mode == "deep":
@@ -909,6 +1145,23 @@ class AdaptivePlannerSelfCorrection:
             if exit_code == 0 and tool == "repo_index":
                 for query in self._repo_seed_queries():
                     _push_repo(query)
+                next_steps.extend(
+                    self._repo_content_followups(
+                        repo_root=step_target_spec.normalized,
+                        observations=observations,
+                        exit_code=exit_code,
+                        tool=tool,
+                    )
+                )
+            if exit_code == 0 and tool == "symbol_search":
+                next_steps.extend(
+                    self._repo_content_followups(
+                        repo_root=step_target_spec.normalized,
+                        observations=observations,
+                        exit_code=exit_code,
+                        tool=tool,
+                    )
+                )
             llm_repo_steps = self._llm_repo_next_steps(
                 target=step_target_spec.normalized,
                 step=step,
@@ -920,7 +1173,9 @@ class AdaptivePlannerSelfCorrection:
                 instruction=instruction,
                 force=force,
             )
-            return _merge_steps(next_steps, llm_repo_steps)
+            if llm_repo_steps:
+                return llm_repo_steps
+            return next_steps
         host, web_target, _ = self._normalize_targets(str(step.get("target", "")))
         scan_mode = (scan_mode or "balanced").strip().lower()
         tags = self._instruction_tags(instruction)
@@ -934,14 +1189,15 @@ class AdaptivePlannerSelfCorrection:
             priority, _, raw = self._endpoint_priority(endpoint)
             return (priority, raw)
 
-        def _endpoint_followups(next_steps: list[dict], endpoints: list[str], limit: int = 5) -> None:
+        def _endpoint_followups(next_steps: list[dict], endpoints: list[str], limit: int = 2) -> None:
             same_origin = [endpoint for endpoint in endpoints if endpoint and _same_origin(endpoint)]
             deduped: list[str] = []
             seen: set[str] = set()
             for endpoint in sorted(same_origin, key=_interesting_rank):
-                if endpoint in seen:
+                canonical = self._canonical_endpoint(endpoint)
+                if canonical in seen:
                     continue
-                seen.add(endpoint)
+                seen.add(canonical)
                 lowered = endpoint.lower()
                 if lowered.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".css")):
                     continue
@@ -952,6 +1208,108 @@ class AdaptivePlannerSelfCorrection:
                     endpoint,
                     {"method": "GET", "url": endpoint},
                 )
+
+        def _endpoint_validation_followups(next_steps: list[dict], endpoints: list[str], forms: list[dict[str, Any]], limit: int = 2) -> None:
+            scheduled = 0
+            for endpoint in sorted(endpoints, key=_interesting_rank):
+                if scheduled >= limit:
+                    break
+                lowered = endpoint.lower()
+                if "graphql" in lowered:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "POST",
+                            "url": endpoint,
+                            "headers": {"Content-Type": "application/json"},
+                            "json": {"query": "{ __schema { queryType { name } } }"},
+                        },
+                    )
+                    scheduled += 1
+                    continue
+                if any(token in lowered for token in ("login", "signin")) and "next=" not in lowered:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "GET",
+                            "url": endpoint,
+                            "params": {"next": "https://example.com/sage-open-redirect"},
+                        },
+                    )
+                    scheduled += 1
+                    continue
+                if "sqli" in lowered:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "GET",
+                            "url": endpoint,
+                            "params": {"q": "' OR '1'='1", "id": "1'"},
+                        },
+                    )
+                    scheduled += 1
+                    continue
+                if "ssti" in lowered:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "GET",
+                            "url": endpoint,
+                            "params": {"name": "{{7*7}}", "q": "{{7*7}}"},
+                        },
+                    )
+                    scheduled += 1
+                    continue
+                if "lfi" in lowered:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "GET",
+                            "url": endpoint,
+                            "params": {"file": "../../../../etc/passwd"},
+                        },
+                    )
+                    scheduled += 1
+                    continue
+                if "ssrf" in lowered:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "GET",
+                            "url": endpoint,
+                            "params": {"url": "http://127.0.0.1:80"},
+                        },
+                    )
+                    scheduled += 1
+                    continue
+                if any(token in lowered for token in ("command", "cmd")):
+                    matched_form = next(
+                        (
+                            form for form in forms
+                            if self._canonical_endpoint(str(form.get("action", ""))) == self._canonical_endpoint(endpoint)
+                            and "host" in [str(field).lower() for field in form.get("fields", []) if isinstance(field, str)]
+                        ),
+                        None,
+                    )
+                    if matched_form is not None:
+                        _push_form(
+                            next_steps,
+                            endpoint,
+                            {
+                                "source_url": str(matched_form.get("source_url", endpoint)),
+                                "action": endpoint,
+                                "method": str(matched_form.get("method", "POST")).upper(),
+                                "fields": {"host": "127.0.0.1"},
+                            },
+                        )
+                        scheduled += 1
+                    continue
 
         def _step_signature(step_item: dict) -> str:
             tool_name = str(step_item.get("tool", ""))
@@ -985,8 +1343,17 @@ class AdaptivePlannerSelfCorrection:
             next_steps.append(rendered_step)
             pending.add(tool_name)
 
+        def _heuristic_budget_remaining(next_steps: list[dict], tool_names: set[str], limit: int) -> bool:
+            used = sum(1 for item in next_steps if str(item.get("tool", "")) in tool_names)
+            return used < limit
+
         def _push_http(next_steps: list[dict], target: str, request_payload: dict) -> None:
-            signature = json.dumps({"tool": "http_request", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
+            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=2):
+                return
+            signature_payload = dict(request_payload)
+            if str(signature_payload.get("method", "GET")).upper() == "GET" and signature_payload.get("url"):
+                signature_payload["url"] = self._canonical_endpoint(str(signature_payload.get("url", "")))
+            signature = json.dumps({"tool": "http_request", "target": self._canonical_endpoint(target), "request": signature_payload}, sort_keys=True, ensure_ascii=True)
             pending_signature = f"http_request:{signature}"
             if pending_signature in pending:
                 return
@@ -1026,15 +1393,14 @@ class AdaptivePlannerSelfCorrection:
                 if not value.startswith(prefix):
                     continue
                 raw = value[len(prefix) :]
-                try:
-                    parsed = json.loads(raw)
-                except Exception:
-                    continue
+                parsed = self._safe_json_structure(raw)
                 if isinstance(parsed, dict):
                     candidates.append(parsed)
             return candidates
 
         def _push_form(next_steps: list[dict], target: str, request_payload: dict) -> None:
+            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=2):
+                return
             signature = json.dumps({"tool": "form_submit", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
             pending_signature = f"form_submit:{signature}"
             if pending_signature in pending:
@@ -1051,12 +1417,16 @@ class AdaptivePlannerSelfCorrection:
             pending.add(pending_signature)
 
         def _push_browser(next_steps: list[dict], target: str, request_payload: dict) -> None:
-            signature = json.dumps({"tool": "browser_visit", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
+            if not _heuristic_budget_remaining(next_steps, {"browser_visit"}, limit=1):
+                return
+            browser_url = str(request_payload.get("url", "") or target)
+            signature_payload = {"url": self._canonical_endpoint(browser_url)}
+            signature = json.dumps({"tool": "browser_visit", "target": self._canonical_endpoint(target), "request": signature_payload}, sort_keys=True, ensure_ascii=True)
             pending_signature = f"browser_visit:{signature}"
             if pending_signature in pending:
                 return
             rendered_step = self._render_browser_visit_step(
-                    request_payload=request_payload,
+                    request_payload={"url": browser_url},
                     target=target,
                     host_target=host,
                     web_target=web_target,
@@ -1067,6 +1437,7 @@ class AdaptivePlannerSelfCorrection:
             pending.add(pending_signature)
 
         target_for_llm = str(step.get("target", "")) or web_target
+        current_step_url = self._step_url(step)
         llm_suggested = self._llm_agent_next_steps(
             target=target_for_llm,
             step=step,
@@ -1107,17 +1478,21 @@ class AdaptivePlannerSelfCorrection:
                 for item in observations:
                     if str(item.get("type", "")) != "form":
                         continue
-                    try:
-                        forms.append(json.loads(str(item.get("value", ""))))
-                    except Exception:
-                        continue
+                    parsed_form = self._safe_json_structure(item.get("value", ""))
+                    if isinstance(parsed_form, dict):
+                        forms.append(parsed_form)
+                _endpoint_validation_followups(next_steps, endpoints, forms, limit=2)
                 if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "katana", web_target)
                     if any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
                         _push(next_steps, "ffuf", web_target)
-                _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
-                if self._should_schedule_browser(observations, scan_mode, tags):
-                    _push_browser(next_steps, web_target, {"path": "/"})
+                _endpoint_followups(next_steps, endpoints, limit=1 if scan_mode == "quick" else 1)
+                if self._should_schedule_browser(observations, scan_mode, tags) and (
+                    "form" in obs_types
+                    or "auth_surface" in obs_types
+                    or any("graphql" in endpoint.lower() for endpoint in endpoints[:2])
+                ):
+                    _push_browser(next_steps, current_step_url or web_target, {"url": current_step_url or web_target})
                 if "parameter" in obs_types and "xss" in tags:
                     _push(next_steps, "dalfox", web_target)
                 if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
@@ -1214,13 +1589,13 @@ class AdaptivePlannerSelfCorrection:
                 endpoints = self._extract_endpoints(observations)
                 if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "katana", web_target)
-                _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
+                _endpoint_followups(next_steps, endpoints, limit=1 if scan_mode == "quick" else 2)
                 if "form" in obs_types:
                     _push_form(
                         next_steps,
-                        web_target,
+                        current_step_url or web_target,
                         {
-                            "source_url": web_target,
+                            "source_url": current_step_url or web_target,
                             "form_index": 0,
                             "fields": {"q": "<sage-browser>"},
                         },
@@ -1263,11 +1638,9 @@ class AdaptivePlannerSelfCorrection:
 
             if tool in {"httpx", "whatweb", "katana", "ffuf"}:
                 _push(next_steps, "testssl", host)
-            if llm_suggested and tool == "httpx":
+            if llm_suggested:
                 return llm_suggested
-            if llm_suggested and tool == "http_request" and not observations:
-                return llm_suggested
-            return _merge_steps(next_steps, llm_suggested)
+            return next_steps
 
         retry_count = self._retry_count.get(tool, 0)
         if retry_count >= self.max_retries_per_tool:
@@ -1297,4 +1670,6 @@ class AdaptivePlannerSelfCorrection:
                 web_target,
                 {"method": "GET", "url": web_target},
             )
-        return _merge_steps(next_steps, llm_suggested)
+        if llm_suggested:
+            return llm_suggested
+        return next_steps

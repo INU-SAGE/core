@@ -2,6 +2,7 @@ from sage.execution.runner import ExecutionRuntime
 from sage.execution.local_runner import LocalRunner
 from sage.execution.http_runner import HTTPRunner
 from sage.execution.browser_runner import BrowserRunner
+import json
 
 
 class _StubLocal:
@@ -154,6 +155,31 @@ def test_http_runner_can_submit_known_form():
     assert ("reflection", "needle") in values
 
 
+def test_http_runner_detects_command_output_hints():
+    runner = HTTPRunner()
+    step = {
+        "tool": "http_request",
+        "target": "http://example.com/command",
+        "params": {"method": "GET", "url": "http://example.com/command?host=127.0.0.1;id"},
+    }
+
+    class _Response:
+        url = "http://example.com/command?host=127.0.0.1;id"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = "<html><body>uid=1000(user) gid=1000(user) groups=1000(user)</body></html>"
+
+    class _Session:
+        def request(self, **kwargs):
+            return _Response()
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(step, {"runners": {"builtin": {"kind": "http_request"}}})
+    values = {(item["type"], item["value"]) for item in result["observations"]}
+    assert ("vuln", "command_execution_output") in values
+    assert ("capability", "shell_command_execution") in values
+
+
 def test_runtime_uses_browser_runner_when_configured():
     class _StubBrowser:
         def run(self, step, tool):
@@ -173,6 +199,70 @@ def test_runtime_uses_browser_runner_when_configured():
     step = {"tool": "browser_visit", "target": "http://example.com", "params": {"path": "/"}}
     result = runtime.execute(step, manifest=manifest)
     assert result["runner"] == "builtin_browser"
+
+
+def test_browser_runner_form_observations_are_valid_json(monkeypatch):
+    runner = BrowserRunner()
+    step = {"tool": "browser_visit", "target": "http://example.com", "params": {"path": "/"}}
+
+    class _Page:
+        url = "http://example.com/login"
+
+        def goto(self, url, wait_until="networkidle", timeout=1000):
+            return None
+
+        def fill(self, selector, value):
+            return None
+
+        def click(self, selector):
+            return None
+
+        def wait_for_load_state(self, wait_until="networkidle", timeout=1000):
+            return None
+
+        def content(self):
+            return "<html><body><form action='/login' method='post'><input name='username'><input name='password'></form></body></html>"
+
+        def title(self):
+            return "Login"
+
+    class _Browser:
+        def new_page(self):
+            return _Page()
+
+        def close(self):
+            return None
+
+    class _PlaywrightCtx:
+        chromium = type("Chromium", (), {"launch": staticmethod(lambda headless=True: _Browser())})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(runner, "_sync_playwright", lambda: (lambda: _PlaywrightCtx()))
+
+    result = runner.run(step, {"runners": {"builtin_browser": {"kind": "browser_visit"}}})
+
+    form_values = [item["value"] for item in result["observations"] if item["type"] == "form"]
+    assert form_values
+    parsed = json.loads(form_values[0])
+    assert parsed["action"] == "http://example.com/login"
+    assert parsed["fields"] == ["username", "password"]
+
+
+def test_runtime_cache_key_uses_schema_version():
+    runtime = ExecutionRuntime()
+    tool = {"runners": {"builtin": {"kind": "http_request"}}}
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}, "timeout_sec": 60}
+
+    key_v3 = runtime._cache_key(step, tool)
+    runtime.cache_schema_version = 4
+    key_v4 = runtime._cache_key(step, tool)
+
+    assert key_v3 != key_v4
 
 
 def test_http_runner_mcp_probe_supports_direct_jsonrpc():

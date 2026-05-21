@@ -11,6 +11,15 @@ def test_multi_instance_http_request_steps_have_distinct_signatures():
     assert orchestrator._step_signature(step_a) != orchestrator._step_signature(step_b)
 
 
+def test_http_request_signature_canonicalizes_same_get_url():
+    orchestrator = SAGECoreOrchestrator()
+
+    step_a = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/robots.txt"}}
+    step_b = {"tool": "http_request", "target": "example.com", "params": {"method": "GET", "url": "http://example.com/robots.txt"}}
+
+    assert orchestrator._step_signature(step_a) == orchestrator._step_signature(step_b)
+
+
 def test_form_submit_and_browser_visit_are_multi_instance():
     orchestrator = SAGECoreOrchestrator()
 
@@ -114,3 +123,52 @@ def test_mcp_audit_report_llm_falls_back_to_verify_role(monkeypatch):
 
     assert isinstance(client, _StubClient)
     assert calls == [("SAGE_VERIFY_LLM", "SAGE_LLM")]
+
+
+def test_orchestrator_continues_from_verification_next_actions(monkeypatch, tmp_path):
+    monkeypatch.setenv("SAGE_VERIFY_LLM_MODEL", "claude-verify")
+    monkeypatch.setenv("SAGE_VERIFY_DRIVEN_MAX_LOOPS", "1")
+    monkeypatch.setattr("sage.core.orchestrator.load_tools_manifest", lambda: {"tools": {"httpx": {"outputs": []}, "http_request": {"outputs": []}}, "settings": {"safety": {"allowlist": []}}})
+    monkeypatch.setattr(SAGECoreOrchestrator, "_target_root_dir", classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "target"))
+
+    class _StubPlanner:
+        def __init__(self):
+            self.feedback_calls = 0
+            self._retry_count = {}
+
+        def bootstrap_plan(self, **kwargs):
+            return [{"tool": "httpx", "target": kwargs["target"], "params": {}}]
+
+        def ingest_result(self, step, result):
+            return list(result.get("observations", []))
+
+        def self_correct(self, step, result, **kwargs):
+            if step.get("tool") == "verification_feedback":
+                self.feedback_calls += 1
+                return [{"tool": "http_request", "target": step["target"], "params": {"method": "GET", "url": step["target"] + "/command"}}]
+            return []
+
+    class _StubRuntime:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, step, manifest):
+            self.calls.append(step["tool"])
+            return {"observations": [], "runner": "builtin", "exit_code": 0, "cached": False, "stdout": "", "stderr": ""}
+
+    class _StubJudge:
+        calls = 0
+
+        def evaluate(self, **kwargs):
+            _StubJudge.calls += 1
+            if _StubJudge.calls == 1:
+                return {"verdict": "fail", "final_score": 55, "reason": "need command validation", "next_actions": ["Probe /command with concrete payloads"]}
+            return {"verdict": "pass", "final_score": 80, "reason": "good", "next_actions": []}
+
+    orchestrator = SAGECoreOrchestrator(planner=_StubPlanner(), runtime=_StubRuntime())
+    monkeypatch.setattr("sage.core.orchestrator.VerificationJudge", _StubJudge)
+
+    orchestrator.run(target="http://example.com", scenario="default")
+
+    assert orchestrator.runtime.calls == ["httpx", "http_request"]
+    assert orchestrator.planner.feedback_calls == 1

@@ -25,7 +25,7 @@ def _env_or_default(key: str, default: str) -> str:
 @dataclass
 class LLMClient:
     base_url: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_BASE_URL", "http://127.0.0.1:8000/v1"))
-    model: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_MODEL", "qwen2.5-coder"))
+    model: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_MODEL", "gpt-5.1-codex-mini"))
     api_key: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_API_KEY", ""))
     timeout_sec: int = field(default_factory=lambda: int(_env_or_default("SAGE_LLM_TIMEOUT_SEC", "60")))
     provider: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_PROVIDER", "auto"))
@@ -54,7 +54,7 @@ class LLMClient:
 
         return cls(
             base_url=read("BASE_URL", "http://127.0.0.1:8000/v1"),
-            model=read("MODEL", "qwen2.5-coder"),
+            model=read("MODEL", "gpt-5.1-codex-mini"),
             api_key=read("API_KEY", ""),
             timeout_sec=int(read("TIMEOUT_SEC", "60")),
             provider=read("PROVIDER", "auto"),
@@ -72,6 +72,10 @@ class LLMClient:
         target = base_url or self.base_url
         return f"{target.rstrip('/')}/chat/completions"
 
+    def _openai_responses_url(self, base_url: str | None = None) -> str:
+        target = base_url or self.base_url
+        return f"{target.rstrip('/')}/responses"
+
     def _ollama_chat_url(self, base_url: str | None = None) -> str:
         target = base_url or self.base_url
         return f"{target.rstrip('/')}/api/chat"
@@ -80,12 +84,18 @@ class LLMClient:
     def _extract_json_object(text: str) -> dict[str, Any]:
         text = text.strip()
         if text.startswith("{") and text.endswith("}"):
-            return json.loads(text)
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise LLMClientError(f"model response contained invalid JSON: {exc}") from exc
         start = text.find("{")
         end = text.rfind("}")
         if start == -1 or end == -1 or start >= end:
             raise LLMClientError("model response did not contain a JSON object")
-        return json.loads(text[start : end + 1])
+        try:
+            return json.loads(text[start : end + 1])
+        except json.JSONDecodeError as exc:
+            raise LLMClientError(f"model response contained invalid JSON: {exc}") from exc
 
     def _request_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         headers = {"Content-Type": "application/json"}
@@ -122,7 +132,10 @@ class LLMClient:
             raise LLMClientError(f"invalid llm response envelope: {exc}") from exc
 
     def _request_get_json(self, url: str) -> dict[str, Any]:
-        req = request.Request(url, headers={"Content-Type": "application/json"}, method="GET")
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = request.Request(url, headers=headers, method="GET")
         try:
             with request.urlopen(req, timeout=max(2, min(self.timeout_sec, 5))) as resp:
                 body = resp.read().decode("utf-8")
@@ -139,6 +152,47 @@ class LLMClient:
         if ":11434" in normalized and not normalized.endswith("/v1"):
             return "ollama"
         return "openai"
+
+    @staticmethod
+    def _is_anthropic_compat_base_url(base_url: str) -> bool:
+        normalized = base_url.strip().lower()
+        return "api.anthropic.com" in normalized
+
+    @staticmethod
+    def _prefers_responses_api(base_url: str, model: str) -> bool:
+        if LLMClient._is_anthropic_compat_base_url(base_url):
+            return False
+        normalized = model.strip().lower()
+        return normalized.startswith(("gpt-5", "o1", "o3", "o4", "codex"))
+
+    @staticmethod
+    def _supports_temperature(base_url: str, model: str) -> bool:
+        if LLMClient._is_anthropic_compat_base_url(base_url):
+            return True
+        normalized = model.strip().lower()
+        if normalized.startswith(("gpt-5", "o1", "o3", "o4", "codex")):
+            return False
+        return True
+
+    @staticmethod
+    def _extract_responses_output_text(parsed: dict[str, Any]) -> str:
+        direct = parsed.get("output_text")
+        if isinstance(direct, str) and direct.strip():
+            return direct.strip()
+
+        chunks: list[str] = []
+        for item in parsed.get("output", []) if isinstance(parsed.get("output"), list) else []:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content", [])
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") in {"output_text", "text"} and isinstance(part.get("text"), str):
+                    chunks.append(part["text"])
+        return "\n".join(chunk.strip() for chunk in chunks if chunk and chunk.strip()).strip()
 
     def _provider_kind(self) -> str:
         provider = self.provider.strip().lower()
@@ -241,6 +295,8 @@ class LLMClient:
         return names[0] if names else requested_model
 
     def _resolve_openai_model(self, base_url: str, requested_model: str) -> str:
+        if self._is_anthropic_compat_base_url(base_url):
+            return requested_model
         payload = self._request_get_json(f"{base_url.rstrip('/')}/models")
         models = payload.get("data", []) if isinstance(payload, dict) else []
         names = [str(item.get("id", "")).strip() for item in models if isinstance(item, dict)]
@@ -274,15 +330,26 @@ class LLMClient:
         raise LLMClientError("no LLM configuration candidates available")
 
     def _generate_openai_json(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> dict[str, Any]:
+        target_base_url = base_url or self.base_url
+        target_model = model or self.model
+        if self._prefers_responses_api(target_base_url, target_model):
+            return self._generate_openai_json_via_responses(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                base_url=target_base_url,
+                model=target_model,
+            )
         payload = {
-            "model": model or self.model,
-            "temperature": 0.1,
-            "response_format": {"type": "json_object"},
+            "model": target_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if self._supports_temperature(target_base_url, target_model):
+            payload["temperature"] = 0.1
+        if not self._is_anthropic_compat_base_url(target_base_url):
+            payload["response_format"] = {"type": "json_object"}
         parsed = self._request_json(self._openai_chat_url(base_url), payload)
         content = parsed.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not content:
@@ -290,19 +357,61 @@ class LLMClient:
         return self._extract_json_object(content)
 
     def _generate_openai_text(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> str:
+        target_base_url = base_url or self.base_url
+        target_model = model or self.model
+        if self._prefers_responses_api(target_base_url, target_model):
+            return self._generate_openai_text_via_responses(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                base_url=target_base_url,
+                model=target_model,
+            )
         payload = {
-            "model": model or self.model,
-            "temperature": 0.2,
+            "model": target_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if self._supports_temperature(target_base_url, target_model):
+            payload["temperature"] = 0.2
         parsed = self._request_json(self._openai_chat_url(base_url), payload)
         content = parsed.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not content:
             raise LLMClientError("empty llm response content")
         return str(content).strip()
+
+    def _generate_openai_json_via_responses(self, system_prompt: str, user_prompt: str, base_url: str, model: str) -> dict[str, Any]:
+        payload = {
+            "model": model,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if self._supports_temperature(base_url, model):
+            payload["temperature"] = 0.1
+        parsed = self._request_json(self._openai_responses_url(base_url), payload)
+        content = self._extract_responses_output_text(parsed)
+        if not content:
+            raise LLMClientError("empty llm response content")
+        return self._extract_json_object(content)
+
+    def _generate_openai_text_via_responses(self, system_prompt: str, user_prompt: str, base_url: str, model: str) -> str:
+        payload = {
+            "model": model,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if self._supports_temperature(base_url, model):
+            payload["temperature"] = 0.2
+        parsed = self._request_json(self._openai_responses_url(base_url), payload)
+        content = self._extract_responses_output_text(parsed)
+        if not content:
+            raise LLMClientError("empty llm response content")
+        return content
 
     def _generate_ollama_json(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> dict[str, Any]:
         payload = {
