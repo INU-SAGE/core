@@ -7,6 +7,7 @@ import shutil
 import shlex
 import subprocess
 import time
+import ssl
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
@@ -29,8 +30,17 @@ class LLMClient:
     api_key: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_API_KEY", ""))
     timeout_sec: int = field(default_factory=lambda: int(_env_or_default("SAGE_LLM_TIMEOUT_SEC", "60")))
     provider: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_PROVIDER", "auto"))
+    skip_ssl_verify: bool = field(default_factory=lambda: _env_or_default("SAGE_LLM_SKIP_SSL_VERIFY", "false").lower() in ("true", "1", "yes"))
     _resolved_config: tuple[str, str, str] | None = field(default=None, init=False, repr=False)
     _ollama_boot_attempted: bool = field(default=False, init=False, repr=False)
+
+    def _get_ssl_context(self) -> ssl.SSLContext | None:
+        if self.skip_ssl_verify:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            return ctx
+        return None
 
     @staticmethod
     def _is_local_base_url(base_url: str) -> bool:
@@ -58,6 +68,7 @@ class LLMClient:
             api_key=read("API_KEY", ""),
             timeout_sec=int(read("TIMEOUT_SEC", "60")),
             provider=read("PROVIDER", "auto"),
+            skip_ssl_verify=read("SKIP_SSL_VERIFY", "false").lower() in ("true", "1", "yes"),
         )
 
     @classmethod
@@ -108,7 +119,12 @@ class LLMClient:
             method="POST",
         )
         try:
-            with request.urlopen(req, timeout=self.timeout_sec) as resp:
+            context = self._get_ssl_context()
+            if context is None:
+                opener = request.urlopen(req, timeout=self.timeout_sec)
+            else:
+                opener = request.urlopen(req, timeout=self.timeout_sec, context=context)
+            with opener as resp:
                 body = resp.read().decode("utf-8")
         except error.HTTPError as exc:
             detail = ""
@@ -137,7 +153,13 @@ class LLMClient:
             headers["Authorization"] = f"Bearer {self.api_key}"
         req = request.Request(url, headers=headers, method="GET")
         try:
-            with request.urlopen(req, timeout=max(2, min(self.timeout_sec, 5))) as resp:
+            context = self._get_ssl_context()
+            timeout = max(2, min(self.timeout_sec, 5))
+            if context is None:
+                opener = request.urlopen(req, timeout=timeout)
+            else:
+                opener = request.urlopen(req, timeout=timeout, context=context)
+            with opener as resp:
                 body = resp.read().decode("utf-8")
         except Exception as exc:
             raise LLMClientError(f"probe failed: {exc}") from exc

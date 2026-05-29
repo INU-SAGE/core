@@ -71,13 +71,39 @@ Then update the actual endpoint URLs, model names, and API keys for your environ
 
 ```bash
 sage run <target>
+sage run <target> --handoff --handoff-dir artifacts/handoff
+sage run <target> --handoff --wargame
 sage verify <target>
 sage mcp-audit <target>
+sage handoff list
+sage handoff show SAGE-FINDING-0001
 sage tools
 sage check
 sage llm-check
 sage tui [target]
 ```
+
+## Handoff Packets
+
+SAGE can write structured Codex -> Claude -> Codex handoff artifacts when `--handoff` is enabled.
+The flow stores a candidate finding, validation decision, PoC plan, and PoC result under:
+
+```text
+artifacts/handoff/<finding-id>/
+```
+
+Each handoff directory contains Markdown packets with YAML frontmatter:
+
+- `01_candidate.md`: Codex recon candidate for Claude validation
+- `02_validation.md`: validation decision and safety constraints
+- `03_poc_plan.md`: harmless marker-based PoC plan, only after validator approval
+- `04_poc_result.md`: PoC result/evidence summary when auto result writing is enabled
+- `evidence/`: baseline/test/diff evidence files for future PoC execution
+
+PoC execution is gated by scope, validation decision, `poc_allowed`, human approval flags, and safety constraints.
+When allowed, SAGE writes baseline/test/diff files under `evidence/`.
+Use `--no-auto-poc` to stop after writing the approved PoC plan.
+Use `--wargame` only for explicitly authorized challenge targets; it keeps scope enforcement but allows scoped flag-capture PoC behavior.
 
 Inside the TUI:
 

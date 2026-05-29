@@ -24,6 +24,7 @@ include-package-data = false
 [tool.setuptools.packages.find]
 include = [
   "sage",
+  "sage.*",
   "app",
   "app.*",
   "core",

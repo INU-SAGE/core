@@ -869,6 +869,8 @@ class AdaptivePlannerSelfCorrection:
 
         system_prompt = (
             "You are an autonomous security scan planner. "
+            "Your recon role is to find vulnerability candidates, not to make the final vulnerability judgment. "
+            "Only produce candidates and follow-up steps grounded in evidence; mark uncertain parts as unknown and preserve source, sink, controls, missing evidence, and false-positive reasons for Claude validation. "
             "Return strict JSON with keys: rationale, next_steps. "
             "next_steps must be a list of up to 5 items. "
             "Each item must contain either tool, command, action=http_request, action=form_submit, action=browser_visit, or action=mcp_call. "
@@ -987,6 +989,8 @@ class AdaptivePlannerSelfCorrection:
 
         system_prompt = (
             "You are an autonomous repository security planner. "
+            "Your recon role is to find vulnerability candidates, not to make the final vulnerability judgment. "
+            "Only produce candidates and follow-up steps grounded in evidence; mark uncertain parts as unknown and preserve source, sink, controls, missing evidence, and false-positive reasons for Claude validation. "
             "Return strict JSON with keys: rationale, next_steps. "
             "next_steps must be a list of up to 5 items. "
             "Each item must contain either tool or command. "

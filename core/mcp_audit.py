@@ -94,7 +94,7 @@ class MCPAuditRunner:
 
     @staticmethod
     def _role_configured(prefix: str) -> bool:
-        keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC", "START_CMD"]
+        keys = ["MODEL"]
         return any(f"{prefix}_{key}" in os.environ for key in keys)
 
     def _initial_plan(self, target: str) -> deque:

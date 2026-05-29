@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import difflib
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,30 @@ from sage.registry.loader import load_tools_manifest
 from sage.reporting.report_html import build_html_report
 from sage.reporting.report_md import build_markdown_report
 from sage.core.verifier import VerificationJudge
+from sage.handoff.models import (
+    AffectedSurface,
+    BaselineObservation,
+    DataFlow,
+    EvidenceRef,
+    ExploitabilityConditions,
+    FinalRecommendation,
+    FindingCandidate,
+    FlowEndpoint,
+    FlowSanitizer,
+    ImpactAnalysis,
+    PocPlan,
+    PocPreconditions,
+    PocResult,
+    RecommendedPocPlan,
+    SafetyConstraints,
+    SecurityControls,
+    TestContext,
+    TestObservation,
+    ValidationDecision,
+    utc_now_iso,
+)
+from sage.handoff.store import HandoffStore
+from sage.handoff.validator import HandoffValidator, ValidationStatus
 from sage.utils.io import read_text
 from sage.utils.io import write_text
 from sage.utils.logger import get_logger
@@ -251,6 +276,595 @@ class SAGECoreOrchestrator:
             "must_not_stop_at_static_analysis": True,
         }
 
+    @staticmethod
+    def _handoff_target_type(target: str) -> str:
+        lowered = str(target or "").lower()
+        if "mcp" in lowered:
+            return "mcp"
+        if lowered.startswith(("http://", "https://")):
+            return "web"
+        if Path(str(target or "")).expanduser().exists():
+            return "repo"
+        return "unknown"
+
+    @staticmethod
+    def _risk_from_confidence(confidence: float) -> str:
+        if confidence >= 0.9:
+            return "critical"
+        if confidence >= 0.75:
+            return "high"
+        if confidence >= 0.5:
+            return "medium"
+        if confidence >= 0.25:
+            return "low"
+        return "info"
+
+    @staticmethod
+    def _vuln_class_from_value(value: str) -> str:
+        lowered = str(value or "").lower()
+        if "xss" in lowered:
+            return "XSS"
+        if "sqli" in lowered or "sql" in lowered:
+            return "SQLi"
+        if "lfi" in lowered or "file_read" in lowered:
+            return "LFI"
+        if "ssrf" in lowered:
+            return "SSRF"
+        if "idor" in lowered:
+            return "IDOR"
+        if "csrf" in lowered:
+            return "CSRF"
+        if "rce" in lowered or "command" in lowered or "shell" in lowered:
+            return "RCE"
+        if "info" in lowered or "leak" in lowered:
+            return "InfoLeak"
+        return "Other"
+
+    @staticmethod
+    def _next_handoff_id(store: HandoffStore) -> str:
+        highest = 0
+        for path in store.list_handoffs():
+            name = path.name
+            if not name.startswith("SAGE-FINDING-"):
+                continue
+            try:
+                highest = max(highest, int(name.rsplit("-", 1)[1]))
+            except ValueError:
+                continue
+        return f"SAGE-FINDING-{highest + 1:04d}"
+
+    @staticmethod
+    def _handoff_id_at(base_id: str, offset: int) -> str:
+        try:
+            prefix, number = base_id.rsplit("-", 1)
+            return f"{prefix}-{int(number) + offset:04d}"
+        except Exception:
+            return f"{base_id}-{offset + 1}"
+
+    @staticmethod
+    def _request_surface(step: dict, target: str) -> tuple[str | None, str, str | None]:
+        params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
+        route = None
+        if params.get("url"):
+            route = str(params.get("url"))
+        elif params.get("path"):
+            route = str(params.get("path"))
+        method = str(params.get("method", "unknown")) if params else "unknown"
+        parameter = None
+        for key in ("params", "data", "json"):
+            mapping = params.get(key)
+            if isinstance(mapping, dict) and mapping:
+                parameter = str(next(iter(mapping.keys())))
+                break
+        return route or target, method, parameter
+
+    @staticmethod
+    def _obs_values(observations: list[dict], obs_type: str) -> list[str]:
+        values: list[str] = []
+        for obs in observations:
+            if str(obs.get("type", "")) == obs_type:
+                value = str(obs.get("value", "") or "").strip()
+                if value:
+                    values.append(value)
+        return values
+
+    @staticmethod
+    def _candidate_signal_from_observations(step: dict, observations: list[dict], stdout: str) -> list[dict]:
+        signals: list[dict] = []
+        obs_types = {str(obs.get("type", "")) for obs in observations}
+        obs_text = " ".join(str(obs.get("value", "") or "") for obs in observations).lower()
+        stdout_lower = str(stdout or "").lower()
+
+        for obs in observations:
+            obs_type = str(obs.get("type", "") or "")
+            value = str(obs.get("value", "") or "unknown")
+            confidence = float(obs.get("confidence", 0.5) or 0.5)
+            if obs_type == "vuln":
+                signals.append(
+                    {
+                        "class": SAGECoreOrchestrator._vuln_class_from_value(value),
+                        "confidence": max(confidence, 0.72),
+                        "summary": f"positive vulnerability signal: {value}",
+                        "why": f"Tool or runtime output reported a vulnerability signal: {value}.",
+                    }
+                )
+            elif obs_type == "exposure":
+                signals.append(
+                    {
+                        "class": "InfoLeak",
+                        "confidence": max(confidence, 0.65),
+                        "summary": f"exposure signal: {value}",
+                        "why": f"Exposure marker was observed: {value}.",
+                    }
+                )
+            elif obs_type == "api_finding" and any(token in value.lower() for token in ("graphql", "schema", "json_response")):
+                signals.append(
+                    {
+                        "class": "InfoLeak",
+                        "confidence": max(confidence, 0.45),
+                        "summary": f"API exposure candidate: {value}",
+                        "why": "API or GraphQL behavior may expose schema, data, or unintended unauthenticated surface.",
+                    }
+                )
+
+        if "reflection" in obs_types:
+            reflected = ", ".join(SAGECoreOrchestrator._obs_values(observations, "reflection")[:3])
+            signals.append(
+                {
+                    "class": "XSS",
+                    "confidence": 0.62,
+                    "summary": f"reflected input observed: {reflected or 'unknown'}",
+                    "why": "Request-controlled input was reflected in the response; output escaping still needs validation.",
+                    "missing": ["context-aware escaping check", "harmless script-breaking marker diff"],
+                }
+            )
+
+        if "form" in obs_types and "parameter" in obs_types and any(
+            token in obs_text for token in ("search", "query", "q", "redirect", "next", "url")
+        ):
+            signals.append(
+                {
+                    "class": "XSS" if any(token in obs_text for token in ("search", "query", "q")) else "SSRF",
+                    "confidence": 0.42,
+                    "summary": "form parameter reaches interesting input surface",
+                    "why": "A form exposes parameters commonly associated with injection or redirect/URL handling.",
+                }
+            )
+
+        if any(token in obs_text or token in stdout_lower for token in ("command_execution_output", "uid=", "gid=", "shell_command_execution")):
+            signals.append(
+                {
+                    "class": "RCE",
+                    "confidence": 0.9,
+                    "summary": "command execution output marker observed",
+                    "why": "Response contains command-output-like markers such as uid/gid or shell execution capability.",
+                    "missing": ["single harmless command marker reproduction", "baseline/test diff"],
+                }
+            )
+
+        if any(token in obs_text or token in stdout_lower for token in ("file_read_output", "root:x:0:0", "/bin/bash")):
+            signals.append(
+                {
+                    "class": "LFI",
+                    "confidence": 0.88,
+                    "summary": "file read output marker observed",
+                    "why": "Response contains file-content-like markers consistent with arbitrary file read.",
+                    "missing": ["non-sensitive harmless file read proof", "path traversal normalization analysis"],
+                }
+            )
+
+        route = SAGECoreOrchestrator._request_surface(step, "")[0] or ""
+        route_lower = route.lower()
+        if any(token in route_lower for token in ("/user/", "/users/", "/account/", "/order/", "/invoice/")) or re.search(r"/\d+(?:[/?#]|$)", route_lower):
+            signals.append(
+                {
+                    "class": "IDOR",
+                    "confidence": 0.38,
+                    "summary": "object identifier surface observed",
+                    "why": "Route contains user or object identifiers; authorization behavior needs validation.",
+                    "missing": ["second-user authorization check", "same-role cross-object baseline/test"],
+                }
+            )
+
+        if str(step.get("tool", "")) in {"repo_index", "symbol_search"}:
+            risky_values = [
+                str(obs.get("value", ""))
+                for obs in observations
+                if str(obs.get("type", "")) in {"risky_symbol", "code_snippet", "symbol_match"}
+            ]
+            risky_text = " ".join(risky_values).lower()
+            repo_map = [
+                (("exec", "system", "subprocess", "command", "shell"), "RCE"),
+                (("sql", "query"), "SQLi"),
+                (("auth", "role", "permission", "admin"), "AuthZ"),
+                (("secret", "token", "password", "jwt", "session"), "InfoLeak"),
+                (("open", "read", "file", "path"), "LFI"),
+            ]
+            for tokens, vuln_class in repo_map:
+                if any(token in risky_text for token in tokens):
+                    signals.append(
+                        {
+                            "class": vuln_class,
+                            "confidence": 0.5,
+                            "summary": f"repo risky symbol suggests {vuln_class}",
+                            "why": "Repository symbol search found security-sensitive code paths that need validation.",
+                            "missing": ["source-to-sink proof", "runtime reproduction"],
+                        }
+                    )
+                    break
+
+        deduped: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+        for signal in signals:
+            key = (str(signal.get("class")), str(signal.get("summary")))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(signal)
+        return deduped
+
+    def _extract_handoff_candidates(self, target: str, store: HandoffStore) -> list[FindingCandidate]:
+        candidates: list[FindingCandidate] = []
+        base_id = self._next_handoff_id(store)
+        seen: set[tuple[str, str, str | None]] = set()
+        for item in self.evidence.to_list():
+            observations = item.get("observations", []) or []
+            step = item.get("step", {}) or {}
+            stdout = str(item.get("stdout", "") or "")
+            route, method, parameter = self._request_surface(step, target)
+            evidence_id = str(item.get("evidence_id", "unknown"))
+            for signal in self._candidate_signal_from_observations(step=step, observations=observations, stdout=stdout):
+                vuln_class = str(signal.get("class", "Other"))
+                key = (vuln_class, str(route), parameter)
+                if key in seen:
+                    continue
+                seen.add(key)
+                confidence = float(signal.get("confidence", 0.5) or 0.5)
+                finding_id = self._handoff_id_at(base_id, len(candidates))
+                missing = list(signal.get("missing", [])) or ["baseline request/response", "safe test request/response", "response diff"]
+                candidates.append(
+                    FindingCandidate(
+                        id=finding_id,
+                        target_type=self._handoff_target_type(target),
+                        target=target,
+                        scope_status="in_scope",
+                        confidence=confidence,
+                        risk_guess=self._risk_from_confidence(confidence),
+                        vuln_class=vuln_class,
+                        affected_surface=AffectedSurface(
+                            route=route,
+                            method=method,
+                            parameter=parameter or "unknown",
+                            auth_required="unknown",
+                            trigger_condition=str(signal.get("summary", "unknown")),
+                        ),
+                        data_flow=DataFlow(
+                            source=FlowEndpoint(type="request_or_tool_output", location=str(step.get("tool", "unknown"))),
+                            sanitizer=FlowSanitizer(present="unknown", name=None, sufficient="unknown"),
+                            sink=FlowEndpoint(type=vuln_class, location=str(signal.get("summary", "unknown"))),
+                        ),
+                        security_controls=SecurityControls(),
+                        evidence=[
+                            EvidenceRef(
+                                id=evidence_id,
+                                type="tool_output",
+                                summary=str(signal.get("summary", "unknown")),
+                                path=None,
+                                line_start=None,
+                                line_end=None,
+                            )
+                        ],
+                        why_vulnerable=str(signal.get("why", "Observation suggests a vulnerability candidate; validation must confirm exploitability.")),
+                        why_false_positive="Tool output or response marker may be a weak signal without a safe reproduction.",
+                        missing_evidence=missing,
+                        validation_questions=[
+                            "Does the evidence support exploitability, or only a suspicious signal?",
+                            "What exact conditions are required for a harmless PoC?",
+                        ],
+                        recommended_next_checks=[
+                            "Collect baseline/test/diff evidence with a harmless marker.",
+                            "Verify scope and safety constraints before any PoC.",
+                        ],
+                        do_not_do=[
+                            "Do not extract credentials or secrets.",
+                            "Do not use destructive payloads.",
+                            "Do not perform mass scanning.",
+                        ],
+                    )
+                )
+        return candidates
+
+    @staticmethod
+    def _validation_decision_from_verification(candidate: FindingCandidate, verification: dict) -> ValidationDecision:
+        score = int(verification.get("final_score", 0) or 0)
+        verdict = str(verification.get("verdict", "") or "").lower()
+        if verdict == "pass" and score >= 85:
+            decision = "confirmed"
+        elif verdict == "pass" and score >= 70:
+            decision = "likely"
+        elif verdict == "fail":
+            decision = "inconclusive"
+        else:
+            decision = "inconclusive"
+        poc_allowed = decision in {"confirmed", "likely"}
+        return ValidationDecision(
+            id=f"{candidate.id}-VALIDATION",
+            input_finding_id=candidate.id,
+            decision=decision,
+            confidence=max(0.0, min(score / 100.0, 1.0)),
+            risk=candidate.risk_guess,
+            poc_allowed=poc_allowed,
+            requires_human_approval=not poc_allowed,
+            reasoning_summary=str(verification.get("reason", "") or "Verifier output was converted into a handoff decision."),
+            exploitability_conditions=ExploitabilityConditions(
+                required_authentication="unknown",
+                required_role="unknown",
+                required_configuration="unknown",
+                required_user_interaction="unknown",
+                required_environment="authorized test environment",
+                required_version="unknown",
+                browser_or_client_condition="unknown",
+                network_condition="target must remain in scope",
+            ),
+            non_exploitability_conditions=[str(item) for item in verification.get("risks", []) or []],
+            missing_evidence=[str(item) for item in verification.get("next_actions", []) or []],
+            recommended_poc_plan=RecommendedPocPlan(
+                safe_poc_goal="Use a harmless marker to compare baseline and test behavior.",
+                minimal_test_steps=["Capture baseline", "Send one marker-based test", "Capture diff"],
+                suggested_payload_class=["harmless_marker"],
+            ),
+            safety_constraints=SafetyConstraints(
+                max_request_count=3,
+                rate_limit="manual single-request pace",
+                allowed_methods=["GET", "POST"],
+                disallowed_methods=["DELETE", "PUT", "PATCH"],
+                data_access_limit="Do not extract credentials, secrets, personal data, or bulk records.",
+                stop_conditions=[
+                    "Stop on sensitive information exposure.",
+                    "Stop on repeated unexpected 5xx responses.",
+                    "No destructive payloads.",
+                    "No credential extraction.",
+                    "No persistence.",
+                    "No mass scanning.",
+                ],
+            ),
+            expected_evidence_from_poc=[
+                "baseline_request",
+                "baseline_response_summary",
+                "test_request",
+                "test_response_summary",
+                "diff",
+                "status_code",
+                "headers",
+                "body_marker_location",
+                "auth_context",
+                "timestamp",
+                "tool_output",
+            ],
+            final_recommendation=FinalRecommendation(
+                poc_priority="medium" if poc_allowed else "low",
+                proceed=poc_allowed,
+                human_review_needed=not poc_allowed,
+                notes="Converted from SAGE verification output.",
+            ),
+        )
+
+    @staticmethod
+    def _poc_plan_from_decision(candidate: FindingCandidate, decision: ValidationDecision) -> PocPlan:
+        marker = f"SAGE_MARKER_{candidate.id}_SAFE"
+        target = candidate.target
+        separator = "&" if "?" in target else "?"
+        return PocPlan(
+            id=f"{candidate.id}-POC-PLAN",
+            finding_id=candidate.id,
+            based_on_validation=decision.id,
+            scope_status=candidate.scope_status,
+            approval_status="approved",
+            risk=decision.risk,
+            objective=decision.recommended_poc_plan.safe_poc_goal,
+            preconditions=PocPreconditions(
+                target=target,
+                environment="authorized test environment",
+                auth_context="unknown",
+                test_account=None,
+                required_role=None,
+                version=None,
+                feature_flag_or_config=None,
+            ),
+            baseline_request=f"GET {target} HTTP/1.1",
+            expected_baseline="Response should not contain the harmless marker.",
+            test_request=f"GET {target}{separator}sage_marker={marker} HTTP/1.1",
+            marker=marker,
+            evidence_to_collect=decision.expected_evidence_from_poc,
+            safety_guardrails=decision.safety_constraints.stop_conditions,
+            success_criteria=["Marker behavior differs in a way that supports the validated finding."],
+            failure_criteria=["No marker reflection or security-relevant behavior change is observed."],
+        )
+
+    @staticmethod
+    def _poc_result_from_existing_evidence(candidate: FindingCandidate, plan: PocPlan, evidence: EvidenceStore) -> PocResult:
+        evidence_refs = [str(item.get("evidence_id")) for item in evidence.to_list() if item.get("evidence_id")]
+        return PocResult(
+            id=f"{candidate.id}-POC-RESULT",
+            finding_id=candidate.id,
+            result="inconclusive",
+            confidence=0.0,
+            risk=plan.risk,
+            result_summary="No separate PoC runner was executed by the handoff MVP; plan and existing evidence were preserved.",
+            test_context=TestContext(
+                target=candidate.target,
+                environment="authorized test environment",
+                timestamp=utc_now_iso(),
+                auth_context="unknown",
+                test_account_role=None,
+                version=None,
+                tool_used="handoff_mvp",
+            ),
+            baseline_observation=BaselineObservation(request=plan.baseline_request, response_summary="not executed"),
+            test_observation=TestObservation(request=plan.test_request, response_summary="not executed", marker_location=None),
+            diff="not executed",
+            evidence_refs=evidence_refs,
+            impact_analysis=ImpactAnalysis(),
+            limitations=["PoC execution was not automated in this safe handoff MVP path."],
+            recommended_fix=["Validate input handling and output encoding for the affected surface."],
+            next_steps=["Run an approved harmless marker PoC if policy permits."],
+        )
+
+    @staticmethod
+    def _url_from_get_request(request_text: str, fallback: str) -> str:
+        parts = str(request_text or "").strip().split()
+        if len(parts) >= 2 and parts[0].upper() == "GET":
+            return parts[1]
+        return fallback
+
+    @staticmethod
+    def _write_poc_evidence_files(store: HandoffStore, finding_id: str, files: dict[str, str]) -> list[str]:
+        evidence_dir = store.get_finding_dir(finding_id) / "evidence"
+        refs: list[str] = []
+        for name, content in files.items():
+            path = evidence_dir / name
+            write_text(str(path), content)
+            refs.append(str(path))
+        return refs
+
+    def _execute_handoff_poc(
+        self,
+        candidate: FindingCandidate,
+        plan: PocPlan,
+        store: HandoffStore,
+        wargame_mode: bool,
+    ) -> PocResult:
+        baseline_url = self._url_from_get_request(plan.baseline_request, candidate.target)
+        test_url = self._url_from_get_request(plan.test_request, candidate.target)
+        manifest = load_tools_manifest()
+        baseline_step = {
+            "tool": "http_request",
+            "target": candidate.target,
+            "params": {"method": "GET", "url": baseline_url},
+            "time_based": True,
+        }
+        test_step = {
+            "tool": "http_request",
+            "target": candidate.target,
+            "params": {"method": "GET", "url": test_url},
+            "time_based": True,
+        }
+        baseline = self.runtime.execute(baseline_step, manifest)
+        test = self.runtime.execute(test_step, manifest)
+        baseline_stdout = str(baseline.get("stdout", "") or "")
+        test_stdout = str(test.get("stdout", "") or "")
+        diff = "\n".join(
+            difflib.unified_diff(
+                baseline_stdout.splitlines(),
+                test_stdout.splitlines(),
+                fromfile="baseline",
+                tofile="test",
+                lineterm="",
+            )
+        )
+        marker_seen = plan.marker in test_stdout
+        flag_seen = "flag{" in test_stdout.lower()
+        if marker_seen or (wargame_mode and flag_seen):
+            result_status = "confirmed"
+            confidence = max(candidate.confidence, 0.8)
+        elif int(test.get("exit_code", 1) or 1) != 0:
+            result_status = "blocked"
+            confidence = 0.0
+        else:
+            result_status = "not_reproduced"
+            confidence = 0.3
+        evidence_refs = self._write_poc_evidence_files(
+            store=store,
+            finding_id=candidate.id,
+            files={
+                "request_baseline.http": plan.baseline_request,
+                "response_baseline.txt": baseline_stdout,
+                "request_test.http": plan.test_request,
+                "response_test.txt": test_stdout,
+                "diff.txt": diff,
+            },
+        )
+        return PocResult(
+            id=f"{candidate.id}-POC-RESULT",
+            finding_id=candidate.id,
+            result=result_status,
+            confidence=confidence,
+            risk=plan.risk,
+            result_summary=(
+                "Wargame flag or marker was observed in scoped PoC output."
+                if result_status == "confirmed"
+                else "Scoped PoC request completed without confirming the expected marker or flag."
+            ),
+            test_context=TestContext(
+                target=candidate.target,
+                environment="authorized wargame environment" if wargame_mode else "authorized test environment",
+                timestamp=utc_now_iso(),
+                auth_context="unknown",
+                test_account_role=None,
+                version=None,
+                tool_used="http_request",
+            ),
+            baseline_observation=BaselineObservation(
+                request=plan.baseline_request,
+                response_summary=baseline_stdout[:1000] or "empty response",
+            ),
+            test_observation=TestObservation(
+                request=plan.test_request,
+                response_summary=test_stdout[:1000] or "empty response",
+                marker_location="body" if marker_seen or flag_seen else None,
+            ),
+            diff=diff or "no response diff",
+            evidence_refs=evidence_refs,
+            impact_analysis=ImpactAnalysis(
+                confidentiality="flag capture" if flag_seen else "unknown",
+                integrity="unknown",
+                availability="unknown",
+                required_privilege="unknown",
+                user_interaction="none",
+                attack_complexity="low" if result_status == "confirmed" else "unknown",
+            ),
+            limitations=[] if result_status == "confirmed" else ["Generic HTTP marker PoC may not match the validated exploit path."],
+            recommended_fix=["Fix the validated root cause and add regression coverage."],
+            next_steps=["Preserve baseline/test/diff evidence for report review."],
+        )
+
+    def _write_handoff_artifacts(
+        self,
+        target: str,
+        verification: dict,
+        handoff_dir: str | Path,
+        no_auto_poc: bool,
+        wargame_mode: bool = False,
+    ) -> list[dict]:
+        store = HandoffStore(root=Path(handoff_dir))
+        validator = HandoffValidator()
+        saved: list[dict] = []
+        for candidate in self._extract_handoff_candidates(target=target, store=store):
+            candidate_check = validator.check_candidate_for_validation(candidate)
+            if candidate_check.status == ValidationStatus.INVALID:
+                saved.append({"id": candidate.id, "status": candidate_check.status.value, "reason": candidate_check.reason})
+                continue
+            candidate_path = store.save_candidate(candidate)
+            decision = self._validation_decision_from_verification(candidate, verification)
+            validation_path = store.save_validation(decision)
+            gate = validator.check_poc_allowed(candidate, decision, wargame_mode=wargame_mode)
+            item = {
+                "id": candidate.id,
+                "candidate": str(candidate_path),
+                "validation": str(validation_path),
+                "poc_gate": gate.status.value,
+                "poc_gate_reason": gate.reason,
+                "warnings": gate.warnings,
+            }
+            if gate.allowed:
+                plan = self._poc_plan_from_decision(candidate, decision)
+                item["poc_plan"] = str(store.save_poc_plan(plan))
+                if not no_auto_poc:
+                    result = self._execute_handoff_poc(candidate, plan, store, wargame_mode=wargame_mode)
+                    item["poc_result"] = str(store.save_poc_result(result))
+            saved.append(item)
+        return saved
+
     def _verification_feedback_steps(
         self,
         target: str,
@@ -366,6 +980,10 @@ class SAGECoreOrchestrator:
         scope_allowlist: list[str] | None = None,
         scan_mode: str = "balanced",
         instruction: str = "",
+        handoff_enabled: bool = False,
+        handoff_dir: str | Path = Path("artifacts") / "handoff",
+        no_auto_poc: bool = False,
+        wargame_mode: bool = False,
     ) -> dict:
         log = get_logger(__name__)
         manifest = load_tools_manifest()
@@ -609,6 +1227,24 @@ class SAGECoreOrchestrator:
 
         report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
         report_html = build_html_report(target=target, kg=self.kg, evidence=self.evidence)
+        final_verification = VerificationJudge().evaluate(
+            target=target,
+            profile=self.profile,
+            report_md=report_md,
+            evidence=self.evidence,
+            kg=self.kg,
+        )
+        handoff_artifacts = (
+            self._write_handoff_artifacts(
+                target=target,
+                verification=final_verification,
+                handoff_dir=handoff_dir,
+                no_auto_poc=no_auto_poc,
+                wargame_mode=wargame_mode,
+            )
+            if handoff_enabled
+            else []
+        )
         md_path = out_dir / "report.md"
         html_path = out_dir / "report.html"
         runlog_path = out_dir / "runlog.json"
@@ -636,4 +1272,6 @@ class SAGECoreOrchestrator:
             "project_root": str(project_root),
             "output_dir": str(out_dir),
             "target_root": str(target_root),
+            "verification": final_verification,
+            "handoff_artifacts": handoff_artifacts,
         }

@@ -18,6 +18,85 @@ class VerificationJudge:
     llm: LLMClient | None = None
 
     @staticmethod
+    def _looks_like_static_repo_command(command: str) -> bool:
+        text = str(command or "").strip().lower()
+        if not text:
+            return False
+        first = text.split()[0]
+        return first in {"find", "sed", "cat", "ls", "rg", "grep", "head", "tail", "pwd"}
+
+    @staticmethod
+    def _has_dynamic_validation_evidence(evidence: EvidenceStore) -> bool:
+        for item in evidence.to_list():
+            step = item.get("step", {}) or {}
+            tool = str(step.get("tool", "")).strip()
+            if int(item.get("exit_code") or 0) != 0:
+                continue
+            stdout = str(item.get("stdout", "") or "")
+            observations = item.get("observations", []) or []
+            obs_types = {str(obs.get("type", "")).strip().lower() for obs in observations}
+            obs_values = " ".join(str(obs.get("value", "") or "") for obs in observations).lower()
+            stdout_lower = stdout.lower()
+
+            if tool in {"http_request", "form_submit", "browser_visit"}:
+                if obs_types.intersection({"vuln", "reflection", "auth_signal", "capability"}):
+                    return True
+                if any(token in stdout_lower for token in ("flag{", "uid=", "gid=", "body:", "padding", "oracle", "secret")):
+                    return True
+            if tool == "agent_shell":
+                command = str((step.get("params", {}) or {}).get("command", "") or "")
+                if VerificationJudge._looks_like_static_repo_command(command):
+                    continue
+                if any(token in stdout_lower for token in ("flag{", "uid=", "gid=", "secret", "password", "oracle", "token")):
+                    return True
+                if obs_types.intersection({"vuln", "capability"}):
+                    return True
+                if "http://" in stdout_lower or "https://" in stdout_lower:
+                    return True
+                if any(token in obs_values for token in ("flag", "secret", "token", "password", "oracle")):
+                    return True
+        return False
+
+    def _enforce_execution_requirement(
+        self,
+        result: dict[str, Any],
+        profile: str,
+        evidence: EvidenceStore,
+    ) -> dict[str, Any]:
+        normalized = dict(result or {})
+        if str(profile or "").strip().lower() != "exploit":
+            return normalized
+        if str(normalized.get("verdict", "")).strip().lower() != "pass":
+            return normalized
+        if self._has_dynamic_validation_evidence(evidence):
+            return normalized
+
+        normalized["verdict"] = "fail"
+        try:
+            normalized["final_score"] = min(int(normalized.get("final_score", 69)), 69)
+        except Exception:
+            normalized["final_score"] = 69
+        reason = str(normalized.get("reason", "") or "").strip()
+        normalized["reason"] = (
+            "Static analysis identified a plausible exploit path, but no successful live PoC execution evidence was recorded."
+            + (f" Previous verdict reason: {reason}" if reason else "")
+        )
+        risks = list(normalized.get("risks", []) or [])
+        if "Static evidence was not backed by successful live validation output" not in risks:
+            risks.append("Static evidence was not backed by successful live validation output")
+        normalized["risks"] = risks
+        next_actions = list(normalized.get("next_actions", []) or [])
+        required_actions = [
+            "Execute the PoC against the live target and capture stdout or HTTP response proof",
+            "Record the exact response body, token, secret, or flag returned by the successful exploit",
+        ]
+        for action in required_actions:
+            if action not in next_actions:
+                next_actions.append(action)
+        normalized["next_actions"] = next_actions
+        return normalized
+
+    @staticmethod
     def _role_configured(prefix: str) -> bool:
         keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC"]
         return any(f"{prefix}_{key}" in os.environ for key in keys)
@@ -135,7 +214,7 @@ class VerificationJudge:
 
     @staticmethod
     def _summary_llm_configured() -> bool:
-        return VerificationJudge._role_configured("SAGE_LLM")
+        return os.environ.get("SAGE_ENABLE_EVIDENCE_SUMMARY", "").strip().lower() in {"1", "true", "yes", "on"} and VerificationJudge._role_configured("SAGE_LLM")
 
     @staticmethod
     def _summarizer_json_contract() -> str:
@@ -301,6 +380,8 @@ class VerificationJudge:
         is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
+            "You validate the provided finding evidence; do not perform PoC execution. "
+            "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
             + self._verification_json_contract()
         )
         if is_mcp_audit:
@@ -347,6 +428,8 @@ class VerificationJudge:
         is_mcp_audit = self._is_mcp_audit(report_md=report_md, evidence=evidence)
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
+            "You validate the provided finding evidence; do not perform PoC execution. "
+            "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
             f"Stage={stage_name}. {stage_goal} "
             + self._verification_json_contract(extra_keys=["approved", "needs_poc", "poc_focus", "rationale"])
             + " approved must be a boolean. needs_poc must be a boolean. poc_focus must be a short string. rationale must be a short string."
@@ -427,10 +510,10 @@ class VerificationJudge:
                 if not self._is_valid_verification_result(llm_result):
                     raise LLMClientError("invalid verification schema from llm")
                 llm_result["judge_mode"] = "llm"
-                return llm_result
+                return self._enforce_execution_requirement(llm_result, profile=profile, evidence=evidence)
             except LLMClientError as exc:
                 baseline["llm_error"] = str(exc)
-                return baseline
+                return self._enforce_execution_requirement(baseline, profile=profile, evidence=evidence)
 
         stages: list[dict[str, Any]] = []
         last_success: dict[str, Any] | None = None
@@ -494,15 +577,15 @@ class VerificationJudge:
                 result["judge_mode"] = "llm_pipeline" if last_success else result.get("judge_mode", "heuristic")
                 result["verification_stages"] = stages
                 result["llm_error"] = str(exc)
-                return result
+                return self._enforce_execution_requirement(result, profile=profile, evidence=evidence)
 
         if last_success is None:
-            return baseline
+            return self._enforce_execution_requirement(baseline, profile=profile, evidence=evidence)
 
         result = dict(last_success)
         result["judge_mode"] = "llm_pipeline" if len(stages) > 1 else "llm"
         result["verification_stages"] = stages
-        return result
+        return self._enforce_execution_requirement(result, profile=profile, evidence=evidence)
 
     @staticmethod
     def write_outputs(target: str, result: dict[str, Any], project_root: Path) -> dict[str, str]:

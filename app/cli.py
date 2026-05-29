@@ -11,6 +11,7 @@ from sage.app.installer import install_all, check_all
 from sage.app.tui import run_tui
 from sage.llm.client import LLMClient, LLMClientError
 from sage.registry.loader import load_tools_manifest
+from sage.handoff.store import HandoffStore
 from sage.utils.logger import get_logger
 
 
@@ -71,6 +72,10 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     run_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     run_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
+    run_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
+    run_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
+    run_p.add_argument("--no-auto-poc", action="store_true", help="write PoC plan only; do not write automatic PoC result")
+    run_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
 
     verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
     verify_p.add_argument("target", help="target hostname, URL, or local repository path")
@@ -82,6 +87,10 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     verify_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     verify_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
+    verify_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
+    verify_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
+    verify_p.add_argument("--no-auto-poc", action="store_true", help="write PoC plan only; do not write automatic PoC result")
+    verify_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
 
     mcp_p = sub.add_parser("mcp-audit", help="run dedicated MCP audit workflow")
     mcp_p.add_argument("target", help="HTTP MCP endpoint target")
@@ -106,6 +115,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
     tui_p = sub.add_parser("tui", help="open local terminal dashboard")
     tui_p.add_argument("target", nargs="?", default="localhost", help="target to inspect artifacts")
+
+    handoff_p = sub.add_parser("handoff", help="inspect handoff artifacts")
+    handoff_sub = handoff_p.add_subparsers(dest="handoff_command", required=True)
+    handoff_list = handoff_sub.add_parser("list", help="list handoff finding ids")
+    handoff_list.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
+    handoff_show = handoff_sub.add_parser("show", help="show handoff markdown files for a finding")
+    handoff_show.add_argument("finding_id", help="finding id, e.g. SAGE-FINDING-0001")
+    handoff_show.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
     return parser
 
 
@@ -137,6 +154,10 @@ def main(argv: list[str] | None = None) -> int:
             scope_allowlist=args.scope,
             scan_mode=args.scan_mode,
             instruction=args.instruction,
+            handoff_enabled=args.handoff,
+            handoff_dir=args.handoff_dir,
+            no_auto_poc=args.no_auto_poc,
+            wargame_mode=args.wargame,
         )
         return 0
 
@@ -151,6 +172,10 @@ def main(argv: list[str] | None = None) -> int:
             scope_allowlist=args.scope,
             scan_mode=args.scan_mode,
             instruction=args.instruction,
+            handoff_enabled=args.handoff,
+            handoff_dir=args.handoff_dir,
+            no_auto_poc=args.no_auto_poc,
+            wargame_mode=args.wargame,
         )
         judge = VerificationJudge()
         verification = judge.evaluate(
@@ -299,6 +324,24 @@ def main(argv: list[str] | None = None) -> int:
         _warmup_local_llms()
         run_tui(target=args.target)
         return 0
+
+    if args.command == "handoff":
+        store = HandoffStore(root=args.handoff_dir)
+        if args.handoff_command == "list":
+            for path in store.list_handoffs():
+                print(path.name)
+            return 0
+        if args.handoff_command == "show":
+            finding_dir = store.root / args.finding_id
+            if not finding_dir.exists():
+                print(f"handoff not found: {args.finding_id}")
+                return 2
+            for name in ["01_candidate.md", "02_validation.md", "03_poc_plan.md", "04_poc_result.md"]:
+                path = finding_dir / name
+                if path.exists():
+                    print(f"\n===== {name} =====\n")
+                    print(path.read_text(encoding="utf-8"))
+            return 0
 
     return 1
 
