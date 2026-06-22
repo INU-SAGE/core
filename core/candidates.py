@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import re
+from typing import Any
+
+from sage.memory.evidence_store import EvidenceStore
+
+
+@dataclass
+class BugCandidate:
+    candidate_id: str
+    vuln_class: str
+    target: str
+    surface: str
+    parameter: str | None
+    summary: str
+    score: float
+    evidence_ids: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+    state: str = "discovered"
+    source: str = "evidence"
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["score"] = round(float(self.score), 4)
+        return payload
+
+
+@dataclass
+class CandidateQueue:
+    candidates: list[BugCandidate] = field(default_factory=list)
+
+    @staticmethod
+    def _request_surface(step: dict[str, Any], default_target: str) -> tuple[str, str | None]:
+        params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+        surface = str(params.get("url") or params.get("path") or step.get("target") or default_target)
+        parameter = None
+        for key in ("params", "data", "json"):
+            mapping = params.get(key)
+            if isinstance(mapping, dict) and mapping:
+                parameter = str(next(iter(mapping.keys())))
+                break
+        return surface, parameter
+
+    @staticmethod
+    def _class_from_text(text: str) -> str:
+        lowered = text.lower()
+        if "xss" in lowered or "reflection" in lowered:
+            return "XSS"
+        if "sqli" in lowered or "sql" in lowered:
+            return "SQLi"
+        if "lfi" in lowered or "file_read" in lowered or "/etc/passwd" in lowered:
+            return "LFI"
+        if "ssrf" in lowered:
+            return "SSRF"
+        if "idor" in lowered or "object identifier" in lowered:
+            return "IDOR"
+        if "csrf" in lowered:
+            return "CSRF"
+        if "rce" in lowered or "command" in lowered or "uid=" in lowered or "gid=" in lowered:
+            return "RCE"
+        if "secret" in lowered or "token" in lowered or "password" in lowered or "leak" in lowered:
+            return "InfoLeak"
+        if "auth" in lowered or "permission" in lowered or "role" in lowered:
+            return "AuthZ"
+        return "Other"
+
+    @staticmethod
+    def _score_signal(obs_type: str, value: str, confidence: float, tool: str, stdout: str) -> float:
+        score = confidence * 0.7
+        if obs_type == "vuln":
+            score += 0.25
+        if obs_type in {"reflection", "exposure", "api_finding", "risky_symbol"}:
+            score += 0.12
+        if tool in {"http_request", "form_submit", "browser_visit"}:
+            score += 0.08
+        if any(token in stdout.lower() for token in ("flag{", "uid=", "gid=", "root:x:0:0", "secret", "token")):
+            score += 0.18
+        return max(0.0, min(score, 1.0))
+
+    @staticmethod
+    def _route_id(surface: str) -> str:
+        normalized = re.sub(r"[^a-zA-Z0-9]+", "-", surface.strip().lower()).strip("-")
+        return normalized[:48] or "target"
+
+    @classmethod
+    def from_evidence(cls, target: str, evidence: EvidenceStore, limit: int | None = None) -> "CandidateQueue":
+        by_key: dict[tuple[str, str, str | None], BugCandidate] = {}
+        for item in evidence.to_list():
+            step = item.get("step", {}) or {}
+            tool = str(step.get("tool", "") or "")
+            stdout = str(item.get("stdout", "") or "")
+            evidence_id = str(item.get("evidence_id", "unknown"))
+            surface, parameter = cls._request_surface(step, target)
+            for obs in item.get("observations", []) or []:
+                obs_type = str(obs.get("type", "") or "")
+                value = str(obs.get("value", "") or "")
+                if obs_type not in {"vuln", "reflection", "exposure", "api_finding", "risky_symbol", "code_snippet", "symbol_match"}:
+                    continue
+                confidence = float(obs.get("confidence", 0.5) or 0.5)
+                vuln_class = cls._class_from_text(f"{obs_type} {value} {stdout[:500]}")
+                score = cls._score_signal(obs_type, value, confidence, tool, stdout)
+                key = (vuln_class, surface, parameter)
+                existing = by_key.get(key)
+                if existing is None:
+                    cid = f"cand-{len(by_key) + 1:04d}-{cls._route_id(surface)}"
+                    by_key[key] = BugCandidate(
+                        candidate_id=cid,
+                        vuln_class=vuln_class,
+                        target=target,
+                        surface=surface,
+                        parameter=parameter,
+                        summary=f"{vuln_class} candidate from {tool}: {value[:160] or obs_type}",
+                        score=score,
+                        evidence_ids=[evidence_id],
+                        missing=["runtime reproduction", "baseline/test diff"] if tool in {"repo_index", "symbol_search"} else [],
+                    )
+                    continue
+                existing.score = max(existing.score, score)
+                if evidence_id not in existing.evidence_ids:
+                    existing.evidence_ids.append(evidence_id)
+
+        ordered = sorted(by_key.values(), key=lambda item: item.score, reverse=True)
+        if limit is not None and limit >= 0:
+            ordered = ordered[:limit]
+        return cls(candidates=ordered)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "count": len(self.candidates),
+            "candidates": [candidate.to_dict() for candidate in self.candidates],
+        }
+
+    def top(self, limit: int) -> list[BugCandidate]:
+        return self.candidates[: max(0, limit)]

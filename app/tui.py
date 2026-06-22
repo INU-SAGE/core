@@ -9,6 +9,7 @@ import time
 import textwrap
 import threading
 import unicodedata
+from typing import Callable
 from urllib.parse import urlparse
 
 from sage.core.mcp_audit import MCPAuditRunner
@@ -910,6 +911,7 @@ def _run_scan(
     use_mcp_audit: bool = False,
     instruction: str = "",
     context_root: str = "",
+    dynamic_instruction_provider: Callable[[], str] | None = None,
 ) -> dict[str, str]:
     if target_kind == "file":
         return _write_local_file_artifacts(target)
@@ -971,6 +973,7 @@ def _run_scan(
             scope_allowlist=[],
             scan_mode="balanced",
             instruction=context_instruction,
+            dynamic_instruction_provider=dynamic_instruction_provider,
         )
         for item in context_orchestrator.evidence.to_list():
             orchestrator.evidence.items.append(item)
@@ -1001,6 +1004,7 @@ def _run_scan(
             else ""
         )
         + instruction,
+        dynamic_instruction_provider=dynamic_instruction_provider,
     )
     if target_kind == "web" and context_root and context_result is not None:
 
@@ -1134,6 +1138,13 @@ def run_tui(target: str = "") -> None:
                 state["chat_history"],
             )
 
+            def _live_instruction() -> str:
+                return _compose_operator_instruction(
+                    state["command_input"],
+                    state["description_input"],
+                    state["chat_history"],
+                )
+
             def _worker():
                 try:
                     previous_disable = logging.root.manager.disable
@@ -1145,6 +1156,7 @@ def run_tui(target: str = "") -> None:
                             use_mcp_audit=use_mcp_audit,
                             instruction=instruction,
                             context_root=normalized_context,
+                            dynamic_instruction_provider=_live_instruction,
                         )
                     finally:
                         logging.disable(previous_disable)

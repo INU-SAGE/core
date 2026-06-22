@@ -166,3 +166,61 @@ def test_llm_check_can_target_planner_role(monkeypatch, capsys):
     assert seen["prefix"] == "SAGE_PLANNER_LLM"
     assert payload["configured"]["role"] == "planner"
     assert payload["resolved"]["model"] == "gpt-5.1-codex-mini"
+
+
+def test_run_command_with_context_reads_context_before_web(monkeypatch, tmp_path):
+    context_file = tmp_path / "app.py"
+    context_file.write_text("FLAG_PATH='flag.txt'\n", encoding="utf-8")
+    calls: list[dict] = []
+
+    class _StubOrchestrator:
+        def __init__(self, profile: str):
+            self.profile = profile
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    rc = cli.main(
+        [
+            "run",
+            "http://example.com",
+            "--context",
+            str(context_file),
+            "--description",
+            "Dreamhack token challenge",
+            "--instruction",
+            "find flag",
+        ]
+    )
+
+    assert rc == 0
+    assert len(calls) == 2
+    assert calls[0]["target"] == str(context_file.resolve())
+    assert "priority source of truth" in calls[0]["instruction"]
+    assert calls[1]["target"] == "http://example.com"
+    assert "Problem description: Dreamhack token challenge" in calls[1]["instruction"]
+    assert "Local context priority" in calls[1]["instruction"]
+
+
+def test_wargame_and_poc_enable_handoff(monkeypatch, tmp_path):
+    calls: list[dict] = []
+
+    class _StubOrchestrator:
+        def __init__(self, profile: str):
+            pass
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    assert cli.main(["run", "http://example.com", "--wargame"]) == 0
+    assert calls[-1]["handoff_enabled"] is True
+    assert calls[-1]["wargame_mode"] is True
+
+    assert cli.main(["run", "http://example.com", "--poc"]) == 0
+    assert calls[-1]["handoff_enabled"] is True

@@ -42,3 +42,17 @@ class KnowledgeGraph:
 
     def to_dict(self) -> dict:
         return {"nodes": self.nodes, "edges": self.edges}
+
+    def summary(self) -> dict:
+        """Returns a summarized version of the graph for LLM context."""
+        high_signal_types = {"endpoint", "form", "vuln", "privesc_hint", "exposure", "credential", "api_finding", "parameter"}
+        important_nodes = []
+        for key, node in self.nodes.items():
+            if node.get("type") in high_signal_types or float(node.get("confidence", 0.0)) > 0.8:
+                important_nodes.append({
+                    "type": node.get("type"),
+                    "value": node.get("value"),
+                    "confidence": node.get("confidence")
+                })
+        important_nodes.sort(key=lambda x: x["confidence"], reverse=True)
+        return {"total_nodes": len(self.nodes), "top_findings": important_nodes[:50]}

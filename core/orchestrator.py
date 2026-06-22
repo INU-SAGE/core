@@ -4,12 +4,16 @@ from collections import deque
 from dataclasses import dataclass, field
 import difflib
 import json
+import os
 from pathlib import Path
 import re
+from typing import Callable
 from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
 from sage.core.planner import AdaptivePlannerSelfCorrection
+from sage.core.budget import CandidateCRSBudget
+from sage.core.candidates import CandidateQueue
 from sage.core.policy import SafetyApprovalGate
 from sage.core.scheduler import Scheduler
 from sage.core.scope_guard import ScopeGuard
@@ -44,9 +48,15 @@ from sage.handoff.models import (
 )
 from sage.handoff.store import HandoffStore
 from sage.handoff.validator import HandoffValidator, ValidationStatus
+from sage.handoff.step_schema import ExecutionStepPacket
 from sage.utils.io import read_text
 from sage.utils.io import write_text
 from sage.utils.logger import get_logger
+
+_KNOWN_VALUE_PATTERNS = (
+    re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
+    re.compile(r"(?i)\b(rand_key|password|secret|token|salt)\b.{0,80}"),
+)
 
 
 @dataclass
@@ -172,7 +182,7 @@ class SAGECoreOrchestrator:
 
     @staticmethod
     def _verification_driven_max_loops() -> int:
-        raw = str(__import__("os").environ.get("SAGE_VERIFY_DRIVEN_MAX_LOOPS", "2")).strip()
+        raw = str(os.environ.get("SAGE_VERIFY_DRIVEN_MAX_LOOPS", "2")).strip()
         try:
             return max(0, min(int(raw), 5))
         except Exception:
@@ -187,7 +197,7 @@ class SAGECoreOrchestrator:
             "SAGE_POC_LLM",
         )
         suffixes = ("BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC")
-        env = __import__("os").environ
+        env = os.environ
         return any(f"{prefix}_{suffix}" in env for prefix in prefixes for suffix in suffixes)
 
     @staticmethod
@@ -205,13 +215,9 @@ class SAGECoreOrchestrator:
     @staticmethod
     def _extract_known_values(evidence: EvidenceStore) -> list[str]:
         values: list[str] = []
-        patterns = [
-            re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
-            re.compile(r"(?i)\b(rand_key|password|secret|token|salt)\b.{0,80}"),
-        ]
         for item in evidence.to_list():
             stdout = str(item.get("stdout", "") or "")
-            for pattern in patterns:
+            for pattern in _KNOWN_VALUE_PATTERNS:
                 for match in pattern.findall(stdout):
                     text = match if isinstance(match, str) else " ".join(part for part in match if part)
                     text = str(text).strip()
@@ -250,9 +256,10 @@ class SAGECoreOrchestrator:
 
     @staticmethod
     def _exploit_phase(evidence: EvidenceStore) -> str:
-        has_repo = any((item.get("step", {}) or {}).get("tool") in {"repo_index", "symbol_search"} for item in evidence.to_list())
-        has_values = any(any(token in str(item.get("stdout", "")).lower() for token in ("password", "secret", "rand_key", "salt", "token")) for item in evidence.to_list())
-        has_poc_script = any("solve.py" in str((item.get("step", {}) or {}).get("params", {}).get("command", "")) for item in evidence.to_list())
+        items = evidence.to_list()
+        has_repo = any((item.get("step", {}) or {}).get("tool") in {"repo_index", "symbol_search"} for item in items)
+        has_values = any(any(token in str(item.get("stdout", "")).lower() for token in ("password", "secret", "rand_key", "salt", "token")) for item in items)
+        has_poc_script = any("solve.py" in str((item.get("step", {}) or {}).get("params", {}).get("command", "")) for item in items)
         has_dynamic = SAGECoreOrchestrator._has_dynamic_execution_evidence(evidence)
         if not has_repo:
             return "read_code"
@@ -873,6 +880,7 @@ class SAGECoreOrchestrator:
         pending_tools: set[str],
         scan_mode: str,
         force: bool,
+        operator_instruction: str = "",
     ) -> list[dict]:
         if not self._verification_llm_configured():
             return []
@@ -882,6 +890,8 @@ class SAGECoreOrchestrator:
             + "\n\nVERIFICATION_HANDOFF_JSON:\n"
             + json.dumps(handoff, ensure_ascii=True)
         )
+        if str(operator_instruction or "").strip():
+            instruction += "\n\nLive operator update:\n" + str(operator_instruction).strip()
         pseudo_step = {"tool": "verification_feedback", "target": target, "params": {}}
         pseudo_result = {
             "exit_code": 0,
@@ -984,11 +994,34 @@ class SAGECoreOrchestrator:
         handoff_dir: str | Path = Path("artifacts") / "handoff",
         no_auto_poc: bool = False,
         wargame_mode: bool = False,
+        max_candidates: int | None = None,
+        llm_budget_usd: float | None = None,
+        dynamic_instruction_provider: Callable[[], str] | None = None,
     ) -> dict:
         log = get_logger(__name__)
         manifest = load_tools_manifest()
         session = {"target": target, "profile": self.profile}
         log.info("session_start", extra=session)
+        budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
+        if hasattr(self.planner, "max_llm_steps"):
+            self.planner.max_llm_steps = min(int(getattr(self.planner, "max_llm_steps", budget.max_llm_calls)), budget.max_llm_calls)
+            if budget.max_llm_calls <= 0:
+                self.planner._llm_usable = False
+                self.planner._secondary_llm_usable = False
+
+        def _effective_instruction() -> str:
+            base = str(instruction or "").strip()
+            if dynamic_instruction_provider is None:
+                return base
+            try:
+                live = str(dynamic_instruction_provider() or "").strip()
+            except Exception:
+                return base
+            if not live or live == base:
+                return base
+            if not base:
+                return live
+            return f"{base}\n\nLive operator update:\n{live}"
 
         configured_scope = manifest.get("settings", {}).get("safety", {}).get("allowlist", [])
         final_scope = list(configured_scope) + list(scope_allowlist or [])
@@ -1080,6 +1113,13 @@ class SAGECoreOrchestrator:
                                     "tool": tool_name,
                                     "target": step.get("target"),
                                     "params": step.get("params", {}),
+                                    "execution_step": ExecutionStepPacket.from_step(
+                                        step_id=f"step-{len(run_logs) + 1:04d}",
+                                        step=gated_step,
+                                        actor="codex",
+                                        purpose=str(step.get("planner_rationale", "") or f"run {tool_name}"),
+                                        status="blocked",
+                                    ).to_dict(),
                                     "exit_code": 403,
                                     "reason": "policy_blocked",
                                     "rationale": rationale,
@@ -1116,6 +1156,13 @@ class SAGECoreOrchestrator:
                                 "tool": tool_name,
                                 "target": step.get("target"),
                                 "params": step.get("params", {}),
+                                "execution_step": ExecutionStepPacket.from_step(
+                                    step_id=f"step-{len(run_logs) + 1:04d}",
+                                    step=step,
+                                    actor="codex",
+                                    purpose=str(step.get("planner_rationale", "") or f"run {tool_name}"),
+                                    status="completed" if int(result.get("exit_code", 1)) == 0 else "failed",
+                                ).to_dict(),
                                 "runner": result.get("runner"),
                                 "exit_code": result.get("exit_code"),
                                 "observations": len(observations),
@@ -1143,7 +1190,7 @@ class SAGECoreOrchestrator:
                             completed_tools=completed_tools,
                             pending_tools=pending_tools,
                             scan_mode=scan_mode,
-                            instruction=instruction,
+                            instruction=_effective_instruction(),
                             force=force,
                             kg=self.kg,
                         )
@@ -1176,6 +1223,22 @@ class SAGECoreOrchestrator:
                     )
 
             report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
+            candidate_queue = CandidateQueue.from_evidence(
+                target=target,
+                evidence=self.evidence,
+                limit=budget.max_candidates,
+            )
+            write_text(
+                str(out_dir / "candidates.json"),
+                json.dumps(
+                    {
+                        "mode": "candidate_driven_crs",
+                        "budget": budget.to_dict(),
+                        **candidate_queue.to_dict(),
+                    },
+                    ensure_ascii=True,
+                ),
+            )
             verification = VerificationJudge().evaluate(
                 target=target,
                 profile=self.profile,
@@ -1193,6 +1256,7 @@ class SAGECoreOrchestrator:
                 pending_tools=pending_tools,
                 scan_mode=scan_mode,
                 force=force,
+                operator_instruction=_effective_instruction(),
             )
             followup_steps = self.scheduler.schedule(followup_steps, profile=self.profile)
             appended = 0
@@ -1227,6 +1291,23 @@ class SAGECoreOrchestrator:
 
         report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
         report_html = build_html_report(target=target, kg=self.kg, evidence=self.evidence)
+        candidate_queue = CandidateQueue.from_evidence(
+            target=target,
+            evidence=self.evidence,
+            limit=budget.max_candidates,
+        )
+        candidates_path = out_dir / "candidates.json"
+        write_text(
+            str(candidates_path),
+            json.dumps(
+                {
+                    "mode": "candidate_driven_crs",
+                    "budget": budget.to_dict(),
+                    **candidate_queue.to_dict(),
+                },
+                ensure_ascii=True,
+            ),
+        )
         final_verification = VerificationJudge().evaluate(
             target=target,
             profile=self.profile,
@@ -1257,7 +1338,7 @@ class SAGECoreOrchestrator:
         self._sync_latest_dir(
             target_root=target_root,
             out_dir=out_dir,
-            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json"],
+            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json"],
         )
         log.info("report_ready", extra={"markdown": str(md_path), "html": str(html_path), "bytes": len(report_md)})
         return {
@@ -1269,6 +1350,8 @@ class SAGECoreOrchestrator:
             "runlog_path": str(runlog_path),
             "runlog_summary_path": str(runlog_summary_path),
             "snapshot_path": str(snapshot_path),
+            "candidates_path": str(candidates_path),
+            "candidate_count": len(candidate_queue.candidates),
             "project_root": str(project_root),
             "output_dir": str(out_dir),
             "target_root": str(target_root),

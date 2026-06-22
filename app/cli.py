@@ -12,6 +12,7 @@ from sage.app.tui import run_tui
 from sage.llm.client import LLMClient, LLMClientError
 from sage.registry.loader import load_tools_manifest
 from sage.handoff.store import HandoffStore
+from sage.targets import detect_target_spec
 from sage.utils.logger import get_logger
 
 
@@ -59,6 +60,51 @@ def _warmup_local_llms() -> None:
             continue
 
 
+def _compose_cli_instruction(instruction: str = "", description: str = "", context: str = "", wargame: bool = False) -> str:
+    parts: list[str] = []
+    if instruction.strip():
+        parts.append(f"Primary objective: {instruction.strip()}")
+    if description.strip():
+        parts.append(f"Problem description: {description.strip()}")
+    if context.strip():
+        parts.append(
+            "Local context priority: inspect the provided file/repository first, derive concrete hypotheses from code, "
+            "then validate against the web target with executable evidence."
+        )
+    if wargame:
+        parts.append(
+            "Wargame mode: prioritize the shortest valid exploit chain, flag, flag.txt, credentials, secrets, and proof-bearing output."
+        )
+    return "\n".join(parts)
+
+
+def _run_context_first(
+    orchestrator: SAGECoreOrchestrator,
+    context: str,
+    web_target: str,
+    instruction: str,
+) -> None:
+    context_spec = detect_target_spec(context)
+    if context_spec.kind not in {"file", "repo"}:
+        raise RuntimeError(f"context must be a local file or repository path: {context}")
+    context_instruction = (
+        f"Use this local context before web reconnaissance for target {web_target}. "
+        "If this is a file, treat it as the priority source of truth. "
+        f"{instruction}".strip()
+    )
+    orchestrator.run(
+        target=context_spec.normalized,
+        force=False,
+        resume=False,
+        scenario="repo_audit",
+        scope_allowlist=[],
+        scan_mode="balanced",
+        instruction=context_instruction,
+        max_candidates=None,
+        llm_budget_usd=None,
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sage", description="SAGE security orchestrator (scaffold)")
     sub = parser.add_subparsers(dest="command", required=False)
@@ -68,14 +114,19 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--profile", default="safe", choices=["safe", "normal", "exploit"], help="policy profile")
     run_p.add_argument("--scan-mode", default="balanced", choices=["quick", "balanced", "deep"], help="scan depth mode")
     run_p.add_argument("--instruction", default="", help="operator instruction to steer adaptive planning")
+    run_p.add_argument("--description", default="", help="problem or website description to include in planning context")
+    run_p.add_argument("--context", default="", help="local file or repository to inspect before the web target")
     run_p.add_argument("--force", action="store_true", help="allow destructive/high-risk steps")
     run_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     run_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     run_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
     run_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
+    run_p.add_argument("--poc", action="store_true", help="write handoff packets and execute gated PoC steps")
     run_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
     run_p.add_argument("--no-auto-poc", action="store_true", help="write PoC plan only; do not write automatic PoC result")
     run_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
+    run_p.add_argument("--max-candidates", type=int, default=None, help="maximum candidates to keep for CRS triage")
+    run_p.add_argument("--llm-budget-usd", type=float, default=None, help="soft LLM budget annotation for this run")
 
     verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
     verify_p.add_argument("target", help="target hostname, URL, or local repository path")
@@ -83,14 +134,19 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--min-score", type=int, default=70, help="minimum score threshold")
     verify_p.add_argument("--scan-mode", default="balanced", choices=["quick", "balanced", "deep"], help="scan depth mode")
     verify_p.add_argument("--instruction", default="", help="operator instruction to steer adaptive planning")
+    verify_p.add_argument("--description", default="", help="problem or website description to include in planning context")
+    verify_p.add_argument("--context", default="", help="local file or repository to inspect before the web target")
     verify_p.add_argument("--force", action="store_true", help="allow destructive/high-risk steps")
     verify_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     verify_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     verify_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
     verify_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
+    verify_p.add_argument("--poc", action="store_true", help="write handoff packets and execute gated PoC steps")
     verify_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
     verify_p.add_argument("--no-auto-poc", action="store_true", help="write PoC plan only; do not write automatic PoC result")
     verify_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
+    verify_p.add_argument("--max-candidates", type=int, default=None, help="maximum candidates to keep for CRS triage")
+    verify_p.add_argument("--llm-budget-usd", type=float, default=None, help="soft LLM budget annotation for this run")
 
     mcp_p = sub.add_parser("mcp-audit", help="run dedicated MCP audit workflow")
     mcp_p.add_argument("target", help="HTTP MCP endpoint target")
@@ -146,6 +202,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         orch = SAGECoreOrchestrator(profile=args.profile)
         log.info("starting session", extra={"target": args.target, "profile": args.profile})
+        composed_instruction = _compose_cli_instruction(
+            instruction=args.instruction,
+            description=args.description,
+            context=args.context,
+            wargame=args.wargame,
+        )
+        if args.context:
+            _run_context_first(orch, context=args.context, web_target=args.target, instruction=composed_instruction)
         orch.run(
             target=args.target,
             force=args.force,
@@ -153,17 +217,27 @@ def main(argv: list[str] | None = None) -> int:
             scenario=args.scenario,
             scope_allowlist=args.scope,
             scan_mode=args.scan_mode,
-            instruction=args.instruction,
-            handoff_enabled=args.handoff,
+            instruction=composed_instruction,
+            handoff_enabled=args.handoff or args.poc or args.wargame,
             handoff_dir=args.handoff_dir,
             no_auto_poc=args.no_auto_poc,
             wargame_mode=args.wargame,
+            max_candidates=args.max_candidates,
+            llm_budget_usd=args.llm_budget_usd,
         )
         return 0
 
     if args.command == "verify":
         orch = SAGECoreOrchestrator(profile=args.profile)
         log.info("starting verification session", extra={"target": args.target, "profile": args.profile})
+        composed_instruction = _compose_cli_instruction(
+            instruction=args.instruction,
+            description=args.description,
+            context=args.context,
+            wargame=args.wargame,
+        )
+        if args.context:
+            _run_context_first(orch, context=args.context, web_target=args.target, instruction=composed_instruction)
         run_result = orch.run(
             target=args.target,
             force=args.force,
@@ -171,11 +245,13 @@ def main(argv: list[str] | None = None) -> int:
             scenario=args.scenario,
             scope_allowlist=args.scope,
             scan_mode=args.scan_mode,
-            instruction=args.instruction,
-            handoff_enabled=args.handoff,
+            instruction=composed_instruction,
+            handoff_enabled=args.handoff or args.poc or args.wargame,
             handoff_dir=args.handoff_dir,
             no_auto_poc=args.no_auto_poc,
             wargame_mode=args.wargame,
+            max_candidates=args.max_candidates,
+            llm_budget_usd=args.llm_budget_usd,
         )
         judge = VerificationJudge()
         verification = judge.evaluate(

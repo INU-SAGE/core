@@ -67,7 +67,8 @@ class CodeRunner:
                     "confidence": 0.72,
                 }
             )
-        for symbol in self.searcher.top_risky_symbols(index=index, limit=10):
+        risky_symbols = self.searcher.top_risky_symbols(index=index, limit=10)
+        for symbol in risky_symbols:
             observations.append(
                 {
                     "type": "risky_symbol",
@@ -91,7 +92,7 @@ class CodeRunner:
                     "line": item.get("line"),
                     "risk_score": item.get("risk_score", 0),
                 }
-                for item in self.searcher.top_risky_symbols(index=index, limit=5)
+                for item in risky_symbols[:5]
             ],
         }
         return {

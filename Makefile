@@ -1,7 +1,7 @@
 .PHONY: test release-check docker-build docker-run-help
 
 test:
-	pytest -q
+	python3 -m pytest -q
 
 release-check:
 	./scripts/release_check.sh

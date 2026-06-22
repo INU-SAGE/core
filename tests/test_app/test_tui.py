@@ -459,6 +459,54 @@ def test_run_scan_passes_instruction_to_orchestrator(monkeypatch):
     assert captured[0]["instruction"] == "probe /sqli first"
 
 
+def test_run_scan_passes_dynamic_instruction_provider(monkeypatch):
+    captured = []
+
+    class _FakeOrchestrator:
+        def __init__(self, profile="safe"):
+            self.profile = profile
+            self.evidence = EvidenceStore()
+            self.kg = KnowledgeGraph()
+
+        def run(self, **kwargs):
+            captured.append(kwargs)
+            provider = kwargs.get("dynamic_instruction_provider")
+            assert provider is not None
+            assert provider() == "live operator note"
+            return {
+                "report_md": "",
+                "report_html": "",
+                "output_dir": ".",
+                "target_root": ".",
+                "report_md_path": "",
+                "report_html_path": "",
+                "runlog_path": "",
+                "snapshot_path": "",
+            }
+
+    class _FakeJudge:
+        def evaluate(self, **kwargs):
+            return {}
+
+        @staticmethod
+        def write_outputs_to_dir(**kwargs):
+            return {"json": "", "markdown": ""}
+
+    monkeypatch.setattr("sage.app.tui.SAGECoreOrchestrator", _FakeOrchestrator)
+    monkeypatch.setattr("sage.app.tui.VerificationJudge", _FakeJudge)
+    monkeypatch.setattr("sage.app.tui.write_text", lambda *args, **kwargs: None)
+    monkeypatch.setattr("sage.app.tui.read_text", lambda *args, **kwargs: "")
+
+    _run_scan(
+        "http://example.com",
+        target_kind="web",
+        instruction="initial",
+        dynamic_instruction_provider=lambda: "live operator note",
+    )
+
+    assert captured
+
+
 def test_run_scan_with_context_repo_runs_both_targets(monkeypatch, tmp_path: Path):
     captured = []
     repo = tmp_path / "repo"

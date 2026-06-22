@@ -26,6 +26,7 @@ class ExecutionRuntime:
     cache_enabled: bool = True
     cache_ttl_sec: int = 3600
     cache_schema_version: int = 3
+    _cache: dict | None = field(default=None, init=False, repr=False)
 
     @staticmethod
     def _project_root() -> Path:
@@ -35,15 +36,20 @@ class ExecutionRuntime:
         return self._project_root() / ".sage_cache" / "results.json"
 
     def _load_cache(self) -> dict:
+        if self._cache is not None:
+            return self._cache
         path = self._cache_path()
         if not path.exists():
-            return {}
+            self._cache = {}
+            return self._cache
         try:
-            return json.loads(read_text(str(path)))
+            self._cache = json.loads(read_text(str(path)))
         except Exception:
-            return {}
+            self._cache = {}
+        return self._cache
 
     def _save_cache(self, cache: dict) -> None:
+        self._cache = cache
         write_text(str(self._cache_path()), json.dumps(cache, ensure_ascii=True))
 
     def _cache_key(self, step: dict, tool: dict) -> str:

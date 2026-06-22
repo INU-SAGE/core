@@ -2,7 +2,7 @@
 set -eu
 
 echo "[1/4] Running test suite"
-pytest -q
+python3 -m pytest -q
 
 echo "[2/4] Verifying Python import layout"
 python3 -c "import sage.core.verifier, sage.app.cli; print('import-ok')"

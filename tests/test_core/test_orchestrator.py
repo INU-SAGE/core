@@ -1,3 +1,5 @@
+import json
+
 from sage.core.mcp_audit import MCPAuditRunner
 from sage.core.orchestrator import SAGECoreOrchestrator
 
@@ -199,3 +201,117 @@ def test_verification_followup_instruction_includes_structured_handoff():
     assert handoff["phase"] in {"extract_values", "build_payload", "execute_poc", "validate_response"}
     assert any("secret" in item.lower() for item in handoff["known_values"])
     assert steps == []
+
+
+def test_orchestrator_writes_candidate_driven_crs_candidates(monkeypatch, tmp_path):
+    monkeypatch.setattr("sage.core.orchestrator.load_tools_manifest", lambda: {"tools": {"http_request": {"outputs": [], "policy": {}}}, "settings": {"safety": {"allowlist": [], "max_concurrency": 1}}})
+    monkeypatch.setattr(SAGECoreOrchestrator, "_target_root_dir", classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "target"))
+
+    class _StubPlanner:
+        _retry_count = {}
+
+        def bootstrap_plan(self, **kwargs):
+            return [{"tool": "http_request", "target": kwargs["target"], "params": {"url": kwargs["target"] + "/search", "params": {"q": "x"}}}]
+
+        def ingest_result(self, step, result):
+            return list(result.get("observations", []))
+
+        def self_correct(self, *args, **kwargs):
+            return []
+
+    class _StubRuntime:
+        def execute(self, step, manifest):
+            return {
+                "runner": "builtin",
+                "exit_code": 0,
+                "stdout": "reflected marker",
+                "stderr": "",
+                "observations": [{"type": "reflection", "value": "q=<marker>", "confidence": 0.82}],
+            }
+
+    class _StubJudge:
+        def evaluate(self, **kwargs):
+            return {"verdict": "pass", "final_score": 75, "reason": "ok", "next_actions": []}
+
+    monkeypatch.setattr("sage.core.orchestrator.VerificationJudge", _StubJudge)
+
+    orchestrator = SAGECoreOrchestrator(planner=_StubPlanner(), runtime=_StubRuntime())
+    result = orchestrator.run(target="http://example.com", max_candidates=1, llm_budget_usd=0.1)
+
+    payload = json.loads((tmp_path / "artifacts" / "target" / "latest" / "candidates.json").read_text(encoding="utf-8"))
+    assert result["candidate_count"] == 1
+    assert payload["mode"] == "candidate_driven_crs"
+    assert payload["budget"]["llm_budget_usd"] == 0.1
+    assert payload["candidates"][0]["vuln_class"] == "XSS"
+    runlog = json.loads((tmp_path / "artifacts" / "target" / "latest" / "runlog.json").read_text(encoding="utf-8"))
+    assert runlog[0]["execution_step"]["tool"] == "http_request"
+    assert runlog[0]["execution_step"]["status"] == "completed"
+
+
+def test_orchestrator_applies_llm_call_budget_to_planner(monkeypatch, tmp_path):
+    monkeypatch.setenv("SAGE_MAX_LLM_CALLS", "0")
+    monkeypatch.setattr("sage.core.orchestrator.load_tools_manifest", lambda: {"tools": {}, "settings": {"safety": {"allowlist": [], "max_concurrency": 1}}})
+    monkeypatch.setattr(SAGECoreOrchestrator, "_target_root_dir", classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "target"))
+
+    class _StubPlanner:
+        max_llm_steps = 7
+        _llm_usable = True
+        _secondary_llm_usable = True
+        _retry_count = {}
+
+        def bootstrap_plan(self, **kwargs):
+            return []
+
+    class _StubJudge:
+        def evaluate(self, **kwargs):
+            return {"verdict": "pass", "final_score": 75, "reason": "ok", "next_actions": []}
+
+    planner = _StubPlanner()
+    monkeypatch.setattr("sage.core.orchestrator.VerificationJudge", _StubJudge)
+
+    SAGECoreOrchestrator(planner=planner).run(target="http://example.com")
+
+    assert planner.max_llm_steps == 0
+    assert planner._llm_usable is False
+    assert planner._secondary_llm_usable is False
+
+
+def test_orchestrator_uses_dynamic_instruction_for_followups(monkeypatch, tmp_path):
+    monkeypatch.setattr("sage.core.orchestrator.load_tools_manifest", lambda: {"tools": {"httpx": {"outputs": [], "policy": {}}}, "settings": {"safety": {"allowlist": [], "max_concurrency": 1}}})
+    monkeypatch.setattr(SAGECoreOrchestrator, "_target_root_dir", classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "target"))
+    seen: list[str] = []
+
+    class _StubPlanner:
+        _retry_count = {}
+
+        def bootstrap_plan(self, **kwargs):
+            return [{"tool": "httpx", "target": kwargs["target"], "params": {}}]
+
+        def ingest_result(self, step, result):
+            return []
+
+        def self_correct(self, step, result, **kwargs):
+            seen.append(kwargs.get("instruction", ""))
+            return []
+
+    class _StubRuntime:
+        def execute(self, step, manifest):
+            return {"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": "", "observations": []}
+
+    class _StubJudge:
+        def evaluate(self, **kwargs):
+            return {"verdict": "pass", "final_score": 75, "reason": "ok", "next_actions": []}
+
+    monkeypatch.setattr("sage.core.orchestrator.VerificationJudge", _StubJudge)
+
+    orchestrator = SAGECoreOrchestrator(planner=_StubPlanner(), runtime=_StubRuntime())
+    orchestrator.run(
+        target="http://example.com",
+        instruction="initial objective",
+        dynamic_instruction_provider=lambda: "operator says check flag.txt",
+    )
+
+    assert seen
+    assert "initial objective" in seen[0]
+    assert "Live operator update" in seen[0]
+    assert "flag.txt" in seen[0]

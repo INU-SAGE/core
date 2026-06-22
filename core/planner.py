@@ -1122,6 +1122,24 @@ class AdaptivePlannerSelfCorrection:
         kg: Any | None = None,
     ) -> list[dict]:
         target_spec = detect_target_spec(target)
+        if target_spec.kind == "file":
+            file_target = Path(target_spec.normalized)
+            repo_target = str(file_target.parent.resolve())
+            file_command = f"printf '===== PRIORITY FILE: %s =====\\n' {shlex.quote(str(file_target))}; sed -n '1,240p' {shlex.quote(str(file_target))}"
+            plan = [
+                {
+                    "tool": "agent_shell",
+                    "target": repo_target,
+                    "params": {"command": file_command, "workdir": repo_target},
+                    "time_based": True,
+                    "planner_source": "bootstrap",
+                    "planner_rationale": "read the operator-provided file before any web or repository reconnaissance",
+                },
+                {"tool": "repo_index", "target": repo_target, "params": {}, "time_based": True},
+            ]
+            for query in self._repo_seed_queries():
+                plan.append({"tool": "symbol_search", "target": repo_target, "params": {"query": query}, "time_based": True})
+            return plan
         if target_spec.kind == "repo":
             repo_target = target_spec.normalized
             scenario_key = (scenario or "default").strip().lower()

@@ -5,9 +5,14 @@ import inspect
 import os
 import subprocess
 from pathlib import Path
+from dataclasses import dataclass, field
 from string import Formatter
 
+
+@dataclass
 class LocalRunner:
+    _parser_cache: dict[str, tuple[object, int]] = field(default_factory=dict)
+
     @staticmethod
     def _decode_output(value) -> str:
         if value is None:
@@ -33,13 +38,18 @@ class LocalRunner:
             rendered.append(arg.format(**context))
         return rendered
 
-    @staticmethod
-    def _load_parser(parser_path: str):
+    def _load_parser(self, parser_path: str):
+        cached = self._parser_cache.get(parser_path)
+        if cached is not None:
+            return cached
         try:
             module = importlib.import_module(f"sage.{parser_path}")
         except ModuleNotFoundError:
             module = importlib.import_module(parser_path)
-        return getattr(module, "parse")
+        parser = getattr(module, "parse")
+        arity = len(inspect.signature(parser).parameters)
+        self._parser_cache[parser_path] = (parser, arity)
+        return parser, arity
 
     def _resolve_command(self, command: str) -> str:
         bin_path = self._bin_dir() / command
@@ -103,9 +113,8 @@ class LocalRunner:
             return {"observations": [], "stdout": stdout, "stderr": stderr, "exit_code": exit_code, "runner": "local"}
 
         try:
-            parser = self._load_parser(parser_path)
-            parser_params = inspect.signature(parser).parameters
-            if len(parser_params) >= 3:
+            parser, parser_arity = self._load_parser(parser_path)
+            if parser_arity >= 3:
                 parsed = parser(stdout, stderr, step) or {}
             else:
                 parsed = parser(stdout, stderr) or {}
