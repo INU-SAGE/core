@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import json
 from pathlib import Path
+import re
 
 from sage.codeintel.indexer import RepositoryIndexer
 from sage.codeintel.retriever import CodeSnippetRetriever
@@ -67,6 +69,7 @@ class CodeRunner:
                     "confidence": 0.72,
                 }
             )
+        observations.extend(self._source_hints(root=str(Path(root).resolve()), index=index))
         risky_symbols = self.searcher.top_risky_symbols(index=index, limit=10)
         for symbol in risky_symbols:
             observations.append(
@@ -102,6 +105,126 @@ class CodeRunner:
             "exit_code": 0,
             "runner": "builtin_code",
         }
+
+    def _source_hints(self, root: str, index: dict) -> list[dict]:
+        repo_root = Path(root).expanduser().resolve()
+        hints: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+
+        def add(obs_type: str, value: str, confidence: float = 0.84) -> None:
+            text = str(value or "").strip()
+            if not text:
+                return
+            key = (obs_type, text)
+            if key in seen:
+                return
+            seen.add(key)
+            hints.append({"type": obs_type, "value": text, "confidence": confidence})
+
+        source_files = {str(item.get("path", "") or "") for item in index.get("files", [])}
+        for path in sorted(repo_root.rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                rel_path = path.relative_to(repo_root).as_posix()
+            except ValueError:
+                continue
+            if any(part in {".git", "__pycache__", ".venv", "venv", "node_modules", "artifacts"} for part in path.relative_to(repo_root).parts[:-1]):
+                continue
+            if path.suffix.lower() not in {".php", ".json", ".conf", ".htaccess", ".ini", ".env"} and path.name != ".htaccess" and rel_path not in source_files:
+                continue
+            full_path = (repo_root / rel_path).resolve()
+            try:
+                full_path.relative_to(repo_root)
+            except ValueError:
+                continue
+            if not full_path.is_file() or full_path.stat().st_size > 256_000:
+                continue
+            try:
+                text = full_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            lowered = text.lower()
+            path_lower = rel_path.lower()
+
+            if "dav on" in lowered:
+                dav_path = self._nearest_directory_from_apache_conf(text, default="/")
+                add("source_hint", f"webdav_enabled:{dav_path}", 0.92)
+            if "allowoverride all" in lowered and "require all granted" in lowered:
+                add("source_hint", f"web_directory_all_granted:{rel_path}", 0.78)
+            if "session_start" in lowered and "$_session" in lowered:
+                add("source_hint", f"php_session_usage:{rel_path}", 0.82)
+            if "http_response_code(403)" in lowered:
+                add("source_hint", f"access_control_403:{rel_path}", 0.84)
+            if "file_get_contents('/flag')" in lowered or 'file_get_contents("/flag")' in lowered:
+                add("source_hint", f"flag_file_read:{rel_path}:/flag", 0.94)
+
+            for match in re.finditer(r"['\"](/?[A-Za-z0-9_.\-/]+\.php)['\"]", text):
+                value = match.group(1)
+                add("endpoint", value if value.startswith("/") else f"/{value}", 0.76)
+            for match in re.finditer(r"['\"](/?flag(?:\.[A-Za-z0-9]+)?)['\"]", text, re.IGNORECASE):
+                value = match.group(1)
+                add("endpoint", value if value.startswith("/") else f"/{value}", 0.8)
+
+            if path_lower.endswith(".json"):
+                self._json_credential_hints(text=text, rel_path=rel_path, add=add)
+
+        return hints
+
+    @staticmethod
+    def _nearest_directory_from_apache_conf(text: str, default: str = "/") -> str:
+        matches = list(re.finditer(r"<Directory\s+([^>]+)>", text, flags=re.IGNORECASE))
+        if not matches:
+            return default
+        raw = matches[-1].group(1).strip().strip('"').strip("'")
+        marker = "/var/www/html"
+        if marker in raw:
+            suffix = raw.split(marker, 1)[1].strip()
+            return suffix.rstrip("/") + "/" if suffix else "/"
+        return default
+
+    @staticmethod
+    def _json_credential_hints(text: str, rel_path: str, add) -> None:
+        try:
+            payload = json.loads(text)
+        except Exception:
+            return
+        if not isinstance(payload, dict):
+            return
+        user_id = payload.get("id") or payload.get("username") or payload.get("user")
+        password_value = payload.get("password") or payload.get("pass")
+        if user_id:
+            add("credential", f"user_id:{user_id}@{rel_path}", 0.86)
+        if isinstance(user_id, str) and isinstance(password_value, str):
+            if re.fullmatch(r"[0-9a-fA-F]{64}", password_value):
+                add("credential", f"sha256:{user_id}:{password_value}@{rel_path}", 0.9)
+                plain = CodeRunner._crack_common_sha256(password_value)
+                if plain:
+                    add("credential", f"plaintext:{user_id}:{plain}@{rel_path}", 0.96)
+            elif password_value:
+                add("credential", f"plaintext:{user_id}:{password_value}@{rel_path}", 0.9)
+
+    @staticmethod
+    def _crack_common_sha256(digest: str) -> str:
+        candidates = [
+            "admin",
+            "guest",
+            "test",
+            "user",
+            "password",
+            "1234",
+            "12345",
+            "123456",
+            "12345678",
+            "qwerty",
+            "dreamhack",
+            "secret",
+        ]
+        lowered = digest.lower()
+        for candidate in candidates:
+            if hashlib.sha256(candidate.encode("utf-8")).hexdigest() == lowered:
+                return candidate
+        return ""
 
     def _run_symbol_search(self, root: str, params: dict) -> dict:
         query = str(params.get("query", "")).strip()

@@ -83,7 +83,7 @@ def _run_context_first(
     context: str,
     web_target: str,
     instruction: str,
-) -> None:
+) -> dict:
     context_spec = detect_target_spec(context)
     if context_spec.kind not in {"file", "repo"}:
         raise RuntimeError(f"context must be a local file or repository path: {context}")
@@ -92,7 +92,7 @@ def _run_context_first(
         "If this is a file, treat it as the priority source of truth. "
         f"{instruction}".strip()
     )
-    orchestrator.run(
+    return orchestrator.run(
         target=context_spec.normalized,
         force=False,
         resume=False,
@@ -102,6 +102,33 @@ def _run_context_first(
         instruction=context_instruction,
         max_candidates=None,
         llm_budget_usd=None,
+    )
+
+
+def _context_hypothesis_instruction(orchestrator: SAGECoreOrchestrator) -> str:
+    try:
+        findings = list((orchestrator.kg.summary() or {}).get("top_findings", []) or [])
+    except Exception:
+        findings = []
+    if not findings:
+        return ""
+    selected: list[str] = []
+    for item in findings:
+        item_type = str(item.get("type", "") or "")
+        item_value = str(item.get("value", "") or "")
+        if item_type not in {"source_hint", "credential", "endpoint", "parameter", "form", "vuln", "capability"}:
+            continue
+        if not item_value:
+            continue
+        selected.append(f"{item_type}={item_value}")
+        if len(selected) >= 12:
+            break
+    if not selected:
+        return ""
+    return (
+        "Context-derived hypotheses from local source: "
+        + "; ".join(selected)
+        + ". Prefer validating these concrete source-derived leads before generic crawling."
     )
 
 
@@ -210,6 +237,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.context:
             _run_context_first(orch, context=args.context, web_target=args.target, instruction=composed_instruction)
+            context_hypothesis = _context_hypothesis_instruction(orch)
+            if context_hypothesis:
+                composed_instruction = f"{composed_instruction}\n{context_hypothesis}".strip()
         orch.run(
             target=args.target,
             force=args.force,
@@ -238,6 +268,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.context:
             _run_context_first(orch, context=args.context, web_target=args.target, instruction=composed_instruction)
+            context_hypothesis = _context_hypothesis_instruction(orch)
+            if context_hypothesis:
+                composed_instruction = f"{composed_instruction}\n{context_hypothesis}".strip()
         run_result = orch.run(
             target=args.target,
             force=args.force,

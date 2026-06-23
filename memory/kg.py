@@ -45,7 +45,7 @@ class KnowledgeGraph:
 
     def summary(self) -> dict:
         """Returns a summarized version of the graph for LLM context."""
-        high_signal_types = {"endpoint", "form", "vuln", "privesc_hint", "exposure", "credential", "api_finding", "parameter"}
+        high_signal_types = {"endpoint", "form", "vuln", "privesc_hint", "exposure", "credential", "api_finding", "parameter", "source_hint", "secret"}
         important_nodes = []
         for key, node in self.nodes.items():
             if node.get("type") in high_signal_types or float(node.get("confidence", 0.0)) > 0.8:

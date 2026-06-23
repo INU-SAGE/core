@@ -65,3 +65,18 @@ def test_web_bootstrap_plan_includes_direct_http_request():
         and step["params"].get("url") == "http://example.com"
         for step in plan
     )
+
+
+def test_wargame_bootstrap_plan_probes_flag_paths():
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+
+    plan = planner.bootstrap_plan("http://example.com", instruction="dreamhack flag", profile="exploit")
+
+    paths = [
+        step.get("params", {}).get("path")
+        for step in plan
+        if step.get("tool") == "http_request"
+    ]
+    assert "/flag.php" in paths
+    assert "/flag.txt" in paths

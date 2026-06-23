@@ -63,6 +63,24 @@ class ExecutionRuntime:
         }
         return sha256(json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _cacheable_step(step: dict) -> bool:
+        tool_name = str(step.get("tool", ""))
+        params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
+        method = str(params.get("method", "GET")).upper()
+        if tool_name == "form_submit":
+            return False
+        if tool_name == "http_request" and method != "GET":
+            return False
+        if tool_name == "http_request":
+            urlish = " ".join(
+                str(params.get(key, "") or "")
+                for key in ("url", "path")
+            ).lower()
+            if any(token in urlish for token in ("flag", "admin", "login", "logout", "profile")):
+                return False
+        return True
+
     def execute(self, step: dict, manifest: dict) -> dict:
         tool_name = step.get("tool")
         tool = manifest.get("tools", {}).get(tool_name, {})
@@ -80,7 +98,8 @@ class ExecutionRuntime:
             .get("execution", {})
             .get("cache_ttl_sec", self.cache_ttl_sec)
         )
-        if self.cache_enabled:
+        cacheable = self._cacheable_step(step)
+        if self.cache_enabled and cacheable:
             cache = self._load_cache()
             ckey = self._cache_key(step=step, tool=tool)
             cached = cache.get(ckey)
@@ -89,6 +108,8 @@ class ExecutionRuntime:
                 result = dict(cached.get("result", {}))
                 result.setdefault("runner", "cache")
                 result["cached"] = True
+                if step.get("tool") == "http_request":
+                    self.http.ingest_cached_observations(list(result.get("observations", [])))
                 return result
 
         runners = tool.get("runners", {})
@@ -128,7 +149,7 @@ class ExecutionRuntime:
             if exit_code in (127, 124):
                 continue
             result["attempts"] = attempts
-            if self.cache_enabled:
+            if self.cache_enabled and cacheable:
                 cache = self._load_cache()
                 ckey = self._cache_key(step=step, tool=tool)
                 cache[ckey] = {"ts": time.time(), "result": result}
@@ -144,7 +165,7 @@ class ExecutionRuntime:
                 "runner": attempts[-1]["runner"],
                 "attempts": attempts,
             }
-            if self.cache_enabled:
+            if self.cache_enabled and cacheable:
                 cache = self._load_cache()
                 ckey = self._cache_key(step=step, tool=tool)
                 cache[ckey] = {"ts": time.time(), "result": fallback}

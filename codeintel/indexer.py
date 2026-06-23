@@ -27,6 +27,8 @@ class RepositoryIndexer:
                 ".hpp": "cpp",
                 ".go": "go",
                 ".rs": "rust",
+                ".php": "php",
+                ".json": "json",
             }
         if self._SKIP_DIRS is None:
             self._SKIP_DIRS = {
@@ -148,6 +150,10 @@ class RepositoryIndexer:
             "rust": [
                 ("function", r"^\s*fn\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*\("),
                 ("struct", r"^\s*struct\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\b"),
+            ],
+            "php": [
+                ("function", r"^\s*function\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*\("),
+                ("variable", r"\$(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*="),
             ],
         }
         return by_language.get(language, [])

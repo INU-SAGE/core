@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import importlib
 import json
 import queue
+import re
 import threading
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlparse
@@ -95,6 +96,30 @@ class HTTPRunner:
     def _normalize_mapping(value: Any) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
 
+    @staticmethod
+    def _normalize_body(value: Any) -> Any:
+        if isinstance(value, (dict, str, bytes)):
+            return value
+        return None
+
+    def ingest_cached_observations(self, observations: list[dict[str, Any]]) -> None:
+        for item in observations:
+            if str(item.get("type", "")) != "form":
+                continue
+            raw = item.get("value", "")
+            try:
+                form = json.loads(str(raw))
+            except Exception:
+                continue
+            if not isinstance(form, dict):
+                continue
+            source_url = str(form.get("source_url", "") or "")
+            if not source_url:
+                continue
+            existing = self.known_forms.setdefault(source_url, [])
+            if form not in existing:
+                existing.append(form)
+
     def _extract_observations(
         self,
         target: str,
@@ -153,6 +178,9 @@ class HTTPRunner:
             absolute = urljoin(response_url, script_src)
             observations.append({"type": "endpoint", "value": absolute, "confidence": 0.65})
 
+        for redirect_path in self._extract_js_redirects(body)[:10]:
+            observations.append({"type": "endpoint", "value": urljoin(response_url, redirect_path), "confidence": 0.7})
+
         for form in parser.forms[:20]:
             action = urljoin(response_url, str(form.get("action", "") or ""))
             method = str(form.get("method", "GET")).upper()
@@ -190,6 +218,8 @@ class HTTPRunner:
             observations.append({"type": "security_control", "value": "csrf_token_present", "confidence": 0.72})
         if response.status_code in {401, 403}:
             observations.append({"type": "auth_signal", "value": str(response.status_code), "confidence": 0.78})
+        if response.status_code >= 500:
+            observations.append({"type": "vuln", "value": "server_error_from_input", "confidence": 0.78})
 
         observations.extend(self._impact_hints_from_body(body))
 
@@ -202,6 +232,20 @@ class HTTPRunner:
             seen.add(key)
             deduped.append(item)
         return deduped
+
+    @staticmethod
+    def _extract_js_redirects(body: str) -> list[str]:
+        redirects: list[str] = []
+        for pattern in (
+            r"window\.location\.href\s*=\s*['\"]([^'\"]+)['\"]",
+            r"location\.href\s*=\s*['\"]([^'\"]+)['\"]",
+            r"window\.location\s*=\s*['\"]([^'\"]+)['\"]",
+        ):
+            for match in re.finditer(pattern, body or "", flags=re.IGNORECASE):
+                value = match.group(1).strip()
+                if value:
+                    redirects.append(value)
+        return redirects
 
     @staticmethod
     def _marker_execution_hints(request_values: list[str], body: str) -> list[dict[str, Any]]:
@@ -225,6 +269,39 @@ class HTTPRunner:
     def _impact_hints_from_body(body: str) -> list[dict[str, Any]]:
         lowered = (body or "").lower()
         hints: list[dict[str, Any]] = []
+        for account in re.findall(r'alert\("hello\s+([^"]+)"\)', body or "", flags=re.IGNORECASE):
+            user = account.strip()
+            if user:
+                hints.append({"type": "auth_signal", "value": f"login_success:{user}", "confidence": 0.93})
+                hints.append({"type": "capability", "value": "valid_credentials_found", "confidence": 0.9})
+        if "invalid password" in lowered:
+            hints.append({"type": "auth_signal", "value": "account_exists_password_invalid", "confidence": 0.86})
+        if "user not found" in lowered:
+            hints.append({"type": "auth_signal", "value": "account_not_found", "confidence": 0.84})
+        if "only admin can edit user profile" in lowered:
+            hints.append({"type": "auth_signal", "value": "admin_required", "confidence": 0.88})
+        flag_match = re.search(r"(?i)\b(?:flag|dh|dreamhack)\{[^}\s]{1,200}\}", body or "")
+        if flag_match:
+            hints.append({"type": "secret", "value": flag_match.group(0), "confidence": 0.99})
+        if flag_match or "flag{" in lowered or "dh{" in lowered or "dreamhack{" in lowered:
+            hints.append({"type": "vuln", "value": "flag_like_secret_disclosed", "confidence": 0.99})
+            hints.append({"type": "capability", "value": "challenge_goal_reached", "confidence": 0.99})
+        if any(
+            token in lowered
+            for token in (
+                "you have an error in your sql syntax",
+                "mysql_fetch",
+                "ora-01756",
+                "sqlite error",
+                "postgresql query failed",
+                "sqlstate[",
+                "syntax error at or near",
+            )
+        ):
+            hints.append({"type": "vuln", "value": "sql_error_disclosure", "confidence": 0.9})
+            hints.append({"type": "capability", "value": "sql_input_reaches_parser", "confidence": 0.86})
+        if any(token in lowered for token in ("traceback (most recent call last)", "werkzeug debugger", "jinja2.exceptions")):
+            hints.append({"type": "vuln", "value": "debug_error_disclosure", "confidence": 0.88})
         if "uid=" in lowered and "gid=" in lowered:
             hints.append({"type": "vuln", "value": "command_execution_output", "confidence": 0.97})
             hints.append({"type": "capability", "value": "shell_command_execution", "confidence": 0.95})
@@ -499,6 +576,16 @@ class HTTPRunner:
     def _run_form_submit(self, step: dict, request_cfg: dict[str, Any]) -> dict:
         target = str(step.get("target", ""))
         form = self._resolve_form(request_cfg=request_cfg, default_target=target)
+        fields = request_cfg.get("fields", {})
+        fields = fields if isinstance(fields, dict) else {}
+        explicit_action = str(request_cfg.get("action", "") or "").strip()
+        if not form and explicit_action and fields:
+            form = {
+                "action": explicit_action,
+                "method": str(request_cfg.get("method", "POST") or "POST").upper(),
+                "fields": list(fields.keys()),
+                "source_url": str(request_cfg.get("source_url", "") or target),
+            }
         if not form:
             return {
                 "observations": [],
@@ -507,8 +594,6 @@ class HTTPRunner:
                 "exit_code": 2,
                 "runner": "builtin",
             }
-        fields = request_cfg.get("fields", {})
-        fields = fields if isinstance(fields, dict) else {}
         action = str(form.get("action", "") or target)
         method = str(request_cfg.get("method") or form.get("method", "GET")).upper()
         payload = {
@@ -529,12 +614,14 @@ class HTTPRunner:
             return self._run_mcp_probe(step=step, request_cfg=request_cfg)
         if step.get("tool") == "form_submit":
             return self._run_form_submit(step=step, request_cfg=request_cfg)
+        if isinstance(request_cfg.get("sequence"), list):
+            return self._run_sequence(step=step, request_cfg=request_cfg)
         method = str(request_cfg.get("method", "GET")).upper()
         timeout = int(step.get("timeout_sec", 60))
         target = str(step.get("target", ""))
         url = self._build_url(target, request_cfg)
         params = self._normalize_mapping(request_cfg.get("params"))
-        data = self._normalize_mapping(request_cfg.get("data"))
+        data = self._normalize_body(request_cfg.get("data"))
         json_body = request_cfg.get("json") if isinstance(request_cfg.get("json"), dict) else None
         headers = self._normalize_mapping(request_cfg.get("headers"))
         allow_redirects = bool(request_cfg.get("allow_redirects", True))
@@ -545,7 +632,7 @@ class HTTPRunner:
                 method=method,
                 url=url,
                 params=params,
-                data=data or None,
+                data=data,
                 json=json_body,
                 headers=headers or None,
                 timeout=timeout,
@@ -581,6 +668,43 @@ class HTTPRunner:
         return {
             "observations": observations,
             "stdout": "\n".join(stdout_lines),
+            "stderr": "",
+            "exit_code": 0,
+            "runner": "builtin",
+        }
+
+    def _run_sequence(self, step: dict, request_cfg: dict[str, Any]) -> dict:
+        target = str(step.get("target", ""))
+        timeout = int(step.get("timeout_sec", 60))
+        base_url = self._build_url(target, {"method": "GET", "path": "/"})
+        session = self._session(base_url)
+        observations: list[dict[str, Any]] = []
+        stdout_chunks: list[str] = []
+        for item in request_cfg.get("sequence", [])[:10]:
+            if not isinstance(item, dict):
+                continue
+            method = str(item.get("method", "GET")).upper()
+            url = self._build_url(target, item)
+            try:
+                response = session.request(
+                    method=method,
+                    url=url,
+                    params=self._normalize_mapping(item.get("params")),
+                    data=self._normalize_body(item.get("data")),
+                    json=item.get("json") if isinstance(item.get("json"), dict) else None,
+                    headers=self._normalize_mapping(item.get("headers")) or None,
+                    timeout=timeout,
+                    allow_redirects=bool(item.get("allow_redirects", True)),
+                )
+            except requests.Timeout:
+                return {"observations": observations, "stdout": "\n\n".join(stdout_chunks), "stderr": f"http sequence timeout after {timeout}s", "exit_code": 124, "runner": "builtin"}
+            except requests.RequestException as exc:
+                return {"observations": observations, "stdout": "\n\n".join(stdout_chunks), "stderr": str(exc), "exit_code": 1, "runner": "builtin"}
+            observations.extend(self._extract_observations(target=target, request_cfg=item, response=response))
+            stdout_chunks.append(self._http_like_output(response))
+        return {
+            "observations": self._dedupe_observations(observations),
+            "stdout": "\n\n".join(stdout_chunks),
             "stderr": "",
             "exit_code": 0,
             "runner": "builtin",

@@ -224,6 +224,69 @@ def test_http_runner_detects_command_output_hints():
     assert ("capability", "shell_command_execution") in values
 
 
+def test_http_runner_detects_wargame_success_and_sql_error_hints():
+    runner = HTTPRunner()
+    step = {
+        "tool": "http_request",
+        "target": "http://example.com/search",
+        "params": {"method": "GET", "url": "http://example.com/search?q='"},
+    }
+
+    class _Response:
+        url = "http://example.com/search?q=%27"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = "You have an error in your SQL syntax near quote. flag{demo}"
+
+    class _Session:
+        def request(self, **kwargs):
+            return _Response()
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(step, {"runners": {"builtin": {"kind": "http_request"}}})
+    values = {(item["type"], item["value"]) for item in result["observations"]}
+    assert ("secret", "flag{demo}") in values
+    assert ("vuln", "flag_like_secret_disclosed") in values
+    assert ("capability", "challenge_goal_reached") in values
+    assert ("vuln", "sql_error_disclosure") in values
+
+
+def test_http_runner_detects_login_success_and_auth_messages():
+    runner = HTTPRunner()
+    step = {
+        "tool": "form_submit",
+        "target": "http://example.com/login.php",
+        "params": {"fields": {"username": "guest", "password": "guest"}},
+    }
+
+    class _Response:
+        url = "http://example.com/login.php"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = '<script>alert("Hello guest"); window.location.href = "/";</script>'
+
+    observations = runner._extract_observations("http://example.com/login.php", step["params"], _Response())
+    values = {(item["type"], item["value"]) for item in observations}
+    assert ("auth_signal", "login_success:guest") in values
+    assert ("capability", "valid_credentials_found") in values
+    assert ("endpoint", "http://example.com/") in values
+
+
+def test_http_runner_detects_auth_failures_and_server_error():
+    runner = HTTPRunner()
+
+    class _Response:
+        url = "http://example.com/login.php"
+        status_code = 500
+        headers = {"Content-Type": "text/html"}
+        text = '<script>alert("Invalid password");</script>'
+
+    observations = runner._extract_observations("http://example.com/login.php", {}, _Response())
+    values = {(item["type"], item["value"]) for item in observations}
+    assert ("auth_signal", "account_exists_password_invalid") in values
+    assert ("vuln", "server_error_from_input") in values
+
+
 def test_runtime_uses_browser_runner_when_configured():
     class _StubBrowser:
         def run(self, step, tool):
@@ -307,6 +370,79 @@ def test_runtime_cache_key_uses_schema_version():
     key_v4 = runtime._cache_key(step, tool)
 
     assert key_v3 != key_v4
+
+
+def test_runtime_does_not_cache_form_submit_or_post_http_request():
+    assert ExecutionRuntime._cacheable_step({"tool": "form_submit", "params": {}}) is False
+    assert ExecutionRuntime._cacheable_step({"tool": "http_request", "params": {"method": "POST"}}) is False
+    assert ExecutionRuntime._cacheable_step({"tool": "http_request", "params": {"method": "GET"}}) is True
+
+
+def test_http_runner_submits_explicit_form_without_cached_form(monkeypatch):
+    runner = HTTPRunner()
+    captured = {}
+
+    class _Response:
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        url = "http://example.com/login.php"
+        text = '<script>alert("Hello admin"); window.location.href = "/";</script>'
+
+    class _Session:
+        def request(self, **kwargs):
+            captured.update(kwargs)
+            return _Response()
+
+    monkeypatch.setattr(runner, "_session", lambda url: _Session())
+    result = runner.run(
+        {
+            "tool": "form_submit",
+            "target": "http://example.com/login.php",
+            "params": {
+                "action": "http://example.com/login.php",
+                "method": "POST",
+                "fields": {"username": "admin", "password": "pw"},
+            },
+        },
+        {"runners": {"builtin": {"kind": "http_request"}}},
+    )
+
+    assert result["exit_code"] == 0
+    assert captured["method"] == "POST"
+    assert captured["data"] == {"username": "admin", "password": "pw"}
+    values = {(item.get("type"), item.get("value")) for item in result["observations"]}
+    assert ("auth_signal", "login_success:admin") in values
+
+
+def test_runtime_hydrates_http_forms_from_cached_get_result(tmp_path, monkeypatch):
+    runtime = ExecutionRuntime()
+    monkeypatch.setattr(runtime, "_cache_path", lambda: tmp_path / "results.json")
+    manifest = {
+        "settings": {"execution": {"prefer": ["builtin"], "cache_ttl_sec": 3600}},
+        "tools": {
+            "http_request": {"runners": {"builtin": {"kind": "http_request"}}},
+        },
+    }
+    step = {"tool": "http_request", "target": "http://example.com/search", "params": {"method": "GET", "url": "http://example.com/search"}}
+    cache_key = runtime._cache_key({**step, "timeout_sec": 60}, manifest["tools"]["http_request"])
+    cached_result = {
+        "observations": [
+            {
+                "type": "form",
+                    "value": "{\"action\":\"http://example.com/search\",\"method\":\"POST\",\"fields\":[\"username\",\"password\"],\"source_url\":\"http://example.com/search\"}",
+            }
+        ],
+        "stdout": "",
+        "stderr": "",
+        "exit_code": 0,
+        "runner": "builtin",
+    }
+    runtime._save_cache({cache_key: {"ts": 9999999999, "result": cached_result}})
+
+    result = runtime.execute(step, manifest)
+
+    assert result["cached"] is True
+    assert runtime.http.known_forms["http://example.com/search"][0]["action"] == "http://example.com/search"
 
 
 def test_http_runner_mcp_probe_supports_direct_jsonrpc():
