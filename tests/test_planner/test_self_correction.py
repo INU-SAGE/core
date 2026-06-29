@@ -1,4 +1,5 @@
 from sage.core.planner import AdaptivePlannerSelfCorrection
+import shlex
 
 
 def test_self_correction_generates_fallback_steps():
@@ -348,3 +349,182 @@ def test_self_correction_uses_source_webdav_credential_hints_for_wargame():
     assert sequence[1]["method"] == "POST"
     assert sequence[1]["data"]["username"] == "admin"
     assert sequence[2]["path"] == "/flag.php"
+
+
+def test_self_correction_probes_document_api_with_admin_header_for_wargame():
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "http_request", "target": "http://example.com/share", "params": {"url": "http://example.com/share"}}
+    result = {"exit_code": 0}
+    observations = [{"type": "endpoint", "value": "http://example.com/api/docs"}]
+
+    next_steps = planner.self_correct(
+        step,
+        result,
+        observations=observations,
+        profile="safe",
+        scan_mode="balanced",
+        instruction="dreamhack wargame flag",
+    )
+
+    admin_doc_api = [
+        item for item in next_steps
+        if item.get("tool") == "http_request"
+        and item.get("params", {}).get("url") == "http://example.com/api/docs"
+        and item.get("params", {}).get("headers", {}).get("X-User") == "admin"
+    ]
+    assert admin_doc_api
+
+
+def test_self_correction_fetches_privileged_document_with_referer_for_wargame():
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "http_request", "target": "http://example.com/api/docs", "params": {"url": "http://example.com/api/docs"}}
+    result = {"exit_code": 0}
+    observations = [{"type": "exposure", "value": "privileged_document_id:255"}]
+
+    next_steps = planner.self_correct(
+        step,
+        result,
+        observations=observations,
+        profile="safe",
+        scan_mode="balanced",
+        instruction="dreamhack wargame flag",
+    )
+
+    doc_steps = [
+        item for item in next_steps
+        if item.get("tool") == "http_request" and item.get("params", {}).get("path") == "/doc/255"
+    ]
+    assert doc_steps
+    headers = doc_steps[0]["params"]["headers"]
+    assert headers["X-User"] == "admin"
+    assert headers["Referer"] == "http://example.com/share"
+
+
+def test_self_correction_synthesizes_generic_prefix_oracle_solver_from_source(tmp_path):
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    source = """
+import random
+import string
+secret = ""
+alphabet = string.ascii_lowercase + string.digits
+for i in range(4):
+    secret += str(random.choice(alphabet))
+pin = random.randint(100, 200)
+def index():
+    code = request.form.get("box", "")
+    answer = request.form.get("pin", "")
+    if code != "" and secret[0:len(code)] == code:
+        if code == secret and answer == str(pin):
+            return "FLAG:" + FLAG
+        return "Good"
+    return "Wrong"
+"""
+
+    next_steps = planner.self_correct(
+        step={"tool": "agent_shell", "target": str(repo), "params": {}},
+        result={"exit_code": 0, "stdout": source},
+        observations=[],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="wargame flag target http://example.com/",
+        force=True,
+    )
+
+    solver_steps = [
+        item for item in next_steps
+        if item.get("tool") == "agent_shell"
+        and item.get("params", {}).get("sage_solver") == "prefix_oracle"
+    ]
+    assert solver_steps
+    script = shlex.split(solver_steps[0]["params"]["command"])[2]
+    assert "prefix_field = 'box'" in script
+    assert "password_field = 'pin'" in script
+    assert "target_length = 4" in script
+    assert "password_min = 100" in script
+    assert "password_max = 200" in script
+    assert "locker_num" not in script
+
+
+def test_self_correction_synthesizes_collation_reset_confusion_solver_from_source(tmp_path):
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    source = """
+from flask import request, session
+from db import db_get_user_by_username, db_create_reset_token
+
+users = {}
+inbox = {}
+
+def inbox_post(account, text):
+    inbox.setdefault(account, []).append(text)
+
+@app.route("/legacy/signup", methods=["POST"])
+def legacy_signup():
+    account = request.form.get("username", "").strip().lower()
+    users[account] = "hash"
+
+@app.route("/legacy/login", methods=["POST"])
+def legacy_login():
+    account = request.form.get("username", "").strip()
+    if account in users:
+        session["user"] = account
+
+@app.route("/legacy/mypage")
+def legacy_mypage():
+    return str(inbox.get(session["user"], []))
+
+@app.route("/modern/request-password-change", methods=["POST"])
+def modern_reset_request():
+    account = request.form.get("username", "").strip()
+    if db_get_user_by_username(account):
+        token = db_create_reset_token(username=db_get_user_by_username(account)["username"], ttl_minutes=30)
+        inbox_post(account, "/modern/change-password/" + token)
+    abort(501)
+
+@app.route("/modern/change-password/<token>", methods=["POST"])
+def modern_change(token):
+    pass
+
+@app.route("/modern/login", methods=["POST"])
+def modern_login():
+    pass
+
+@app.route("/modern/mypage")
+def modern_mypage():
+    pass
+
+inbox_post("rootuser", open("./flag.txt").readline())
+"""
+
+    next_steps = planner.self_correct(
+        step={"tool": "agent_shell", "target": str(repo), "params": {}},
+        result={"exit_code": 0, "stdout": source},
+        observations=[],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="dreamhack flag target http://example.com/",
+        force=True,
+    )
+
+    solver_steps = [
+        item for item in next_steps
+        if item.get("tool") == "agent_shell"
+        and item.get("params", {}).get("sage_solver") == "collation_reset_confusion"
+    ]
+    assert solver_steps
+    script = shlex.split(solver_steps[0]["params"]["command"])[2]
+    assert "privileged = 'rootuser'" in script
+    assert "v1_signup = '/legacy/signup'" in script
+    assert "v2_request_reset = '/modern/request-password-change'" in script
+    assert "playingwithlogin" not in script
