@@ -181,8 +181,15 @@ class LLMClient:
         return "api.anthropic.com" in normalized
 
     @staticmethod
+    def _is_huggingface_router_base_url(base_url: str) -> bool:
+        normalized = base_url.strip().lower()
+        return "router.huggingface.co" in normalized
+
+    @staticmethod
     def _prefers_responses_api(base_url: str, model: str) -> bool:
         if LLMClient._is_anthropic_compat_base_url(base_url):
+            return False
+        if LLMClient._is_huggingface_router_base_url(base_url):
             return False
         normalized = model.strip().lower()
         return normalized.startswith(("gpt-5", "o1", "o3", "o4", "codex"))
@@ -314,10 +321,14 @@ class LLMClient:
         names = [name for name in names if name]
         if requested_model and requested_model in names:
             return requested_model
+        if requested_model:
+            return requested_model
         return names[0] if names else requested_model
 
     def _resolve_openai_model(self, base_url: str, requested_model: str) -> str:
         if self._is_anthropic_compat_base_url(base_url):
+            return requested_model
+        if self._is_huggingface_router_base_url(base_url):
             return requested_model
         payload = self._request_get_json(f"{base_url.rstrip('/')}/models")
         models = payload.get("data", []) if isinstance(payload, dict) else []

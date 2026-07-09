@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 from typing import Callable
 from urllib.parse import urljoin, urlparse
 from uuid import uuid4
@@ -14,6 +15,7 @@ from uuid import uuid4
 from sage.core.planner import AdaptivePlannerSelfCorrection
 from sage.core.budget import CandidateCRSBudget
 from sage.core.candidates import CandidateQueue
+from sage.core.offline import build_offline_focus_bundle, write_candidate_files
 from sage.core.policy import SafetyApprovalGate
 from sage.core.scheduler import Scheduler
 from sage.core.scope_guard import ScopeGuard
@@ -109,7 +111,13 @@ class SAGECoreOrchestrator:
         for name in file_names:
             src = out_dir / name
             if src.exists():
-                write_text(str(latest_path / name), read_text(str(src)))
+                dst = latest_path / name
+                if src.is_dir():
+                    if dst.exists():
+                        shutil.rmtree(dst)
+                    shutil.copytree(src, dst)
+                else:
+                    write_text(str(dst), read_text(str(src)))
 
     @staticmethod
     def _build_claims(step: dict, evidence_id: str, observations: list[dict]) -> list[dict]:
@@ -152,6 +160,7 @@ class SAGECoreOrchestrator:
                 signature_payload = {
                     "method": method,
                     "url": canonical_url,
+                    "headers": params.get("headers", {}),
                     "params": query_params if isinstance(query_params, dict) else query_params,
                     "data": body_data if isinstance(body_data, dict) else body_data,
                     "json": json_body if isinstance(json_body, dict) else json_body,
@@ -1222,11 +1231,16 @@ class SAGECoreOrchestrator:
                         file_names=["snapshot.json", "runlog.json", "runlog.summary.md"],
                     )
 
-            report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
             candidate_queue = CandidateQueue.from_evidence(
                 target=target,
                 evidence=self.evidence,
                 limit=budget.max_candidates,
+            )
+            report_md = build_markdown_report(
+                target=target,
+                kg=self.kg,
+                evidence=self.evidence,
+                candidates=candidate_queue.to_dict().get("candidates", []),
             )
             write_text(
                 str(out_dir / "candidates.json"),
@@ -1239,6 +1253,9 @@ class SAGECoreOrchestrator:
                     ensure_ascii=True,
                 ),
             )
+            offline_focus = build_offline_focus_bundle(target=target, evidence=self.evidence)
+            write_text(str(out_dir / "offline_focus.json"), json.dumps(offline_focus, ensure_ascii=True))
+            write_candidate_files(offline_focus, out_dir)
             verification = VerificationJudge().evaluate(
                 target=target,
                 profile=self.profile,
@@ -1289,14 +1306,25 @@ class SAGECoreOrchestrator:
                 file_names=["snapshot.json", "runlog.json", "runlog.summary.md"],
             )
 
-        report_md = build_markdown_report(target=target, kg=self.kg, evidence=self.evidence)
-        report_html = build_html_report(target=target, kg=self.kg, evidence=self.evidence)
         candidate_queue = CandidateQueue.from_evidence(
             target=target,
             evidence=self.evidence,
             limit=budget.max_candidates,
         )
+        report_md = build_markdown_report(
+            target=target,
+            kg=self.kg,
+            evidence=self.evidence,
+            candidates=candidate_queue.to_dict().get("candidates", []),
+        )
+        report_html = build_html_report(
+            target=target,
+            kg=self.kg,
+            evidence=self.evidence,
+            candidates=candidate_queue.to_dict().get("candidates", []),
+        )
         candidates_path = out_dir / "candidates.json"
+        offline_focus_path = out_dir / "offline_focus.json"
         write_text(
             str(candidates_path),
             json.dumps(
@@ -1308,6 +1336,9 @@ class SAGECoreOrchestrator:
                 ensure_ascii=True,
             ),
         )
+        offline_focus = build_offline_focus_bundle(target=target, evidence=self.evidence)
+        write_text(str(offline_focus_path), json.dumps(offline_focus, ensure_ascii=True))
+        write_candidate_files(offline_focus, out_dir)
         final_verification = VerificationJudge().evaluate(
             target=target,
             profile=self.profile,
@@ -1338,7 +1369,7 @@ class SAGECoreOrchestrator:
         self._sync_latest_dir(
             target_root=target_root,
             out_dir=out_dir,
-            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json"],
+            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "findings"],
         )
         log.info("report_ready", extra={"markdown": str(md_path), "html": str(html_path), "bytes": len(report_md)})
         return {
@@ -1351,6 +1382,7 @@ class SAGECoreOrchestrator:
             "runlog_summary_path": str(runlog_summary_path),
             "snapshot_path": str(snapshot_path),
             "candidates_path": str(candidates_path),
+            "offline_focus_path": str(offline_focus_path),
             "candidate_count": len(candidate_queue.candidates),
             "project_root": str(project_root),
             "output_dir": str(out_dir),

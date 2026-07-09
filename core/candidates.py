@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import json
 import re
 from typing import Any
 
@@ -73,6 +74,10 @@ class CandidateQueue:
             score += 0.25
         if obs_type in {"reflection", "exposure", "api_finding", "risky_symbol"}:
             score += 0.12
+        if obs_type in {"candidate_signal", "auth_signal", "attack_surface"}:
+            score += 0.1
+        if obs_type in {"form", "parameter"}:
+            score += 0.04
         if tool in {"http_request", "form_submit", "browser_visit"}:
             score += 0.08
         if any(token in stdout.lower() for token in ("flag{", "uid=", "gid=", "root:x:0:0", "secret", "token")):
@@ -96,21 +101,61 @@ class CandidateQueue:
             for obs in item.get("observations", []) or []:
                 obs_type = str(obs.get("type", "") or "")
                 value = str(obs.get("value", "") or "")
-                if obs_type not in {"vuln", "reflection", "exposure", "api_finding", "risky_symbol", "code_snippet", "symbol_match"}:
+                if obs_type not in {
+                    "vuln",
+                    "reflection",
+                    "exposure",
+                    "api_finding",
+                    "risky_symbol",
+                    "code_snippet",
+                    "symbol_match",
+                    "candidate_signal",
+                    "attack_surface",
+                    "auth_signal",
+                    "form",
+                    "parameter",
+                }:
                     continue
                 confidence = float(obs.get("confidence", 0.5) or 0.5)
-                vuln_class = cls._class_from_text(f"{obs_type} {value} {stdout[:500]}")
+                candidate_surface = surface
+                candidate_parameter = parameter
+                if obs_type == "candidate_signal" and ":" in value:
+                    prefix, rest = value.split(":", 1)
+                    vuln_class = cls._class_from_text(prefix)
+                    candidate_surface = rest or surface
+                elif obs_type == "attack_surface" and ":" in value:
+                    prefix, rest = value.split(":", 1)
+                    vuln_class = cls._class_from_text(prefix)
+                    candidate_surface = rest or surface
+                elif obs_type == "form":
+                    vuln_class = "InputValidation"
+                    try:
+                        parsed = json.loads(value)
+                    except Exception:
+                        parsed = {}
+                    if isinstance(parsed, dict):
+                        candidate_surface = str(parsed.get("action") or surface)
+                        fields = parsed.get("fields")
+                        if isinstance(fields, list) and fields:
+                            candidate_parameter = str(fields[0])
+                elif obs_type == "parameter":
+                    vuln_class = cls._class_from_text(f"parameter {value} {surface}")
+                    if vuln_class == "Other":
+                        vuln_class = "InputValidation"
+                    candidate_parameter = value or parameter
+                else:
+                    vuln_class = cls._class_from_text(f"{obs_type} {value} {stdout[:500]}")
                 score = cls._score_signal(obs_type, value, confidence, tool, stdout)
-                key = (vuln_class, surface, parameter)
+                key = (vuln_class, candidate_surface, candidate_parameter)
                 existing = by_key.get(key)
                 if existing is None:
-                    cid = f"cand-{len(by_key) + 1:04d}-{cls._route_id(surface)}"
+                    cid = f"cand-{len(by_key) + 1:04d}-{cls._route_id(candidate_surface)}"
                     by_key[key] = BugCandidate(
                         candidate_id=cid,
                         vuln_class=vuln_class,
                         target=target,
-                        surface=surface,
-                        parameter=parameter,
+                        surface=candidate_surface,
+                        parameter=candidate_parameter,
                         summary=f"{vuln_class} candidate from {tool}: {value[:160] or obs_type}",
                         score=score,
                         evidence_ids=[evidence_id],

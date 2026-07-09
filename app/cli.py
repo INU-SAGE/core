@@ -16,6 +16,22 @@ from sage.targets import detect_target_spec
 from sage.utils.logger import get_logger
 
 
+BARON_OLLAMA_MODEL = "huggingface.co/AlicanKiraz0/Cybersecurity-BaronLLM_Offensive_Security_LLM_Q6_K_GGUF:Q6_K"
+OFFLINE_ENV_TRUE_VALUES = {"1", "true", "yes", "on"}
+OFFLINE_LLM_PREFIXES = (
+    "SAGE_PLANNER_LLM",
+    "SAGE_PLANNER_SECONDARY_LLM",
+    "SAGE_LLM",
+    "SAGE_CHAT_LLM",
+)
+OFFLINE_LOCAL_REVIEW_PREFIXES = (
+    "SAGE_VERIFY_LLM",
+    "SAGE_REVIEW_PRIMARY_LLM",
+    "SAGE_POC_LLM",
+)
+LLM_ENV_SUFFIXES = ("PROVIDER", "BASE_URL", "MODEL", "API_KEY", "TIMEOUT_SEC", "START_CMD")
+
+
 def _load_local_env() -> None:
     candidate_paths = [
         Path(".env"),
@@ -41,6 +57,32 @@ def _load_local_env() -> None:
             os.environ[key] = value
 
 
+def _offline_mode_enabled(args: argparse.Namespace | None = None) -> bool:
+    if args is not None and bool(getattr(args, "offline", False)):
+        return True
+    return os.environ.get("SAGE_OFFLINE_MODE", "").strip().lower() in OFFLINE_ENV_TRUE_VALUES
+
+
+def _clear_llm_role(prefix: str) -> None:
+    for suffix in LLM_ENV_SUFFIXES:
+        os.environ.pop(f"{prefix}_{suffix}", None)
+
+
+def _apply_offline_mode_defaults() -> None:
+    os.environ["SAGE_OFFLINE_MODE"] = "1"
+    os.environ["SAGE_MAX_LLM_CALLS"] = "0"
+    os.environ["SAGE_ENABLE_SECONDARY_PLANNER"] = "0"
+    os.environ["SAGE_ENABLE_EVIDENCE_SUMMARY"] = "0"
+    for prefix in OFFLINE_LLM_PREFIXES:
+        _clear_llm_role(prefix)
+    for prefix in OFFLINE_LOCAL_REVIEW_PREFIXES:
+        os.environ[f"{prefix}_PROVIDER"] = "ollama"
+        os.environ[f"{prefix}_BASE_URL"] = "http://127.0.0.1:11434"
+        os.environ[f"{prefix}_MODEL"] = BARON_OLLAMA_MODEL
+        os.environ[f"{prefix}_API_KEY"] = ""
+        os.environ[f"{prefix}_TIMEOUT_SEC"] = "120"
+
+
 def _warmup_local_llms() -> None:
     roles = [
         ("SAGE_PLANNER_LLM", "SAGE_LLM"),
@@ -60,7 +102,14 @@ def _warmup_local_llms() -> None:
             continue
 
 
-def _compose_cli_instruction(instruction: str = "", description: str = "", context: str = "", wargame: bool = False) -> str:
+def _compose_cli_instruction(
+    instruction: str = "",
+    description: str = "",
+    context: str = "",
+    wargame: bool = False,
+    offline: bool = False,
+    poc: bool = False,
+) -> str:
     parts: list[str] = []
     if instruction.strip():
         parts.append(f"Primary objective: {instruction.strip()}")
@@ -75,6 +124,17 @@ def _compose_cli_instruction(instruction: str = "", description: str = "", conte
         parts.append(
             "Wargame mode: prioritize the shortest valid exploit chain, flag, flag.txt, credentials, secrets, and proof-bearing output."
         )
+    if offline:
+        if poc:
+            parts.append(
+                "Offline PoC mode: do not use remote LLMs. Use deterministic scoped execution for explicitly allowed candidate PoC evidence, "
+                "record baseline/test/diff artifacts, and keep all data local."
+            )
+        else:
+            parts.append(
+                "Offline safe mode: do not use remote LLMs and do not auto-execute exploit PoCs. "
+                "Prefer passive discovery, safe validation, candidate ranking, and local verifier review."
+            )
     return "\n".join(parts)
 
 
@@ -147,6 +207,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     run_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     run_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
+    run_p.add_argument("--offline", action="store_true", help="disable remote LLMs and use deterministic planning with local verification defaults")
     run_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
     run_p.add_argument("--poc", action="store_true", help="write handoff packets and execute gated PoC steps")
     run_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
@@ -167,6 +228,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--resume", action="store_true", help="resume from snapshot if present")
     verify_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     verify_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
+    verify_p.add_argument("--offline", action="store_true", help="disable remote LLMs and use deterministic planning with local verification defaults")
     verify_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
     verify_p.add_argument("--poc", action="store_true", help="write handoff packets and execute gated PoC steps")
     verify_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
@@ -212,6 +274,8 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _load_local_env()
     args = _build_parser().parse_args(argv)
+    if _offline_mode_enabled(args):
+        _apply_offline_mode_defaults()
     log = get_logger(__name__)
 
     if args.command is None:
@@ -234,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
             description=args.description,
             context=args.context,
             wargame=args.wargame,
+            offline=args.offline,
+            poc=args.poc,
         )
         if args.context:
             _run_context_first(orch, context=args.context, web_target=args.target, instruction=composed_instruction)
@@ -265,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
             description=args.description,
             context=args.context,
             wargame=args.wargame,
+            offline=args.offline,
+            poc=args.poc,
         )
         if args.context:
             _run_context_first(orch, context=args.context, web_target=args.target, instruction=composed_instruction)

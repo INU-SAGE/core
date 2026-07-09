@@ -25,7 +25,7 @@ class ExecutionRuntime:
     remote: RemoteRunner = field(default_factory=RemoteRunner)
     cache_enabled: bool = True
     cache_ttl_sec: int = 3600
-    cache_schema_version: int = 3
+    cache_schema_version: int = 4
     _cache: dict | None = field(default=None, init=False, repr=False)
 
     @staticmethod

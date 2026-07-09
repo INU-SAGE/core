@@ -37,7 +37,9 @@ def test_self_correction_failure_falls_back_to_http_request():
     assert any(item["tool"] == "http_request" and item["params"].get("url") == "http://example.com/xss" for item in next_steps)
 
 
-def test_self_correction_prefers_llm_steps_over_heuristic_followups():
+def test_self_correction_prefers_llm_steps_over_heuristic_followups(monkeypatch):
+    monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
+
     class _StubLLM:
         def generate_json(self, system_prompt: str, user_prompt: str):
             return {
@@ -306,6 +308,31 @@ def test_self_correction_mutates_discovered_query_parameters():
         if item["tool"] == "http_request"
     ]
     assert any(payload.get("id") == "' OR '1'='1" for payload in requests)
+
+
+def test_self_correction_generates_deterministic_endpoint_validation_requests():
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"url": "http://example.com"}}
+    result = {"exit_code": 0}
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/api/users/1"},
+        {"type": "endpoint", "value": "http://example.com/search?q=test"},
+        {"type": "candidate_signal", "value": "IDOR:http://example.com/api/users/1"},
+    ]
+
+    next_steps = planner.self_correct(
+        step,
+        result,
+        observations=observations,
+        profile="normal",
+        scan_mode="deep",
+        instruction="offline recon",
+    )
+
+    requests = [item.get("params", {}) for item in next_steps if item.get("tool") == "http_request"]
+    assert any(req.get("url") == "http://example.com/api/users/1" and req.get("params", {}).get("id") == "1" for req in requests)
+    assert any(req.get("url") == "http://example.com/search?q=test" and req.get("params", {}).get("q") == "SAGE_REFLECT_7x7" for req in requests)
 
 
 def test_self_correction_uses_source_webdav_credential_hints_for_wargame():

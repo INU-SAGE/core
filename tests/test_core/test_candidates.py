@@ -45,6 +45,27 @@ def test_candidate_queue_limit_keeps_top_k():
     assert queue.candidates[1].surface.endswith("/2")
 
 
+def test_candidate_queue_promotes_deterministic_surface_signals():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "http_request", "target": "http://example.com/main.js", "params": {"url": "http://example.com/main.js"}},
+        result={"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[
+            {"type": "candidate_signal", "value": "IDOR:http://example.com/api/users/1", "confidence": 0.78},
+            {"type": "candidate_signal", "value": "AuthN:http://example.com/rest/user/login", "confidence": 0.82},
+        ],
+    )
+
+    queue = CandidateQueue.from_evidence("http://example.com", evidence)
+    classes = {item.vuln_class for item in queue.candidates}
+    surfaces = {item.surface for item in queue.candidates}
+
+    assert "IDOR" in classes
+    assert "AuthZ" in classes
+    assert "http://example.com/api/users/1" in surfaces
+    assert "http://example.com/rest/user/login" in surfaces
+
+
 def test_candidate_crs_budget_reads_overrides(monkeypatch):
     monkeypatch.setenv("SAGE_MAX_CANDIDATES", "9")
     monkeypatch.setenv("SAGE_MAX_LLM_CALLS", "2")

@@ -136,6 +136,54 @@ def test_http_runner_extracts_forms_links_and_reflection():
     assert any(item["type"] == "form" for item in result["observations"])
 
 
+def test_http_runner_extracts_deterministic_api_candidate_signals(monkeypatch):
+    class _Resp:
+        url = "http://example.com/main.js"
+        status_code = 200
+        reason = "OK"
+        text = "fetch('/api/users/1'); const upload = '/upload/avatar'; const login = '/rest/user/login';"
+        headers = {"Content-Type": "application/javascript"}
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr("sage.execution.http_runner.requests.Session.request", lambda *args, **kwargs: _Resp())
+    runner = HTTPRunner()
+
+    result = runner.run(
+        {"tool": "http_request", "target": "http://example.com/main.js", "params": {"method": "GET", "url": "http://example.com/main.js"}},
+        {"runners": {"builtin": {"kind": "http_request"}}},
+    )
+
+    values = {(item["type"], item["value"]) for item in result["observations"]}
+    assert ("endpoint", "http://example.com/api/users/1") in values
+    assert ("candidate_signal", "IDOR:http://example.com/api/users/1") in values
+    assert ("candidate_signal", "Upload:http://example.com/upload/avatar") in values
+    assert ("candidate_signal", "AuthN:http://example.com/rest/user/login") in values
+
+
+def test_http_runner_does_not_treat_minified_js_uid_identifiers_as_command_output(monkeypatch):
+    class _Resp:
+        url = "http://example.com/chunk.js"
+        status_code = 200
+        reason = "OK"
+        text = "const uid=1; const gid=2; function groups() { return uid + gid }"
+        headers = {"Content-Type": "application/javascript"}
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr("sage.execution.http_runner.requests.Session.request", lambda *args, **kwargs: _Resp())
+    runner = HTTPRunner()
+
+    result = runner.run(
+        {"tool": "http_request", "target": "http://example.com/chunk.js", "params": {"method": "GET", "url": "http://example.com/chunk.js"}},
+        {"runners": {"builtin": {"kind": "http_request"}}},
+    )
+
+    assert not any(item["type"] == "vuln" and "command" in item["value"] for item in result["observations"])
+
+
 def test_http_runner_extracts_auth_and_api_hints():
     runner = HTTPRunner()
     step = {
@@ -249,6 +297,36 @@ def test_http_runner_detects_wargame_success_and_sql_error_hints():
     assert ("vuln", "flag_like_secret_disclosed") in values
     assert ("capability", "challenge_goal_reached") in values
     assert ("vuln", "sql_error_disclosure") in values
+
+
+def test_http_runner_extracts_fetch_urls_and_privileged_document_ids():
+    runner = HTTPRunner()
+
+    class _HtmlResponse:
+        url = "http://example.com/share"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = "<script>fetch('/api/docs', {headers: {'X-User': currentUserLevel}})</script>"
+
+    html_observations = runner._extract_observations("http://example.com/share", {}, _HtmlResponse())
+    html_values = {(item["type"], item["value"]) for item in html_observations}
+    assert ("endpoint", "http://example.com/api/docs") in html_values
+
+    class _JsonResponse:
+        url = "http://example.com/api/docs"
+        status_code = 200
+        headers = {"Content-Type": "application/json"}
+        text = json.dumps(
+            [
+                {"id": 255, "title": "Confidential Report - Access Restricted", "classification": "confidential"},
+                {"id": 1, "title": "Public", "classification": "public"},
+            ]
+        )
+
+    json_observations = runner._extract_observations("http://example.com/api/docs", {}, _JsonResponse())
+    json_values = {(item["type"], item["value"]) for item in json_observations}
+    assert ("exposure", "privileged_document_id:255") in json_values
+    assert ("endpoint", "http://example.com/doc/255") in json_values
 
 
 def test_http_runner_detects_login_success_and_auth_messages():
@@ -365,11 +443,11 @@ def test_runtime_cache_key_uses_schema_version():
     tool = {"runners": {"builtin": {"kind": "http_request"}}}
     step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}, "timeout_sec": 60}
 
-    key_v3 = runtime._cache_key(step, tool)
-    runtime.cache_schema_version = 4
-    key_v4 = runtime._cache_key(step, tool)
+    key_current = runtime._cache_key(step, tool)
+    runtime.cache_schema_version += 1
+    key_next = runtime._cache_key(step, tool)
 
-    assert key_v3 != key_v4
+    assert key_current != key_next
 
 
 def test_runtime_does_not_cache_form_submit_or_post_http_request():

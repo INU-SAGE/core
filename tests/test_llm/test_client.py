@@ -76,6 +76,22 @@ def test_resolve_runtime_config_prefers_reachable_ollama(monkeypatch):
     assert model == "llama3.1"
 
 
+def test_resolve_ollama_model_keeps_explicit_missing_model(monkeypatch):
+    client = LLMClient(base_url="http://127.0.0.1:11434", model="hf.co/user/model:Q6_K")
+
+    monkeypatch.setattr(client, "_request_get_json", lambda url: {"models": [{"name": "qwen2.5-coder:14b"}]})
+
+    assert client._resolve_ollama_model(client.base_url, client.model) == "hf.co/user/model:Q6_K"
+
+
+def test_resolve_ollama_model_autoselects_when_no_model_requested(monkeypatch):
+    client = LLMClient(base_url="http://127.0.0.1:11434", model="")
+
+    monkeypatch.setattr(client, "_request_get_json", lambda url: {"models": [{"name": "qwen2.5-coder:14b"}]})
+
+    assert client._resolve_ollama_model(client.base_url, client.model) == "qwen2.5-coder:14b"
+
+
 def test_from_env_prefers_scoped_prefix(monkeypatch):
     monkeypatch.setenv("SAGE_LLM_MODEL", "shared-model")
     monkeypatch.setenv("SAGE_PLANNER_LLM_MODEL", "planner-model")
@@ -179,6 +195,20 @@ def test_resolve_openai_model_skips_probe_for_anthropic_compat(monkeypatch):
     assert client._resolve_openai_model(client.base_url, client.model) == "claude-sonnet-4-20250514"
 
 
+def test_resolve_openai_model_skips_probe_for_huggingface_router(monkeypatch):
+    client = LLMClient(
+        base_url="https://router.huggingface.co/v1",
+        model="Qwen/Qwen3-Coder-480B-A35B-Instruct:cerebras",
+    )
+
+    def _fail(*args, **kwargs):
+        raise AssertionError("probe should not run for huggingface router base url")
+
+    monkeypatch.setattr(client, "_request_get_json", _fail)
+
+    assert client._resolve_openai_model(client.base_url, client.model) == "Qwen/Qwen3-Coder-480B-A35B-Instruct:cerebras"
+
+
 def test_generate_openai_json_omits_response_format_for_anthropic_compat(monkeypatch):
     client = LLMClient(base_url="https://api.anthropic.com/v1/", model="claude-sonnet-4-20250514")
     captured = {}
@@ -215,6 +245,35 @@ def test_generate_json_uses_responses_api_for_gpt5_family(monkeypatch):
     assert "messages" not in captured["payload"]
     assert "input" in captured["payload"]
     assert "temperature" not in captured["payload"]
+
+
+def test_generate_json_uses_chat_completions_for_huggingface_router(monkeypatch):
+    client = LLMClient(
+        base_url="https://router.huggingface.co/v1",
+        model="Qwen/Qwen3-Coder-480B-A35B-Instruct:cerebras",
+        provider="openai",
+    )
+    captured = {"url": None, "payload": None}
+
+    def _fake_request_json(url: str, payload: dict):
+        captured["url"] = url
+        captured["payload"] = payload
+        return {"choices": [{"message": {"content": "{\"ok\": true}"}}]}
+
+    monkeypatch.setattr(client, "_request_json", _fake_request_json)
+    monkeypatch.setattr(
+        client,
+        "_resolve_runtime_config",
+        lambda: ("openai", "https://router.huggingface.co/v1", "Qwen/Qwen3-Coder-480B-A35B-Instruct:cerebras"),
+    )
+
+    result = client.generate_json("sys", "user")
+
+    assert result == {"ok": True}
+    assert captured["url"] == "https://router.huggingface.co/v1/chat/completions"
+    assert captured["payload"]["model"] == "Qwen/Qwen3-Coder-480B-A35B-Instruct:cerebras"
+    assert "messages" in captured["payload"]
+    assert "input" not in captured["payload"]
 
 
 def test_generate_text_uses_responses_output_text_when_available(monkeypatch):

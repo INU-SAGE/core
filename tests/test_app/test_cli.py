@@ -224,3 +224,100 @@ def test_wargame_and_poc_enable_handoff(monkeypatch, tmp_path):
 
     assert cli.main(["run", "http://example.com", "--poc"]) == 0
     assert calls[-1]["handoff_enabled"] is True
+
+
+def test_offline_run_disables_planner_llms_and_defaults_local_baron(monkeypatch, tmp_path):
+    calls: list[dict] = []
+
+    for key in [
+        "SAGE_OFFLINE_MODE",
+        "SAGE_MAX_LLM_CALLS",
+        "SAGE_ENABLE_SECONDARY_PLANNER",
+        "SAGE_ENABLE_EVIDENCE_SUMMARY",
+        "SAGE_LLM_PROVIDER",
+        "SAGE_LLM_BASE_URL",
+        "SAGE_LLM_MODEL",
+        "SAGE_LLM_API_KEY",
+        "SAGE_PLANNER_LLM_PROVIDER",
+        "SAGE_PLANNER_LLM_BASE_URL",
+        "SAGE_PLANNER_LLM_MODEL",
+        "SAGE_VERIFY_LLM_PROVIDER",
+        "SAGE_VERIFY_LLM_BASE_URL",
+        "SAGE_VERIFY_LLM_MODEL",
+        "SAGE_REVIEW_PRIMARY_LLM_PROVIDER",
+        "SAGE_REVIEW_PRIMARY_LLM_BASE_URL",
+        "SAGE_REVIEW_PRIMARY_LLM_MODEL",
+        "SAGE_POC_LLM_PROVIDER",
+        "SAGE_POC_LLM_BASE_URL",
+        "SAGE_POC_LLM_MODEL",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SAGE_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("SAGE_LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("SAGE_LLM_MODEL", "gpt-5.1-codex-mini")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_MODEL", "gpt-5.1-codex-mini")
+
+    class _StubOrchestrator:
+        def __init__(self, profile: str):
+            pass
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    assert cli.main(["run", "http://example.com", "--offline"]) == 0
+    assert calls
+    assert cli.os.environ["SAGE_OFFLINE_MODE"] == "1"
+    assert cli.os.environ["SAGE_MAX_LLM_CALLS"] == "0"
+    assert "SAGE_LLM_PROVIDER" not in cli.os.environ
+    assert "SAGE_PLANNER_LLM_PROVIDER" not in cli.os.environ
+    assert cli.os.environ["SAGE_VERIFY_LLM_PROVIDER"] == "ollama"
+    assert cli.os.environ["SAGE_REVIEW_PRIMARY_LLM_MODEL"] == cli.BARON_OLLAMA_MODEL
+    assert cli.os.environ["SAGE_POC_LLM_MODEL"] == cli.BARON_OLLAMA_MODEL
+    assert "Offline safe mode" in calls[-1]["instruction"]
+
+
+def test_offline_run_with_context_still_reads_local_context(monkeypatch, tmp_path):
+    context_file = tmp_path / "app.py"
+    context_file.write_text("route = '/admin'\n", encoding="utf-8")
+    calls: list[dict] = []
+    monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
+
+    class _StubOrchestrator:
+        def __init__(self, profile: str):
+            pass
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    assert cli.main(["run", "http://example.com", "--offline", "--context", str(context_file)]) == 0
+    assert len(calls) == 2
+    assert calls[0]["target"] == str(context_file.resolve())
+    assert calls[1]["target"] == "http://example.com"
+    assert cli.os.environ["SAGE_OFFLINE_MODE"] == "1"
+
+
+def test_offline_poc_instruction_marks_explicit_poc_mode(monkeypatch, tmp_path):
+    calls: list[dict] = []
+    monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
+
+    class _StubOrchestrator:
+        def __init__(self, profile: str):
+            pass
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    assert cli.main(["run", "http://example.com", "--offline", "--poc"]) == 0
+    assert calls[-1]["handoff_enabled"] is True
+    assert "Offline PoC mode" in calls[-1]["instruction"]

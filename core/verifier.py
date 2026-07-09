@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sage.llm.client import LLMClient, LLMClientError
+from sage.core.offline import build_offline_focus_bundle
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
 from sage.utils.io import write_text
@@ -397,6 +398,7 @@ class VerificationJudge:
                 "report_excerpt": report_md[:4000],
                 "kg_node_count": len(kg.nodes),
                 "evidence_summary": evidence_summary or {},
+                "offline_focus": build_offline_focus_bundle(target=target, evidence=evidence),
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
                 "scoring_policy": {
@@ -449,6 +451,7 @@ class VerificationJudge:
                 "report_excerpt": report_md[:4000],
                 "kg_node_count": len(kg.nodes),
                 "evidence_summary": evidence_summary or {},
+                "offline_focus": build_offline_focus_bundle(target=target, evidence=evidence),
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
                 "prior_stages": prior_stages[-2:],

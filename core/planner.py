@@ -17,6 +17,7 @@ from string import Formatter
 
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
+from sage.core.deterministic import validation_requests_for_endpoint
 from sage.registry.loader import load_tools_manifest
 from sage.registry.loader import load_scenarios_manifest
 from sage.targets import detect_target_spec
@@ -732,6 +733,10 @@ class AdaptivePlannerSelfCorrection:
     def _secondary_planner_enabled() -> bool:
         return os.environ.get("SAGE_ENABLE_SECONDARY_PLANNER", "").strip().lower() in {"1", "true", "yes", "on"}
 
+    @staticmethod
+    def _offline_mode_enabled() -> bool:
+        return os.environ.get("SAGE_OFFLINE_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+
     def _planner_clients(self) -> list[tuple[str, LLMClient]]:
         primary = self.llm or LLMClient.from_env("SAGE_PLANNER_LLM")
         clients: list[tuple[str, LLMClient]] = [("planner_primary", primary)]
@@ -857,6 +862,8 @@ class AdaptivePlannerSelfCorrection:
     ) -> list[dict]:
         if detect_target_spec(target).kind != "web":
             return []
+        if self._offline_mode_enabled():
+            return []
         if self._llm_usable is False:
             return []
 
@@ -979,6 +986,8 @@ class AdaptivePlannerSelfCorrection:
         force: bool,
         kg: Any | None = None,
     ) -> list[dict]:
+        if self._offline_mode_enabled():
+            return []
         if self._llm_usable is False:
             return []
         tools_manifest = load_tools_manifest()
@@ -2095,6 +2104,11 @@ raise SystemExit(2)
                     )
                     scheduled += 1
                     continue
+                for request_payload in validation_requests_for_endpoint(endpoint, web_target, profile=profile):
+                    if scheduled >= limit:
+                        break
+                    _push_http(next_steps, endpoint, request_payload)
+                    scheduled += 1
 
         def _source_directed_webdav_followups(next_steps: list[dict]) -> None:
             if "wargame" not in tags and profile != "exploit":
@@ -2394,7 +2408,8 @@ raise SystemExit(2)
                         forms.append(parsed_form)
                 _source_directed_webdav_followups(next_steps)
                 _privileged_document_followups(next_steps)
-                _endpoint_validation_followups(next_steps, endpoints, forms, limit=2)
+                _endpoint_followups(next_steps, endpoints, limit=1)
+                _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
                 if active_validation:
                     for endpoint in endpoints[:5]:
                         if not _same_origin(endpoint):
@@ -2415,7 +2430,6 @@ raise SystemExit(2)
                     _push(next_steps, "katana", web_target)
                     if any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
                         _push(next_steps, "ffuf", web_target)
-                _endpoint_followups(next_steps, endpoints, limit=1 if scan_mode == "quick" else 1)
                 if self._should_schedule_browser(observations, scan_mode, tags) and (
                     "form" in obs_types
                     or "auth_surface" in obs_types

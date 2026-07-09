@@ -13,6 +13,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from sage.core.mcp_audit import MCPAuditRunner
+from sage.core.candidates import CandidateQueue
 from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.verifier import VerificationJudge
 from sage.execution.browser_runner import BrowserRunner
@@ -830,13 +831,24 @@ def _write_local_file_artifacts(target: str) -> dict[str, str]:
     evidence_item = evidence.add(step, result, observations)
     claims = SAGECoreOrchestrator._build_claims(step, evidence_item["evidence_id"], observations)
     evidence.add_claims(claims)
+    candidate_queue = CandidateQueue.from_evidence(target=target, evidence=evidence)
 
     target_root = _target_root_dir(target)
     target_root.mkdir(parents=True, exist_ok=True)
     out_dir = SAGECoreOrchestrator._next_run_dir(target_root)
     out_dir.mkdir(parents=True, exist_ok=True)
-    report_md = build_markdown_report(target=target, kg=kg, evidence=evidence)
-    report_html = build_html_report(target=target, kg=kg, evidence=evidence)
+    report_md = build_markdown_report(
+        target=target,
+        kg=kg,
+        evidence=evidence,
+        candidates=candidate_queue.to_dict().get("candidates", []),
+    )
+    report_html = build_html_report(
+        target=target,
+        kg=kg,
+        evidence=evidence,
+        candidates=candidate_queue.to_dict().get("candidates", []),
+    )
     run_logs = [
         {
             "tool": "browser_visit",
@@ -1012,8 +1024,19 @@ def _run_scan(
         context_runlog = _load_json(Path(context_result.get("runlog_path", "")), [])
         combined_runlog = list(web_runlog) + list(context_runlog)
         combined_target = f"{target} [context: {context_root}]"
-        report_md = build_markdown_report(target=combined_target, kg=orchestrator.kg, evidence=orchestrator.evidence)
-        report_html = build_html_report(target=combined_target, kg=orchestrator.kg, evidence=orchestrator.evidence)
+        candidate_queue = CandidateQueue.from_evidence(target=combined_target, evidence=orchestrator.evidence)
+        report_md = build_markdown_report(
+            target=combined_target,
+            kg=orchestrator.kg,
+            evidence=orchestrator.evidence,
+            candidates=candidate_queue.to_dict().get("candidates", []),
+        )
+        report_html = build_html_report(
+            target=combined_target,
+            kg=orchestrator.kg,
+            evidence=orchestrator.evidence,
+            candidates=candidate_queue.to_dict().get("candidates", []),
+        )
         out_dir = Path(run_result.get("output_dir", ""))
         target_root = Path(run_result.get("target_root", ""))
         snapshot_payload = {

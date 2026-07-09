@@ -12,6 +12,8 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 import requests
 
+from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
+
 
 class _ObservationHTMLParser(HTMLParser):
     def __init__(self) -> None:
@@ -181,6 +183,18 @@ class HTTPRunner:
         for redirect_path in self._extract_js_redirects(body)[:10]:
             observations.append({"type": "endpoint", "value": urljoin(response_url, redirect_path), "confidence": 0.7})
 
+        extracted_urls = []
+        for js_url in self._extract_js_urls(body)[:20]:
+            extracted_urls.append(urljoin(response_url, js_url))
+        extracted_urls.extend(extract_endpoints_from_text(body, response_url, limit=80))
+        seen_extracted: set[str] = set()
+        for absolute in extracted_urls:
+            if absolute in seen_extracted:
+                continue
+            seen_extracted.add(absolute)
+            observations.append({"type": "endpoint", "value": absolute, "confidence": 0.74})
+            observations.extend(endpoint_observations(absolute))
+
         for form in parser.forms[:20]:
             action = urljoin(response_url, str(form.get("action", "") or ""))
             method = str(form.get("method", "GET")).upper()
@@ -221,7 +235,8 @@ class HTTPRunner:
         if response.status_code >= 500:
             observations.append({"type": "vuln", "value": "server_error_from_input", "confidence": 0.78})
 
-        observations.extend(self._impact_hints_from_body(body))
+        observations.extend(self._impact_hints_from_body(body, content_type=content_type))
+        observations.extend(self._json_hints_from_body(response_url, content_type, body))
 
         deduped: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -248,6 +263,48 @@ class HTTPRunner:
         return redirects
 
     @staticmethod
+    def _extract_js_urls(body: str) -> list[str]:
+        urls: list[str] = []
+        for pattern in (
+            r"\bfetch\(\s*['\"]([^'\"]+)['\"]",
+            r"\baxios\.(?:get|post|put|delete)\(\s*['\"]([^'\"]+)['\"]",
+            r"\$\.ajax\(\s*\{[^}]*\burl\s*:\s*['\"]([^'\"]+)['\"]",
+            r"\$\.get(?:JSON)?\(\s*['\"]([^'\"]+)['\"]",
+            r"\$\.post\(\s*['\"]([^'\"]+)['\"]",
+        ):
+            for match in re.finditer(pattern, body or "", flags=re.IGNORECASE | re.DOTALL):
+                value = match.group(1).strip()
+                if value and not value.lower().startswith(("javascript:", "data:")) and value not in urls:
+                    urls.append(value)
+        return urls
+
+    @staticmethod
+    def _json_hints_from_body(response_url: str, content_type: str, body: str) -> list[dict[str, Any]]:
+        if "json" not in (content_type or "").lower():
+            return []
+        try:
+            payload = json.loads(body or "")
+        except Exception:
+            return []
+
+        records = payload if isinstance(payload, list) else [payload]
+        hints: list[dict[str, Any]] = []
+        for record in records[:100]:
+            if not isinstance(record, dict):
+                continue
+            doc_id = record.get("id") or record.get("doc_id") or record.get("document_id")
+            classification = str(record.get("classification", "") or record.get("role", "") or "").lower()
+            title = str(record.get("title", "") or record.get("name", "") or "").lower()
+            if doc_id is None:
+                continue
+            if any(token in classification for token in ("confidential", "secret", "admin", "private")) or any(
+                token in title for token in ("confidential", "secret", "flag", "restricted")
+            ):
+                hints.append({"type": "exposure", "value": f"privileged_document_id:{doc_id}", "confidence": 0.92})
+                hints.append({"type": "endpoint", "value": urljoin(response_url, f"/doc/{doc_id}"), "confidence": 0.86})
+        return hints
+
+    @staticmethod
     def _marker_execution_hints(request_values: list[str], body: str) -> list[dict[str, Any]]:
         lowered_body = (body or "").lower()
         hints: list[dict[str, Any]] = []
@@ -266,8 +323,9 @@ class HTTPRunner:
         return hints
 
     @staticmethod
-    def _impact_hints_from_body(body: str) -> list[dict[str, Any]]:
+    def _impact_hints_from_body(body: str, content_type: str = "") -> list[dict[str, Any]]:
         lowered = (body or "").lower()
+        lowered_content_type = (content_type or "").lower()
         hints: list[dict[str, Any]] = []
         for account in re.findall(r'alert\("hello\s+([^"]+)"\)', body or "", flags=re.IGNORECASE):
             user = account.strip()
@@ -302,12 +360,13 @@ class HTTPRunner:
             hints.append({"type": "capability", "value": "sql_input_reaches_parser", "confidence": 0.86})
         if any(token in lowered for token in ("traceback (most recent call last)", "werkzeug debugger", "jinja2.exceptions")):
             hints.append({"type": "vuln", "value": "debug_error_disclosure", "confidence": 0.88})
-        if "uid=" in lowered and "gid=" in lowered:
+        command_output_allowed = not any(token in lowered_content_type for token in ("javascript", "css", "font", "image"))
+        if command_output_allowed and "uid=" in lowered and "gid=" in lowered:
             hints.append({"type": "vuln", "value": "command_execution_output", "confidence": 0.97})
             hints.append({"type": "capability", "value": "shell_command_execution", "confidence": 0.95})
-        elif "uid=" in lowered or "gid=" in lowered or " groups=" in lowered:
+        elif command_output_allowed and ("uid=" in lowered or "gid=" in lowered or " groups=" in lowered):
             hints.append({"type": "vuln", "value": "possible_command_output", "confidence": 0.88})
-        if "root:x:0:0:" in lowered or "/bin/bash" in lowered and "root:" in lowered:
+        if command_output_allowed and ("root:x:0:0:" in lowered or "/bin/bash" in lowered and "root:" in lowered):
             hints.append({"type": "vuln", "value": "file_read_output", "confidence": 0.96})
             hints.append({"type": "capability", "value": "arbitrary_file_read", "confidence": 0.93})
         if "ping statistics" in lowered or "bytes from" in lowered:
