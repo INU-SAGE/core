@@ -55,6 +55,22 @@ def test_local_runner_executes_agent_shell_command():
     assert result["stdout"] == "probe-ok"
 
 
+def test_local_runner_blocks_dangerous_agent_shell_command():
+    runner = LocalRunner()
+    step = {"tool": "agent_shell", "target": "repo", "params": {"command": "rm -rf /tmp/sage-demo"}}
+    tool = {
+        "runners": {
+            "local": {"command": "sh", "args": ["-lc", "{command}"]},
+        }
+    }
+
+    result = runner.run(step, tool)
+
+    assert result["runner"] == "local"
+    assert result["exit_code"] == 403
+    assert "blocked command: rm" in result["stderr"]
+
+
 def test_local_runner_decodes_non_utf8_output_with_replacement(monkeypatch):
     runner = LocalRunner()
     step = {"tool": "agent_shell", "target": "repo", "params": {"command": "cat file"}}
@@ -134,6 +150,90 @@ def test_http_runner_extracts_forms_links_and_reflection():
     assert ("parameter", "q") in values
     assert ("reflection", "needle") in values
     assert any(item["type"] == "form" for item in result["observations"])
+
+
+def test_http_runner_blocks_out_of_scope_url_before_request(monkeypatch):
+    runner = HTTPRunner()
+    called = {"request": False}
+
+    class _Session:
+        def request(self, **kwargs):
+            called["request"] = True
+            raise AssertionError("out-of-scope URL should not be requested")
+
+    monkeypatch.setattr(runner, "_session", lambda url: _Session())
+    result = runner.run(
+        {
+            "tool": "http_request",
+            "target": "http://example.com",
+            "scope_allowlist": ["example.com"],
+            "params": {"method": "GET", "url": "http://evil.example/"},
+        },
+        {"runners": {"builtin": {"kind": "http_request"}}},
+    )
+
+    assert result["exit_code"] == 403
+    assert "out of scope" in result["stderr"]
+    assert called["request"] is False
+
+
+def test_http_runner_blocks_out_of_scope_redirect():
+    runner = HTTPRunner()
+    calls = []
+
+    class _Redirect:
+        url = "http://example.com/start"
+        status_code = 302
+        reason = "Found"
+        headers = {"Location": "http://evil.example/next"}
+        text = ""
+
+    class _Session:
+        def request(self, **kwargs):
+            calls.append(kwargs["url"])
+            return _Redirect()
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(
+        {
+            "tool": "http_request",
+            "target": "http://example.com",
+            "scope_allowlist": ["example.com"],
+            "params": {"method": "GET", "url": "http://example.com/start", "allow_redirects": True},
+        },
+        {"runners": {"builtin": {"kind": "http_request"}}},
+    )
+
+    assert result["exit_code"] == 403
+    assert "redirect out of scope" in result["stderr"]
+    assert calls == ["http://example.com/start"]
+
+
+def test_http_runner_blocks_out_of_scope_sequence_before_first_request():
+    runner = HTTPRunner()
+
+    class _Session:
+        def request(self, **kwargs):
+            raise AssertionError("out-of-scope sequence should be blocked before requests")
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(
+        {
+            "tool": "http_request",
+            "target": "http://example.com",
+            "scope_allowlist": ["example.com"],
+            "params": {
+                "sequence": [
+                    {"method": "GET", "url": "http://example.com/one"},
+                    {"method": "GET", "url": "http://evil.example/two"},
+                ]
+            },
+        },
+        {"runners": {"builtin": {"kind": "http_request"}}},
+    )
+
+    assert result["exit_code"] == 403
+    assert "out of scope" in result["stderr"]
 
 
 def test_http_runner_extracts_deterministic_api_candidate_signals(monkeypatch):
@@ -299,6 +399,35 @@ def test_http_runner_detects_wargame_success_and_sql_error_hints():
     assert ("vuln", "sql_error_disclosure") in values
 
 
+def test_http_runner_signal_packs_gate_ctf_signals():
+    runner = HTTPRunner()
+    step = {
+        "tool": "http_request",
+        "target": "http://example.com/search",
+        "params": {"method": "GET", "url": "http://example.com/search?q='"},
+        "signal_packs": ["generic_web", "api_exposure"],
+    }
+
+    class _Response:
+        url = "http://example.com/search?q=%27"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = "You have an error in your SQL syntax near quote. flag{demo}"
+
+    class _Session:
+        def request(self, **kwargs):
+            return _Response()
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(step, {"runners": {"builtin": {"kind": "http_request"}}})
+    values = {(item["type"], item["value"]) for item in result["observations"]}
+    # generic_web pack still fires...
+    assert ("vuln", "sql_error_disclosure") in values
+    # ...but the ctf_wargame pack was excluded, so flag signals are suppressed
+    assert ("secret", "flag{demo}") not in values
+    assert ("vuln", "flag_like_secret_disclosed") not in values
+
+
 def test_http_runner_extracts_fetch_urls_and_privileged_document_ids():
     runner = HTTPRunner()
 
@@ -448,6 +577,17 @@ def test_runtime_cache_key_uses_schema_version():
     key_next = runtime._cache_key(step, tool)
 
     assert key_current != key_next
+
+
+def test_runtime_cache_key_includes_scope_allowlist():
+    runtime = ExecutionRuntime()
+    tool = {"runners": {"builtin": {"kind": "http_request"}}}
+    base_step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}, "timeout_sec": 60}
+
+    scoped_key = runtime._cache_key({**base_step, "scope_allowlist": ["example.com"]}, tool)
+    unscoped_key = runtime._cache_key({**base_step, "scope_allowlist": []}, tool)
+
+    assert scoped_key != unscoped_key
 
 
 def test_runtime_does_not_cache_form_submit_or_post_http_request():

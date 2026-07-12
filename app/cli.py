@@ -57,6 +57,27 @@ def _load_local_env() -> None:
             os.environ[key] = value
 
 
+def _load_identities(path: str | None) -> list[dict]:
+    """Load access-control identities from a JSON file: ``[{name, cookies, headers}, ...]``.
+
+    Session tokens live only in this operator-provided file; SAGE holds them on the runner and
+    never writes them to artifacts. Returns an empty list when no file is given.
+    """
+    if not path:
+        return []
+    import json
+
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"could not read --identities-file {path}: {exc}")
+    if isinstance(data, dict) and isinstance(data.get("identities"), list):
+        data = data["identities"]
+    if not isinstance(data, list):
+        raise SystemExit("--identities-file must be a JSON list of {name, cookies, headers} objects")
+    return data
+
+
 def _offline_mode_enabled(args: argparse.Namespace | None = None) -> bool:
     if args is not None and bool(getattr(args, "offline", False)):
         return True
@@ -81,6 +102,32 @@ def _apply_offline_mode_defaults() -> None:
         os.environ[f"{prefix}_MODEL"] = BARON_OLLAMA_MODEL
         os.environ[f"{prefix}_API_KEY"] = ""
         os.environ[f"{prefix}_TIMEOUT_SEC"] = "120"
+
+
+def _offline_mode_env_keys() -> set[str]:
+    keys = {
+        "SAGE_OFFLINE_MODE",
+        "SAGE_MAX_LLM_CALLS",
+        "SAGE_ENABLE_SECONDARY_PLANNER",
+        "SAGE_ENABLE_EVIDENCE_SUMMARY",
+    }
+    prefixes = (*OFFLINE_LLM_PREFIXES, *OFFLINE_LOCAL_REVIEW_PREFIXES)
+    for prefix in prefixes:
+        for suffix in LLM_ENV_SUFFIXES:
+            keys.add(f"{prefix}_{suffix}")
+    return keys
+
+
+def _snapshot_env(keys: set[str]) -> dict[str, str | None]:
+    return {key: os.environ.get(key) for key in keys}
+
+
+def _restore_env(snapshot: dict[str, str | None]) -> None:
+    for key, value in snapshot.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
 
 
 def _warmup_local_llms() -> None:
@@ -215,6 +262,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
     run_p.add_argument("--max-candidates", type=int, default=None, help="maximum candidates to keep for CRS triage")
     run_p.add_argument("--llm-budget-usd", type=float, default=None, help="soft LLM budget annotation for this run")
+    run_p.add_argument("--identities-file", default=None, help="JSON file of access-control identities [{name, cookies, headers}] for IDOR/authz probing")
 
     verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
     verify_p.add_argument("target", help="target hostname, URL, or local repository path")
@@ -236,6 +284,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
     verify_p.add_argument("--max-candidates", type=int, default=None, help="maximum candidates to keep for CRS triage")
     verify_p.add_argument("--llm-budget-usd", type=float, default=None, help="soft LLM budget annotation for this run")
+    verify_p.add_argument("--identities-file", default=None, help="JSON file of access-control identities [{name, cookies, headers}] for IDOR/authz probing")
 
     mcp_p = sub.add_parser("mcp-audit", help="run dedicated MCP audit workflow")
     mcp_p.add_argument("target", help="HTTP MCP endpoint target")
@@ -274,8 +323,17 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _load_local_env()
     args = _build_parser().parse_args(argv)
+    offline_snapshot = _snapshot_env(_offline_mode_env_keys()) if bool(getattr(args, "offline", False)) else None
     if _offline_mode_enabled(args):
         _apply_offline_mode_defaults()
+    try:
+        return _main_impl(args)
+    finally:
+        if offline_snapshot is not None:
+            _restore_env(offline_snapshot)
+
+
+def _main_impl(args: argparse.Namespace) -> int:
     log = get_logger(__name__)
 
     if args.command is None:
@@ -320,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
             wargame_mode=args.wargame,
             max_candidates=args.max_candidates,
             llm_budget_usd=args.llm_budget_usd,
+            identities=_load_identities(getattr(args, "identities_file", None)),
         )
         return 0
 
@@ -353,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
             wargame_mode=args.wargame,
             max_candidates=args.max_candidates,
             llm_budget_usd=args.llm_budget_usd,
+            identities=_load_identities(getattr(args, "identities_file", None)),
         )
         judge = VerificationJudge()
         verification = judge.evaluate(

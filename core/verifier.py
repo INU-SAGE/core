@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sage.llm.client import LLMClient, LLMClientError
+from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
 from sage.core.offline import build_offline_focus_bundle
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
@@ -470,6 +471,13 @@ class VerificationJudge:
         return system_prompt, user_prompt
 
     def evaluate(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any]:
+        result = self._evaluate_verdict(target=target, profile=profile, report_md=report_md, evidence=evidence, kg=kg)
+        findings = confirm_findings(evidence)
+        result["confirmations"] = findings
+        result["confirmation_summary"] = confirmation_summarize(findings)
+        return result
+
+    def _evaluate_verdict(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any]:
         baseline = self._heuristic_score(report_md=report_md, evidence=evidence)
         evidence_summary: dict[str, Any] | None = None
         summary_client: Any | None = LLMClient.from_env("SAGE_LLM") if self._summary_llm_configured() else None
@@ -609,6 +617,20 @@ class VerificationJudge:
         ]
         if result.get("reason"):
             lines.append(f"- reason: {result.get('reason')}")
+        confirmations = result.get("confirmations", []) or []
+        if confirmations:
+            summary = result.get("confirmation_summary", {}) or {}
+            lines.extend([
+                "",
+                "## Confirmed Findings",
+                f"- confirmed: {summary.get('confirmed', 0)}, likely: {summary.get('likely', 0)}, suspected: {summary.get('suspected', 0)}",
+            ])
+            for finding in confirmations:
+                lines.append(
+                    f"- [{finding.get('status', '-')}] {finding.get('vuln_class', '-')} "
+                    f"(severity={finding.get('severity', '-')}, confidence={finding.get('confidence', '-')}): "
+                    f"{finding.get('rationale', '')}"
+                )
         lines.extend(["", "## Dimension Scores"])
         for key, value in (result.get("dimension_scores") or {}).items():
             lines.append(f"- {key}: {value}")

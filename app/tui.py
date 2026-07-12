@@ -137,6 +137,16 @@ def _profile_for_scan(target_kind: str, instruction: str, context_root: str = ""
     return "safe"
 
 
+def _scope_allowlist_for_scan(target: str, target_kind: str, profile: str) -> list[str]:
+    if target_kind != "web" or profile != "exploit":
+        return []
+    spec = detect_target_spec(target)
+    if spec.kind != "web":
+        return []
+    host = urlparse(spec.normalized).hostname
+    return [host] if host else []
+
+
 def _is_wargame_text(text: str) -> bool:
     lowered = str(text or "").lower()
     return any(token in lowered for token in ("flag", "flag.txt", "wargame", "ctf", "dreamhack"))
@@ -998,12 +1008,13 @@ def _run_scan(
     if target_kind == "web" and context_root:
         context_hypothesis = _context_hypothesis_instruction(orchestrator.kg, orchestrator.evidence)
     scenario = _scenario_for_target_kind(target_kind)
+    scope_allowlist = _scope_allowlist_for_scan(target=target, target_kind=target_kind, profile=profile)
     run_result = orchestrator.run(
         target=target,
         force=False,
         resume=False,
         scenario=scenario,
-        scope_allowlist=[],
+        scope_allowlist=scope_allowlist,
         scan_mode="balanced",
         instruction=(
             (

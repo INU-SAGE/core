@@ -14,11 +14,16 @@ from uuid import uuid4
 
 from sage.core.planner import AdaptivePlannerSelfCorrection
 from sage.core.budget import CandidateCRSBudget
+from sage.core.plan_executor import ExecState, PlanExecutor
 from sage.core.candidates import CandidateQueue
 from sage.core.offline import build_offline_focus_bundle, write_candidate_files
 from sage.core.policy import SafetyApprovalGate
 from sage.core.scheduler import Scheduler
 from sage.core.scope_guard import ScopeGuard
+from sage.core.oob_payloads import build_oob_findings
+from sage.core.identity import identities_from_config
+from sage.execution import signal_packs
+from sage.execution.oob_collaborator import OOBListener
 from sage.execution.runner import ExecutionRuntime
 from sage.memory.kg import KnowledgeGraph
 from sage.memory.evidence_store import EvidenceStore
@@ -50,10 +55,35 @@ from sage.handoff.models import (
 )
 from sage.handoff.store import HandoffStore
 from sage.handoff.validator import HandoffValidator, ValidationStatus
-from sage.handoff.step_schema import ExecutionStepPacket
+from sage.targets import detect_target_spec
 from sage.utils.io import read_text
 from sage.utils.io import write_text
 from sage.utils.logger import get_logger
+
+
+@dataclass
+class RunConfig:
+    """Bundles the per-run mode and behavior flags for a single orchestrator run.
+
+    Keeping these together (instead of threading a dozen loose parameters through
+    every internal helper) is the seed of a mode-as-object design: offline/wargame/
+    poc/handoff behavior can be derived from one object rather than scattered flags.
+    """
+
+    force: bool = False
+    resume: bool = False
+    scenario: str = "default"
+    scope_allowlist: list[str] = field(default_factory=list)
+    scan_mode: str = "balanced"
+    instruction: str = ""
+    handoff_enabled: bool = False
+    handoff_dir: str | Path = field(default_factory=lambda: Path("artifacts") / "handoff")
+    no_auto_poc: bool = False
+    wargame_mode: bool = False
+    max_candidates: int | None = None
+    llm_budget_usd: float | None = None
+    identities: list[dict] = field(default_factory=list)
+    dynamic_instruction_provider: Callable[[], str] | None = None
 
 _KNOWN_VALUE_PATTERNS = (
     re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
@@ -187,7 +217,118 @@ class SAGECoreOrchestrator:
 
     @staticmethod
     def _is_multi_instance_tool(tool_name: str) -> bool:
-        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe"}
+        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe"}
+
+    def _configure_identities(self, identities: list[dict]) -> None:
+        """Load operator-provided identities onto the HTTP runner for the access-control probe.
+
+        Credentials are held only on the runner (not in steps/evidence), so session tokens are
+        never persisted. Silently ignored if the runtime has no HTTP runner.
+        """
+        http_runner = getattr(self.runtime, "http", None)
+        parsed = identities_from_config(identities)
+        if http_runner is not None:
+            http_runner.identities = parsed
+        # Flag (name only, no credentials) so the planner emits access-control probes only when
+        # identities are actually configured.
+        if parsed:
+            os.environ["SAGE_AUTHZ_ENABLED"] = "1"
+        else:
+            os.environ.pop("SAGE_AUTHZ_ENABLED", None)
+
+    def _configure_browser(self) -> None:
+        """Flag browser availability (so the planner only emits DOM-XSS probes when they can
+        run) and wire an escalation LLM onto the browser runner when one is configured.
+
+        The LLM only *proposes* context-tailored XSS payloads; execution stays deterministically
+        confirmed, so this cannot add false positives. Left unset (heuristic-only) when offline
+        or no LLM is configured."""
+        try:
+            import playwright.sync_api  # noqa: F401
+
+            os.environ["SAGE_BROWSER_ENABLED"] = "1"
+        except Exception:
+            os.environ.pop("SAGE_BROWSER_ENABLED", None)
+            return
+
+        browser_runner = getattr(self.runtime, "browser", None)
+        if browser_runner is None:
+            return
+        offline = os.environ.get("SAGE_OFFLINE_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+        no_calls = str(os.environ.get("SAGE_MAX_LLM_CALLS", "")).strip() == "0"
+        configured = any(
+            key.startswith("SAGE_ESCALATE_LLM_") or key.startswith("SAGE_LLM_") for key in os.environ
+        )
+        if offline or no_calls or not configured:
+            browser_runner.llm = None
+            return
+        try:
+            from sage.llm.client import LLMClient
+
+            browser_runner.llm = LLMClient.from_env("SAGE_ESCALATE_LLM", fallback_prefix="SAGE_LLM")
+        except Exception:
+            browser_runner.llm = None
+
+    def _start_oob_listener(self) -> tuple[OOBListener | None, str]:
+        """Start the out-of-band collaborator for this run.
+
+        Active OOB probing is high-risk, so it only runs under the ``exploit`` profile
+        (matching the policy gate). ``SAGE_OOB_DISABLE`` opts out; ``SAGE_OOB_BASE_URL``
+        points probes at an external collaborator instead of the local listener (whose
+        callbacks are then correlated out of band, so no local listener is started).
+        """
+        if os.environ.get("SAGE_OOB_DISABLE", "").strip().lower() in {"1", "true", "yes", "on"}:
+            return None, ""
+        if self.profile != "exploit":
+            return None, ""
+        external = os.environ.get("SAGE_OOB_BASE_URL", "").strip()
+        if external:
+            return None, external.rstrip("/")
+        try:
+            listener = OOBListener().start()
+        except OSError:
+            return None, ""
+        return listener, listener.base_url
+
+    def _correlate_oob(self, *, listener: OOBListener, target: str) -> None:
+        """Match sent OOB probe tokens against received callbacks and record confirmed findings.
+
+        Reads every ``oob_probe`` observation from the evidence store, asks the listener which
+        tokens called back, and writes an ``oob_finding`` evidence entry per confirmed class so
+        the deterministic confirmation layer surfaces it like any other finding.
+        """
+        probes = [
+            obs
+            for item in self.evidence.to_list()
+            for obs in (item.get("observations", []) or [])
+            if str(obs.get("type", "")) == "oob_probe"
+        ]
+        if not probes:
+            return
+        tokens = [str(obs.get("token", "")) for obs in probes if obs.get("token")]
+        received = listener.received_tokens(tokens)
+        findings = build_oob_findings(probes, received)
+        if not findings:
+            return
+        observations = [
+            {
+                "type": "oob_finding",
+                "value": finding["vuln_class"],
+                "status": finding["status"],
+                "confidence": finding["confidence"],
+                "rationale": finding["rationale"],
+                "signals": finding["signals"],
+            }
+            for finding in findings
+        ]
+        step = {"tool": "oob_correlation", "target": target}
+        result = {
+            "runner": "builtin",
+            "exit_code": 0,
+            "stdout": f"OOB callbacks confirmed: {', '.join(f['vuln_class'] for f in findings)}",
+            "stderr": "",
+        }
+        self.evidence.add(step, result, observations)
 
     @staticmethod
     def _verification_driven_max_loops() -> int:
@@ -208,6 +349,55 @@ class SAGECoreOrchestrator:
         suffixes = ("BASE_URL", "MODEL", "API_KEY", "PROVIDER", "TIMEOUT_SEC")
         env = os.environ
         return any(f"{prefix}_{suffix}" in env for prefix in prefixes for suffix in suffixes)
+
+    @staticmethod
+    def _allow_unscoped_risky_mode() -> bool:
+        return os.environ.get("SAGE_ALLOW_UNSCOPED_RISKY", "").strip().lower() in {"1", "true", "yes", "on"}
+
+    @staticmethod
+    def _is_loopback_web_target(target: str) -> bool:
+        spec = detect_target_spec(target)
+        if spec.kind != "web":
+            return False
+        parsed = urlparse(spec.normalized)
+        return (parsed.hostname or "").lower() in {"localhost", "127.0.0.1", "::1"}
+
+    @staticmethod
+    def _risk_mode_requires_explicit_scope(
+        profile: str,
+        handoff_enabled: bool,
+        no_auto_poc: bool,
+        wargame_mode: bool,
+    ) -> bool:
+        if str(profile or "").strip().lower() == "exploit":
+            return True
+        if wargame_mode:
+            return True
+        if handoff_enabled and not no_auto_poc:
+            return True
+        return False
+
+    def _enforce_risky_scope_requirement(
+        self,
+        target: str,
+        final_scope: list[str],
+        cfg: RunConfig,
+    ) -> None:
+        if not self._risk_mode_requires_explicit_scope(
+            profile=self.profile,
+            handoff_enabled=cfg.handoff_enabled,
+            no_auto_poc=cfg.no_auto_poc,
+            wargame_mode=cfg.wargame_mode,
+        ):
+            return
+        spec = detect_target_spec(target)
+        if spec.kind != "web" or self._is_loopback_web_target(target):
+            return
+        if final_scope or self._allow_unscoped_risky_mode():
+            return
+        raise RuntimeError(
+            "explicit --scope is required for exploit, wargame, or automatic PoC execution against a remote web target"
+        )
 
     @staticmethod
     def _verification_followup_instruction(verification: dict) -> str:
@@ -990,322 +1180,18 @@ class SAGECoreOrchestrator:
         }
         write_text(str(snapshot_path), json.dumps(payload, ensure_ascii=True))
 
-    def run(
+    def _build_candidates_report_and_verify(
         self,
         target: str,
-        force: bool = False,
-        resume: bool = False,
-        scenario: str = "default",
-        scope_allowlist: list[str] | None = None,
-        scan_mode: str = "balanced",
-        instruction: str = "",
-        handoff_enabled: bool = False,
-        handoff_dir: str | Path = Path("artifacts") / "handoff",
-        no_auto_poc: bool = False,
-        wargame_mode: bool = False,
-        max_candidates: int | None = None,
-        llm_budget_usd: float | None = None,
-        dynamic_instruction_provider: Callable[[], str] | None = None,
-    ) -> dict:
-        log = get_logger(__name__)
-        manifest = load_tools_manifest()
-        session = {"target": target, "profile": self.profile}
-        log.info("session_start", extra=session)
-        budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
-        if hasattr(self.planner, "max_llm_steps"):
-            self.planner.max_llm_steps = min(int(getattr(self.planner, "max_llm_steps", budget.max_llm_calls)), budget.max_llm_calls)
-            if budget.max_llm_calls <= 0:
-                self.planner._llm_usable = False
-                self.planner._secondary_llm_usable = False
+        budget: CandidateCRSBudget,
+        out_dir: Path,
+    ) -> tuple[CandidateQueue, str, dict]:
+        """Build the candidate queue, write candidate/offline artifacts, and run verification.
 
-        def _effective_instruction() -> str:
-            base = str(instruction or "").strip()
-            if dynamic_instruction_provider is None:
-                return base
-            try:
-                live = str(dynamic_instruction_provider() or "").strip()
-            except Exception:
-                return base
-            if not live or live == base:
-                return base
-            if not base:
-                return live
-            return f"{base}\n\nLive operator update:\n{live}"
-
-        configured_scope = manifest.get("settings", {}).get("safety", {}).get("allowlist", [])
-        final_scope = list(configured_scope) + list(scope_allowlist or [])
-        if not self.scope_guard.allow(target=target, allowlist=final_scope):
-            raise RuntimeError(f"target out of scope: {target}")
-
-        project_root = Path(__file__).resolve().parents[1]
-        target_root = self._target_root_dir(project_root=project_root, target=target)
-        target_root.mkdir(parents=True, exist_ok=True)
-        out_dir = self._latest_run_dir(target_root) if resume else None
-        if out_dir is None:
-            out_dir = self._next_run_dir(target_root)
-            out_dir.mkdir(parents=True, exist_ok=True)
-        snapshot_path = out_dir / "snapshot.json"
-
-        if resume and snapshot_path.exists():
-            plan, run_logs = self._load_resume_state(snapshot_path=snapshot_path)
-            log.info("session_resumed", extra={"remaining_steps": len(plan)})
-        else:
-            planned = self.planner.bootstrap_plan(
-                target=target,
-                scenario=scenario,
-                scan_mode=scan_mode,
-                instruction=instruction,
-                profile=self.profile,
-                force=force,
-                kg=self.kg,
-            )
-            planned = self.scheduler.schedule(planned, profile=self.profile)
-            plan = deque(planned)
-            run_logs = []
-
-        completed_tools = {str(item.get("tool", "")) for item in run_logs if item.get("tool")}
-        pending_tools = {str(item.get("tool", "")) for item in plan if item.get("tool")}
-        completed_step_signatures = {
-            self._step_signature(item)
-            for item in run_logs
-            if item.get("tool") and item.get("target") is not None
-        }
-        pending_step_signatures = {
-            self._step_signature(item)
-            for item in plan
-            if item.get("tool")
-        }
-
-        self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
-        self._sync_latest_dir(target_root=target_root, out_dir=out_dir, file_names=["snapshot.json"])
-        
-        import concurrent.futures
-        max_concurrency = manifest.get("settings", {}).get("safety", {}).get("max_concurrency", 3)
-        verification_loop = 0
-        
-        while True:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max_concurrency) as executor:
-                while plan:
-                    batch = []
-                    while plan and len(batch) < max_concurrency:
-                        step = plan.popleft()
-                        batch.append(step)
-                        tool_name = step.get("tool")
-                        if tool_name:
-                            pending_tools.discard(str(tool_name))
-                            pending_step_signatures.discard(self._step_signature(step))
-                    
-                    futures = {}
-                    for step in batch:
-                        tool_name = step.get("tool")
-                        tool_meta = manifest.get("tools", {}).get(tool_name, {})
-                        destructive = bool(tool_meta.get("policy", {}).get("destructive", False))
-                        high_risk = bool(tool_meta.get("policy", {}).get("high_risk", False))
-                        rationale = {
-                            "observation": f"kg_nodes={len(self.kg.nodes)}",
-                            "hypothesis": f"{tool_name} can produce {','.join(output.get('type', '') for output in tool_meta.get('outputs', [])) or 'unknown'} observations",
-                            "next_action": tool_name,
-                            "capability": {
-                                "category": tool_meta.get("category"),
-                                "outputs": [output.get("type") for output in tool_meta.get("outputs", [])],
-                                "runners": list(tool_meta.get("runners", {}).keys()),
-                            },
-                            "policy": {"destructive": destructive, "high_risk": high_risk, "force": force},
-                        }
-                        gated_step = {**step, "destructive": destructive}
-                        gated_step["high_risk"] = high_risk
-        
-                        if not self.policy.allow(gated_step, profile=self.profile, force=force):
-                            log.warning("policy_blocked", extra={"step": step})
-                            run_logs.append(
-                                {
-                                    "tool": tool_name,
-                                    "target": step.get("target"),
-                                    "params": step.get("params", {}),
-                                    "execution_step": ExecutionStepPacket.from_step(
-                                        step_id=f"step-{len(run_logs) + 1:04d}",
-                                        step=gated_step,
-                                        actor="codex",
-                                        purpose=str(step.get("planner_rationale", "") or f"run {tool_name}"),
-                                        status="blocked",
-                                    ).to_dict(),
-                                    "exit_code": 403,
-                                    "reason": "policy_blocked",
-                                    "rationale": rationale,
-                                }
-                            )
-                            if tool_name:
-                                completed_tools.add(str(tool_name))
-                                completed_step_signatures.add(self._step_signature(step))
-                            continue
-                        
-                        future = executor.submit(self.runtime.execute, step, manifest)
-                        futures[future] = (step, tool_name, rationale)
-
-                    for future in concurrent.futures.as_completed(futures):
-                        step, tool_name, rationale = futures[future]
-                        try:
-                            result = future.result()
-                        except Exception as e:
-                            log.error("execution_error", extra={"error": str(e), "step": step})
-                            result = {"exit_code": 1, "stderr": str(e)}
-                            
-                        observations = self.planner.ingest_result(step, result)
-                        for obs in observations:
-                            obs.setdefault("source_tool", tool_name)
-                        log.info(
-                            "step_done tool=%s exit_code=%s observations=%s",
-                            tool_name,
-                            result.get("exit_code"),
-                            len(observations),
-                        )
-                        self.scheduler.record(tool=tool_name, exit_code=int(result.get("exit_code", 1)))
-                        run_logs.append(
-                            {
-                                "tool": tool_name,
-                                "target": step.get("target"),
-                                "params": step.get("params", {}),
-                                "execution_step": ExecutionStepPacket.from_step(
-                                    step_id=f"step-{len(run_logs) + 1:04d}",
-                                    step=step,
-                                    actor="codex",
-                                    purpose=str(step.get("planner_rationale", "") or f"run {tool_name}"),
-                                    status="completed" if int(result.get("exit_code", 1)) == 0 else "failed",
-                                ).to_dict(),
-                                "runner": result.get("runner"),
-                                "exit_code": result.get("exit_code"),
-                                "observations": len(observations),
-                                "cached": bool(result.get("cached", False)),
-                                "stderr": str(result.get("stderr", ""))[:500],
-                                "rationale": rationale,
-                                "planner_source": step.get("planner_source", "bootstrap"),
-                                "planner_rationale": step.get("planner_rationale", ""),
-                                "planner_review_rationale": step.get("planner_review_rationale", ""),
-                            }
-                        )
-                        self.kg.apply_observations(observations)
-                        evidence_item = self.evidence.add(step, result, observations)
-                        claims = self._build_claims(step, evidence_item["evidence_id"], observations)
-                        self.evidence.add_claims(claims)
-                        if tool_name:
-                            completed_tools.add(str(tool_name))
-                            completed_step_signatures.add(self._step_signature(step))
-                            
-                        next_steps = self.planner.self_correct(
-                            step,
-                            result,
-                            observations=observations,
-                            profile=self.profile,
-                            completed_tools=completed_tools | completed_step_signatures,
-                            pending_tools=pending_tools | pending_step_signatures,
-                            scan_mode=scan_mode,
-                            instruction=_effective_instruction(),
-                            force=force,
-                            kg=self.kg,
-                        )
-                        next_steps = self.scheduler.schedule(next_steps, profile=self.profile)
-                        for next_step in next_steps:
-                            next_tool = str(next_step.get("tool", ""))
-                            if not next_tool:
-                                continue
-                            next_signature = self._step_signature(next_step)
-                            if self._is_multi_instance_tool(next_tool):
-                                if next_signature in completed_step_signatures or next_signature in pending_step_signatures:
-                                    continue
-                            else:
-                                if next_tool in completed_tools or next_tool in pending_tools:
-                                    continue
-                            next_step.setdefault("planner_source", "heuristic")
-                            next_step.setdefault("planner_rationale", f"follow-up after {tool_name} exit={result.get('exit_code')}")
-                            log.info("self_correct_append", extra={"step": next_step})
-                            plan.append(next_step)
-                            pending_tools.add(next_tool)
-                            pending_step_signatures.add(next_signature)
-                            
-                    self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
-                    write_text(str(out_dir / "runlog.json"), json.dumps(run_logs, ensure_ascii=True))
-                    write_text(str(out_dir / "runlog.summary.md"), self._summarize_run_logs(run_logs))
-                    self._sync_latest_dir(
-                        target_root=target_root,
-                        out_dir=out_dir,
-                        file_names=["snapshot.json", "runlog.json", "runlog.summary.md"],
-                    )
-
-            candidate_queue = CandidateQueue.from_evidence(
-                target=target,
-                evidence=self.evidence,
-                limit=budget.max_candidates,
-            )
-            report_md = build_markdown_report(
-                target=target,
-                kg=self.kg,
-                evidence=self.evidence,
-                candidates=candidate_queue.to_dict().get("candidates", []),
-            )
-            write_text(
-                str(out_dir / "candidates.json"),
-                json.dumps(
-                    {
-                        "mode": "candidate_driven_crs",
-                        "budget": budget.to_dict(),
-                        **candidate_queue.to_dict(),
-                    },
-                    ensure_ascii=True,
-                ),
-            )
-            offline_focus = build_offline_focus_bundle(target=target, evidence=self.evidence)
-            write_text(str(out_dir / "offline_focus.json"), json.dumps(offline_focus, ensure_ascii=True))
-            write_candidate_files(offline_focus, out_dir)
-            verification = VerificationJudge().evaluate(
-                target=target,
-                profile=self.profile,
-                report_md=report_md,
-                evidence=self.evidence,
-                kg=self.kg,
-            )
-            if not self._should_continue_from_verification(verification, verification_loop):
-                break
-            verification_loop += 1
-            followup_steps = self._verification_feedback_steps(
-                target=target,
-                verification=verification,
-                completed_tools=completed_tools | completed_step_signatures,
-                pending_tools=pending_tools | pending_step_signatures,
-                scan_mode=scan_mode,
-                force=force,
-                operator_instruction=_effective_instruction(),
-            )
-            followup_steps = self.scheduler.schedule(followup_steps, profile=self.profile)
-            appended = 0
-            for next_step in followup_steps:
-                next_tool = str(next_step.get("tool", ""))
-                if not next_tool:
-                    continue
-                next_signature = self._step_signature(next_step)
-                if self._is_multi_instance_tool(next_tool):
-                    if next_signature in completed_step_signatures or next_signature in pending_step_signatures:
-                        continue
-                else:
-                    if next_tool in completed_tools or next_tool in pending_tools:
-                        continue
-                next_step.setdefault("planner_source", "verification_feedback")
-                next_step.setdefault(
-                    "planner_rationale",
-                    self._verification_followup_instruction(verification),
-                )
-                plan.append(next_step)
-                pending_tools.add(next_tool)
-                pending_step_signatures.add(next_signature)
-                appended += 1
-            if appended == 0:
-                break
-            self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
-            self._sync_latest_dir(
-                target_root=target_root,
-                out_dir=out_dir,
-                file_names=["snapshot.json", "runlog.json", "runlog.summary.md"],
-            )
-
+        Shared by the mid-loop verification checkpoint and the final finalize pass so both
+        paths stay identical. Returns the candidate queue, the markdown report body, and the
+        verification result.
+        """
         candidate_queue = CandidateQueue.from_evidence(
             target=target,
             evidence=self.evidence,
@@ -1317,16 +1203,8 @@ class SAGECoreOrchestrator:
             evidence=self.evidence,
             candidates=candidate_queue.to_dict().get("candidates", []),
         )
-        report_html = build_html_report(
-            target=target,
-            kg=self.kg,
-            evidence=self.evidence,
-            candidates=candidate_queue.to_dict().get("candidates", []),
-        )
-        candidates_path = out_dir / "candidates.json"
-        offline_focus_path = out_dir / "offline_focus.json"
         write_text(
-            str(candidates_path),
+            str(out_dir / "candidates.json"),
             json.dumps(
                 {
                     "mode": "candidate_driven_crs",
@@ -1337,24 +1215,76 @@ class SAGECoreOrchestrator:
             ),
         )
         offline_focus = build_offline_focus_bundle(target=target, evidence=self.evidence)
-        write_text(str(offline_focus_path), json.dumps(offline_focus, ensure_ascii=True))
+        write_text(str(out_dir / "offline_focus.json"), json.dumps(offline_focus, ensure_ascii=True))
         write_candidate_files(offline_focus, out_dir)
-        final_verification = VerificationJudge().evaluate(
+        verification = VerificationJudge().evaluate(
             target=target,
             profile=self.profile,
             report_md=report_md,
             evidence=self.evidence,
             kg=self.kg,
         )
+        return candidate_queue, report_md, verification
+
+    def _bootstrap_or_resume_plan(
+        self,
+        *,
+        target: str,
+        cfg: RunConfig,
+        snapshot_path: Path,
+    ) -> tuple[deque, list[dict]]:
+        """Load a resumable plan from a snapshot, or bootstrap a fresh plan from the scenario."""
+        log = get_logger(__name__)
+        if cfg.resume and snapshot_path.exists():
+            plan, run_logs = self._load_resume_state(snapshot_path=snapshot_path)
+            log.info("session_resumed", extra={"remaining_steps": len(plan)})
+            return plan, run_logs
+        planned = self.planner.bootstrap_plan(
+            target=target,
+            scenario=cfg.scenario,
+            scan_mode=cfg.scan_mode,
+            instruction=cfg.instruction,
+            profile=self.profile,
+            force=cfg.force,
+            kg=self.kg,
+        )
+        planned = self.scheduler.schedule(planned, profile=self.profile)
+        return deque(planned), []
+
+    def _finalize_run(
+        self,
+        *,
+        target: str,
+        cfg: RunConfig,
+        project_root: Path,
+        target_root: Path,
+        out_dir: Path,
+        snapshot_path: Path,
+        run_logs: list[dict],
+        candidate_queue: CandidateQueue,
+        report_md: str,
+        final_verification: dict,
+    ) -> dict:
+        """Write the final report/runlog/snapshot artifacts, optional handoff packets, and
+        return the run result dictionary."""
+        log = get_logger(__name__)
+        report_html = build_html_report(
+            target=target,
+            kg=self.kg,
+            evidence=self.evidence,
+            candidates=candidate_queue.to_dict().get("candidates", []),
+        )
+        candidates_path = out_dir / "candidates.json"
+        offline_focus_path = out_dir / "offline_focus.json"
         handoff_artifacts = (
             self._write_handoff_artifacts(
                 target=target,
                 verification=final_verification,
-                handoff_dir=handoff_dir,
-                no_auto_poc=no_auto_poc,
-                wargame_mode=wargame_mode,
+                handoff_dir=cfg.handoff_dir,
+                no_auto_poc=cfg.no_auto_poc,
+                wargame_mode=cfg.wargame_mode,
             )
-            if handoff_enabled
+            if cfg.handoff_enabled
             else []
         )
         md_path = out_dir / "report.md"
@@ -1390,3 +1320,212 @@ class SAGECoreOrchestrator:
             "verification": final_verification,
             "handoff_artifacts": handoff_artifacts,
         }
+
+    def run(
+        self,
+        target: str,
+        force: bool = False,
+        resume: bool = False,
+        scenario: str = "default",
+        scope_allowlist: list[str] | None = None,
+        scan_mode: str = "balanced",
+        instruction: str = "",
+        handoff_enabled: bool = False,
+        handoff_dir: str | Path = Path("artifacts") / "handoff",
+        no_auto_poc: bool = False,
+        wargame_mode: bool = False,
+        max_candidates: int | None = None,
+        llm_budget_usd: float | None = None,
+        identities: list[dict] | None = None,
+        dynamic_instruction_provider: Callable[[], str] | None = None,
+    ) -> dict:
+        cfg = RunConfig(
+            force=force,
+            resume=resume,
+            scenario=scenario,
+            scope_allowlist=list(scope_allowlist or []),
+            scan_mode=scan_mode,
+            instruction=instruction,
+            handoff_enabled=handoff_enabled,
+            handoff_dir=handoff_dir,
+            no_auto_poc=no_auto_poc,
+            wargame_mode=wargame_mode,
+            max_candidates=max_candidates,
+            llm_budget_usd=llm_budget_usd,
+            identities=list(identities or []),
+            dynamic_instruction_provider=dynamic_instruction_provider,
+        )
+        self._configure_identities(cfg.identities)
+        self._configure_browser()
+        log = get_logger(__name__)
+        manifest = load_tools_manifest()
+        session = {"target": target, "profile": self.profile}
+        log.info("session_start", extra=session)
+        budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
+        if hasattr(self.planner, "max_llm_steps"):
+            self.planner.max_llm_steps = min(int(getattr(self.planner, "max_llm_steps", budget.max_llm_calls)), budget.max_llm_calls)
+            if budget.max_llm_calls <= 0:
+                self.planner._llm_usable = False
+                self.planner._secondary_llm_usable = False
+
+        def _effective_instruction() -> str:
+            base = str(instruction or "").strip()
+            if dynamic_instruction_provider is None:
+                return base
+            try:
+                live = str(dynamic_instruction_provider() or "").strip()
+            except Exception:
+                return base
+            if not live or live == base:
+                return base
+            if not base:
+                return live
+            return f"{base}\n\nLive operator update:\n{live}"
+
+        configured_scope = manifest.get("settings", {}).get("safety", {}).get("allowlist", [])
+        final_scope = list(configured_scope) + list(scope_allowlist or [])
+        self._enforce_risky_scope_requirement(
+            target=target,
+            final_scope=final_scope,
+            cfg=cfg,
+        )
+        if not self.scope_guard.allow(target=target, allowlist=final_scope):
+            raise RuntimeError(f"target out of scope: {target}")
+
+        project_root = Path(__file__).resolve().parents[1]
+        target_root = self._target_root_dir(project_root=project_root, target=target)
+        target_root.mkdir(parents=True, exist_ok=True)
+        out_dir = self._latest_run_dir(target_root) if resume else None
+        if out_dir is None:
+            out_dir = self._next_run_dir(target_root)
+            out_dir.mkdir(parents=True, exist_ok=True)
+        snapshot_path = out_dir / "snapshot.json"
+
+        plan, run_logs = self._bootstrap_or_resume_plan(
+            target=target,
+            cfg=cfg,
+            snapshot_path=snapshot_path,
+        )
+
+        state = ExecState(
+            plan=plan,
+            run_logs=run_logs,
+            completed_tools={str(item.get("tool", "")) for item in run_logs if item.get("tool")},
+            pending_tools={str(item.get("tool", "")) for item in plan if item.get("tool")},
+            completed_step_signatures={
+                self._step_signature(item)
+                for item in run_logs
+                if item.get("tool") and item.get("target") is not None
+            },
+            pending_step_signatures={
+                self._step_signature(item) for item in plan if item.get("tool")
+            },
+        )
+
+        self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=state.plan, run_logs=state.run_logs, status="running")
+        self._sync_latest_dir(target_root=target_root, out_dir=out_dir, file_names=["snapshot.json"])
+
+        max_concurrency = manifest.get("settings", {}).get("safety", {}).get("max_concurrency", 3)
+        verification_loop = 0
+        executor = PlanExecutor(
+            kg=self.kg,
+            evidence=self.evidence,
+            policy=self.policy,
+            scheduler=self.scheduler,
+            planner=self.planner,
+            runtime=self.runtime,
+            profile=self.profile,
+            step_signature=self._step_signature,
+            is_multi_instance_tool=self._is_multi_instance_tool,
+            build_claims=self._build_claims,
+            write_snapshot=self._write_snapshot,
+            sync_latest_dir=self._sync_latest_dir,
+            summarize_run_logs=self._summarize_run_logs,
+        )
+
+        signal_pack_names = signal_packs.packs_for(profile=self.profile, wargame=cfg.wargame_mode)
+        oob_listener, oob_base_url = self._start_oob_listener()
+        while True:
+            executor.drain(
+                state=state,
+                cfg=cfg,
+                manifest=manifest,
+                max_concurrency=max_concurrency,
+                final_scope=final_scope,
+                signal_pack_names=signal_pack_names,
+                out_dir=out_dir,
+                target_root=target_root,
+                snapshot_path=snapshot_path,
+                effective_instruction=_effective_instruction,
+                oob_base_url=oob_base_url,
+            )
+
+            _, _, verification = self._build_candidates_report_and_verify(
+                target=target,
+                budget=budget,
+                out_dir=out_dir,
+            )
+            if not self._should_continue_from_verification(verification, verification_loop):
+                break
+            verification_loop += 1
+            followup_steps = self._verification_feedback_steps(
+                target=target,
+                verification=verification,
+                completed_tools=state.completed_tools | state.completed_step_signatures,
+                pending_tools=state.pending_tools | state.pending_step_signatures,
+                scan_mode=cfg.scan_mode,
+                force=cfg.force,
+                operator_instruction=_effective_instruction(),
+            )
+            followup_steps = self.scheduler.schedule(followup_steps, profile=self.profile)
+            appended = 0
+            for next_step in followup_steps:
+                next_tool = str(next_step.get("tool", ""))
+                if not next_tool:
+                    continue
+                next_signature = self._step_signature(next_step)
+                if self._is_multi_instance_tool(next_tool):
+                    if next_signature in state.completed_step_signatures or next_signature in state.pending_step_signatures:
+                        continue
+                else:
+                    if next_tool in state.completed_tools or next_tool in state.pending_tools:
+                        continue
+                next_step.setdefault("planner_source", "verification_feedback")
+                next_step.setdefault(
+                    "planner_rationale",
+                    self._verification_followup_instruction(verification),
+                )
+                state.plan.append(next_step)
+                state.pending_tools.add(next_tool)
+                state.pending_step_signatures.add(next_signature)
+                appended += 1
+            if appended == 0:
+                break
+            self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=state.plan, run_logs=state.run_logs, status="running")
+            self._sync_latest_dir(
+                target_root=target_root,
+                out_dir=out_dir,
+                file_names=["snapshot.json", "runlog.json", "runlog.summary.md"],
+            )
+
+        if oob_listener is not None:
+            self._correlate_oob(listener=oob_listener, target=target)
+            oob_listener.stop()
+
+        candidate_queue, report_md, final_verification = self._build_candidates_report_and_verify(
+            target=target,
+            budget=budget,
+            out_dir=out_dir,
+        )
+        return self._finalize_run(
+            target=target,
+            cfg=cfg,
+            project_root=project_root,
+            target_root=target_root,
+            out_dir=out_dir,
+            snapshot_path=snapshot_path,
+            run_logs=run_logs,
+            candidate_queue=candidate_queue,
+            report_md=report_md,
+            final_verification=final_verification,
+        )

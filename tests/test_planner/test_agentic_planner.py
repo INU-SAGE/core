@@ -105,7 +105,7 @@ def test_agentic_self_correct_normalizes_llm_command_when_forced():
             "target": "http://example.com",
             "params": {
                 "command": "curl -s http://example.com/xss?q=%3Cscript%3E1%3C/script%3E",
-                "workdir": "/Users/unreal/Documents/졸작/sage/artifacts/http_example.com/poc",
+                "workdir": planner._artifact_root("http://example.com"),
             },
             "time_based": True,
             "planner_source": "agentic_primary",

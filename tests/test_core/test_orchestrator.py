@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from sage.core.mcp_audit import MCPAuditRunner
 from sage.core.orchestrator import SAGECoreOrchestrator
 
@@ -29,6 +31,47 @@ def test_form_submit_and_browser_visit_are_multi_instance():
     assert orchestrator._is_multi_instance_tool("form_submit") is True
     assert orchestrator._is_multi_instance_tool("browser_visit") is True
     assert orchestrator._is_multi_instance_tool("whatweb") is False
+
+
+def test_orchestrator_requires_scope_for_remote_exploit(monkeypatch):
+    monkeypatch.setattr(
+        "sage.core.orchestrator.load_tools_manifest",
+        lambda: {"tools": {}, "settings": {"safety": {"allowlist": [], "max_concurrency": 1}}},
+    )
+
+    with pytest.raises(RuntimeError, match="explicit --scope"):
+        SAGECoreOrchestrator(profile="exploit").run(target="http://example.com")
+
+
+def test_orchestrator_allows_scoped_remote_exploit(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "sage.core.orchestrator.load_tools_manifest",
+        lambda: {"tools": {}, "settings": {"safety": {"allowlist": [], "max_concurrency": 1}}},
+    )
+    monkeypatch.setattr(
+        SAGECoreOrchestrator,
+        "_target_root_dir",
+        classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "target"),
+    )
+
+    class _StubPlanner:
+        _retry_count = {}
+
+        def bootstrap_plan(self, **kwargs):
+            return []
+
+    class _StubJudge:
+        def evaluate(self, **kwargs):
+            return {"verdict": "pass", "final_score": 75, "reason": "ok", "next_actions": []}
+
+    monkeypatch.setattr("sage.core.orchestrator.VerificationJudge", _StubJudge)
+
+    result = SAGECoreOrchestrator(profile="exploit", planner=_StubPlanner()).run(
+        target="http://example.com",
+        scope_allowlist=["example.com"],
+    )
+
+    assert result["target"] == "http://example.com"
 
 
 def test_runlog_summary_includes_dual_planner_step_metadata():

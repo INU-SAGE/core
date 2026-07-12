@@ -1,0 +1,197 @@
+"""Deterministic detection scoring for the SAGE evaluation harness.
+
+Given a SAGE run's output (candidate queue + verification confirmations) and a target's
+ground-truth expected vulnerability classes, this computes recall / misses / false
+positives so detection performance can be tracked as a number across changes.
+
+The point is *before/after* measurement: save a baseline aggregate, then after adding a
+new detector/probe re-run and compare. All pure functions — no I/O, no live requests.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import re
+from typing import Any
+
+# Canonical vuln classes and the many labels SAGE emits for each (candidates + confirmations
+# + signal-pack observation values). Keys are normalized (lowercase, alphanumerics only).
+_ALIASES: dict[str, str] = {}
+
+
+def _register(canonical: str, *labels: str) -> None:
+    for label in (canonical, *labels):
+        _ALIASES[re.sub(r"[^a-z0-9]", "", label.lower())] = canonical
+
+
+_register("SQLi", "sql", "sqlinjection", "sqlerrordisclosure", "sqlinputreachesparser",
+          "booleaninjection", "blindsqli", "timebasedinjection")
+_register("XSS", "reflectedxss", "inputreflection", "crosssitescripting", "storedxss", "domxss")
+_register("IDOR", "bola", "sensitiveobjectexposure", "accesscontrolbypass",
+          "brokenaccesscontrol", "authz", "brokenobjectlevelauthorization")
+_register("RCE", "commandinjection", "commandexecutionoutput", "shellcommandexecution",
+          "os_command_injection", "oscommandinjection")
+_register("LFI", "pathtraversal", "arbitraryfileread", "filereadoutput", "directorytraversal")
+_register("SSRF", "serversiderequestforgery")
+_register("OpenRedirect", "openredirect", "unvalidatedredirect")
+_register("CORSMisconfiguration", "cors", "corsmisconfig")
+_register("CRLFInjection", "crlf", "httpresponsesplitting", "headerinjection")
+_register("HostHeaderInjection", "hostheader", "hostheaderinjection")
+_register("XSS", "domxsssink", "unescapedoutput", "domxss", "clientsidexss")
+_register("RCE", "codeinjectionsink", "unsafedeserialization", "deserialization")
+_register("XXE", "xmlexternalentity", "externalentity")
+_register("SSTI", "serversidetemplateinjection", "templateinjection")
+_register("AuthBypass", "authn", "authenticationbypass")
+_register("InfoLeak", "exposure", "debuginfodisclosure", "informationdisclosure",
+          "debugerror", "servererrorfrominput")
+_register("SecretExposure", "secretleak", "credentialleak", "keyleak")
+_register("SensitiveFileExposure", "exposedfile", "envfileexposure", "gitexposure")
+_register("SecurityMisconfiguration", "securitymisconfig", "missingsecurityheaders",
+          "insecurecookie", "cookieflags")
+_register("FlagCapture", "flag", "challengegoalreached")
+_register("ValidCredentials", "validcredentialsfound", "credentialstuffing", "defaultcredentials")
+_register("Upload", "fileupload", "unrestrictedupload")
+
+
+def canonical_class(label: str) -> str:
+    """Map any vuln-class label to its canonical form (unknowns returned title-normalized)."""
+    key = re.sub(r"[^a-z0-9]", "", str(label or "").lower())
+    if key in _ALIASES:
+        return _ALIASES[key]
+    return str(label or "").strip() or "Unknown"
+
+
+@dataclass
+class RunScore:
+    target: str
+    expected: list[str]
+    detected: list[str] = field(default_factory=list)          # expected classes seen (any tier)
+    confirmed: list[str] = field(default_factory=list)         # expected classes confirmed
+    missed: list[str] = field(default_factory=list)
+    false_positives: list[str] = field(default_factory=list)   # confirmed classes not expected
+    flag_expected: bool = False
+    flag_captured: bool = False
+
+    @property
+    def recall(self) -> float:
+        return len(self.detected) / len(self.expected) if self.expected else 1.0
+
+    @property
+    def confirmed_recall(self) -> float:
+        return len(self.confirmed) / len(self.expected) if self.expected else 1.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "target": self.target,
+            "expected": self.expected,
+            "detected": self.detected,
+            "confirmed": self.confirmed,
+            "missed": self.missed,
+            "false_positives": self.false_positives,
+            "flag_expected": self.flag_expected,
+            "flag_captured": self.flag_captured,
+            "recall": round(self.recall, 4),
+            "confirmed_recall": round(self.confirmed_recall, 4),
+        }
+
+
+def _classes_from_candidates(candidates: list[dict[str, Any]]) -> set[str]:
+    return {canonical_class(c.get("vuln_class", "")) for c in candidates or [] if c.get("vuln_class")}
+
+
+def _classes_from_confirmations(confirmations: list[dict[str, Any]], *, only_confirmed: bool) -> set[str]:
+    out: set[str] = set()
+    for finding in confirmations or []:
+        if only_confirmed and str(finding.get("status", "")) != "confirmed":
+            continue
+        vuln_class = finding.get("vuln_class")
+        if vuln_class:
+            out.add(canonical_class(vuln_class))
+    return out
+
+
+def score_run(
+    *,
+    target: str,
+    expected_classes: list[str],
+    candidates: list[dict[str, Any]] | None = None,
+    confirmations: list[dict[str, Any]] | None = None,
+    expected_flag: bool = False,
+) -> RunScore:
+    """Score one target run against its ground-truth expected classes.
+
+    ``detected`` counts an expected class found at any tier (candidate or confirmation).
+    ``confirmed`` counts it only if a confirmation reached the ``confirmed`` tier.
+    ``false_positives`` counts *confirmed* classes that were not expected (exploratory
+    candidates/likely/suspected are not penalized).
+    """
+    expected = [canonical_class(c) for c in expected_classes]
+    expected_set = set(expected)
+
+    detected_any = _classes_from_candidates(candidates) | _classes_from_confirmations(confirmations, only_confirmed=False)
+    confirmed_set = _classes_from_confirmations(confirmations, only_confirmed=True)
+
+    detected = sorted(expected_set & detected_any)
+    confirmed = sorted(expected_set & confirmed_set)
+    missed = sorted(expected_set - detected_any)
+    false_positives = sorted(confirmed_set - expected_set)
+
+    flag_captured = "FlagCapture" in detected_any
+    return RunScore(
+        target=target,
+        expected=expected,
+        detected=detected,
+        confirmed=confirmed,
+        missed=missed,
+        false_positives=false_positives,
+        flag_expected=expected_flag,
+        flag_captured=flag_captured,
+    )
+
+
+def aggregate(scores: list[RunScore]) -> dict[str, Any]:
+    """Aggregate per-target scores into overall (micro) detection metrics."""
+    total_expected = sum(len(s.expected) for s in scores)
+    total_detected = sum(len(s.detected) for s in scores)
+    total_confirmed = sum(len(s.confirmed) for s in scores)
+    total_fp = sum(len(s.false_positives) for s in scores)
+    flags_expected = [s for s in scores if s.flag_expected]
+    flags_captured = sum(1 for s in flags_expected if s.flag_captured)
+
+    per_class: dict[str, dict[str, int]] = {}
+    for s in scores:
+        for cls in s.expected:
+            bucket = per_class.setdefault(cls, {"expected": 0, "detected": 0, "confirmed": 0})
+            bucket["expected"] += 1
+            if cls in s.detected:
+                bucket["detected"] += 1
+            if cls in s.confirmed:
+                bucket["confirmed"] += 1
+
+    return {
+        "targets": len(scores),
+        "total_expected": total_expected,
+        "total_detected": total_detected,
+        "total_confirmed": total_confirmed,
+        "false_positives": total_fp,
+        "recall": round(total_detected / total_expected, 4) if total_expected else 1.0,
+        "confirmed_recall": round(total_confirmed / total_expected, 4) if total_expected else 1.0,
+        "flag_capture_rate": round(flags_captured / len(flags_expected), 4) if flags_expected else None,
+        "per_class": per_class,
+    }
+
+
+def compare_to_baseline(baseline: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """Return the before/after deltas for the headline detection metrics."""
+    def delta(key: str) -> float | None:
+        b, c = baseline.get(key), current.get(key)
+        if b is None or c is None:
+            return None
+        return round(c - b, 4)
+
+    return {
+        "recall": {"before": baseline.get("recall"), "after": current.get("recall"), "delta": delta("recall")},
+        "confirmed_recall": {"before": baseline.get("confirmed_recall"), "after": current.get("confirmed_recall"), "delta": delta("confirmed_recall")},
+        "total_detected": {"before": baseline.get("total_detected"), "after": current.get("total_detected"), "delta": delta("total_detected")},
+        "false_positives": {"before": baseline.get("false_positives"), "after": current.get("false_positives"), "delta": delta("false_positives")},
+    }

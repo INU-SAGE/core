@@ -1,0 +1,119 @@
+"""Text/target/endpoint parsing helpers for the adaptive planner.
+
+Small pure functions for normalizing targets, deriving instruction tags, canonicalizing
+endpoints, and safely decoding JSON-ish tool output. Extracted from
+``AdaptivePlannerSelfCorrection`` so the planner core stays focused on orchestration.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from typing import Any
+from urllib.parse import urljoin, urlparse
+
+
+def normalize_targets(target: str) -> tuple[str, str, bool]:
+    is_http_target = target.startswith("http://") or target.startswith("https://")
+    parsed = urlparse(target if is_http_target else f"http://{target}")
+    host = parsed.hostname or target
+    web_target = target if is_http_target else f"http://{target}"
+    return host, web_target, is_http_target
+
+
+def instruction_tags(instruction: str) -> set[str]:
+    text = (instruction or "").lower()
+    tags: set[str] = set()
+    if any(token in text for token in ["xss", "cross site"]):
+        tags.add("xss")
+    if any(token in text for token in ["sql", "sqli", "injection"]):
+        tags.add("sqli")
+    if any(token in text for token in ["graphql", "api"]):
+        tags.add("api")
+    if any(token in text for token in ["mcp", "model context protocol"]):
+        tags.add("mcp")
+        tags.add("api")
+    if any(token in text for token in ["tls", "ssl", "https", "certificate"]):
+        tags.add("tls")
+    if any(token in text for token in ["crawl", "endpoint", "content discovery", "dir"]):
+        tags.add("discovery")
+    if any(token in text for token in ["browser", "render", "javascript", "js", "dom"]):
+        tags.add("browser")
+    if any(token in text for token in ["context-derived hypothesis", "use the local codebase as the primary guide", "authoritative", "repo-derived leads"]):
+        tags.add("focused")
+    if any(token in text for token in ["flag", "flag.txt", "wargame", "ctf", "dreamhack"]):
+        tags.add("wargame")
+    return tags
+
+
+def has_explicit_port(target: str) -> bool:
+    parsed = urlparse(target if target.startswith(("http://", "https://")) else f"http://{target}")
+    return parsed.port is not None
+
+
+def extract_endpoints(observations: list[dict]) -> list[str]:
+    endpoints: list[str] = []
+    for item in observations:
+        if str(item.get("type", "")) != "endpoint":
+            continue
+        value = str(item.get("value", "")).strip()
+        if not value:
+            continue
+        endpoints.append(value)
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for endpoint in endpoints:
+        if endpoint in seen:
+            continue
+        seen.add(endpoint)
+        deduped.append(endpoint)
+    return deduped
+
+
+def canonical_endpoint(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith(("http://", "https://")):
+        parsed = urlparse(text)
+        path = parsed.path or "/"
+        if path != "/" and path.endswith("/"):
+            path = path.rstrip("/")
+        return f"{parsed.scheme}://{parsed.netloc}{path}"
+    return text.rstrip("/") or text
+
+
+def step_url(step: dict) -> str:
+    target = str(step.get("target", "") or "")
+    params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
+    url = str(params.get("url", "") or "").strip()
+    if url:
+        return url
+    path = str(params.get("path", "") or "").strip()
+    if not path:
+        return target
+    if path.startswith(("http://", "https://")):
+        return path
+    return urljoin(target.rstrip("/") + "/", path.lstrip("/"))
+
+
+def truncate_text(text: str, limit: int = 2000) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit]
+
+
+def safe_json_structure(raw: Any) -> Any | None:
+    if isinstance(raw, (dict, list)):
+        return raw
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+    try:
+        return ast.literal_eval(text)
+    except Exception:
+        return None

@@ -126,6 +126,74 @@ tools:
         field: "value"
         confidence: 0.85
 
+  differential_probe:
+    category: agent
+    summary: "Active baseline-vs-crafted differential probe scored by the deterministic diff engine"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "differential_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.8
+
+  oob_probe:
+    category: agent
+    summary: "Out-of-band probe: inject token-bearing callback URLs (SSRF/RCE/SQLi/XXE) and correlate collaborator callbacks"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "oob_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "oob_probe"
+        field: "value"
+        confidence: 0.9
+
+  misconfig_probe:
+    category: agent
+    summary: "Deterministic header/redirect misconfiguration probe (open redirect, CORS, CRLF)"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "misconfig_probe"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.85
+
+  authz_probe:
+    category: agent
+    summary: "Access-control probe: replay a request across identities + anonymous to detect broken access control / IDOR"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "authz_probe"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.85
+
   form_submit:
     category: agent
     summary: "Submit a previously discovered form with session reuse"
@@ -148,6 +216,23 @@ tools:
       - type: "reflection"
         field: "value"
         confidence: 0.85
+
+  dom_xss_probe:
+    category: agent
+    summary: "Execute candidate XSS payloads in a real browser to confirm client-side/DOM XSS"
+    install:
+      method: system
+      bin: "python3"
+    runners:
+      builtin_browser:
+        kind: "dom_xss_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.95
 
   browser_visit:
     category: agent

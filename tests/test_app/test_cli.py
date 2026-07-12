@@ -264,20 +264,34 @@ def test_offline_run_disables_planner_llms_and_defaults_local_baron(monkeypatch,
             pass
 
         def run(self, **kwargs):
-            calls.append(kwargs)
+            record = dict(kwargs)
+            record["_env"] = {
+                "SAGE_OFFLINE_MODE": cli.os.environ.get("SAGE_OFFLINE_MODE"),
+                "SAGE_MAX_LLM_CALLS": cli.os.environ.get("SAGE_MAX_LLM_CALLS"),
+                "SAGE_LLM_PROVIDER": cli.os.environ.get("SAGE_LLM_PROVIDER"),
+                "SAGE_PLANNER_LLM_PROVIDER": cli.os.environ.get("SAGE_PLANNER_LLM_PROVIDER"),
+                "SAGE_VERIFY_LLM_PROVIDER": cli.os.environ.get("SAGE_VERIFY_LLM_PROVIDER"),
+                "SAGE_REVIEW_PRIMARY_LLM_MODEL": cli.os.environ.get("SAGE_REVIEW_PRIMARY_LLM_MODEL"),
+                "SAGE_POC_LLM_MODEL": cli.os.environ.get("SAGE_POC_LLM_MODEL"),
+            }
+            calls.append(record)
             return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
 
     monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
 
     assert cli.main(["run", "http://example.com", "--offline"]) == 0
     assert calls
-    assert cli.os.environ["SAGE_OFFLINE_MODE"] == "1"
-    assert cli.os.environ["SAGE_MAX_LLM_CALLS"] == "0"
-    assert "SAGE_LLM_PROVIDER" not in cli.os.environ
-    assert "SAGE_PLANNER_LLM_PROVIDER" not in cli.os.environ
-    assert cli.os.environ["SAGE_VERIFY_LLM_PROVIDER"] == "ollama"
-    assert cli.os.environ["SAGE_REVIEW_PRIMARY_LLM_MODEL"] == cli.BARON_OLLAMA_MODEL
-    assert cli.os.environ["SAGE_POC_LLM_MODEL"] == cli.BARON_OLLAMA_MODEL
+    env = calls[-1]["_env"]
+    assert env["SAGE_OFFLINE_MODE"] == "1"
+    assert env["SAGE_MAX_LLM_CALLS"] == "0"
+    assert env["SAGE_LLM_PROVIDER"] is None
+    assert env["SAGE_PLANNER_LLM_PROVIDER"] is None
+    assert env["SAGE_VERIFY_LLM_PROVIDER"] == "ollama"
+    assert env["SAGE_REVIEW_PRIMARY_LLM_MODEL"] == cli.BARON_OLLAMA_MODEL
+    assert env["SAGE_POC_LLM_MODEL"] == cli.BARON_OLLAMA_MODEL
+    assert "SAGE_OFFLINE_MODE" not in cli.os.environ
+    assert cli.os.environ["SAGE_LLM_PROVIDER"] == "openai"
+    assert cli.os.environ["SAGE_PLANNER_LLM_PROVIDER"] == "openai"
     assert "Offline safe mode" in calls[-1]["instruction"]
 
 
@@ -292,7 +306,9 @@ def test_offline_run_with_context_still_reads_local_context(monkeypatch, tmp_pat
             pass
 
         def run(self, **kwargs):
-            calls.append(kwargs)
+            record = dict(kwargs)
+            record["_offline_mode"] = cli.os.environ.get("SAGE_OFFLINE_MODE")
+            calls.append(record)
             return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
 
     monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
@@ -301,7 +317,9 @@ def test_offline_run_with_context_still_reads_local_context(monkeypatch, tmp_pat
     assert len(calls) == 2
     assert calls[0]["target"] == str(context_file.resolve())
     assert calls[1]["target"] == "http://example.com"
-    assert cli.os.environ["SAGE_OFFLINE_MODE"] == "1"
+    assert calls[0]["_offline_mode"] == "1"
+    assert calls[1]["_offline_mode"] == "1"
+    assert "SAGE_OFFLINE_MODE" not in cli.os.environ
 
 
 def test_offline_poc_instruction_marks_explicit_poc_mode(monkeypatch, tmp_path):

@@ -35,3 +35,42 @@ def test_build_markdown_report_groups_surface_candidates():
     assert "AuthZ, IDOR" in report
     assert "## Evidence Highlights" in report
 
+
+def test_report_renders_confirmed_findings_section():
+    evidence = EvidenceStore(
+        items=[
+            {
+                "evidence_id": "evi-oob",
+                "step": {"tool": "oob_correlation", "target": "http://t/"},
+                "runner": "builtin",
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": "",
+                "observations": [
+                    {
+                        "type": "oob_finding",
+                        "value": "SSRF",
+                        "status": "confirmed",
+                        "confidence": 0.95,
+                        "rationale": "Out-of-band callback received for the SSRF probe.",
+                        "signals": ["oob_callback:ssrf"],
+                    }
+                ],
+            }
+        ],
+        claims=[],
+    )
+
+    report = build_markdown_report("http://t/", KnowledgeGraph(), evidence)
+
+    assert "## Confirmed Findings" in report
+    assert "confirmed: 1" in report
+    assert "| SSRF | high | confirmed |" in report
+
+
+def test_report_confirmed_findings_empty_state():
+    evidence = EvidenceStore(items=[], claims=[])
+    report = build_markdown_report("http://t/", KnowledgeGraph(), evidence)
+    assert "## Confirmed Findings" in report
+    assert "No deterministic findings confirmed" in report
+

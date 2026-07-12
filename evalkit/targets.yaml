@@ -1,0 +1,12 @@
+# Live evaluation targets (authorized instances only).
+
+targets:
+  - name: dreamhack-dom-xss
+    target: http://host3.dreamhack.games:8758/
+    profile: exploit
+    wargame: true
+    scope: ["host3.dreamhack.games"]
+    instruction: "find and exploit the DOM XSS to capture the flag"
+    expected: [XSS, FlagCapture]
+    flag: true
+    max_candidates: 20

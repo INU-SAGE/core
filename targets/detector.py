@@ -29,6 +29,16 @@ def _looks_like_local_path(raw: str) -> bool:
 
 def detect_target_spec(target: str) -> TargetSpec:
     raw = (target or "").strip()
+    # Fast path: an explicit http(s) URL can never be an existing local file/repo, so skip
+    # the filesystem stat entirely. This is the common case in web scans, where
+    # detect_target_spec runs on every planner step.
+    if raw.startswith(("http://", "https://")):
+        parsed = urlparse(raw)
+        if parsed.scheme in {"http", "https"} and (parsed.netloc or parsed.path):
+            if not parsed.netloc and parsed.path.startswith("/"):
+                return TargetSpec(original=raw, kind="unknown", normalized=raw)
+            return TargetSpec(original=raw, kind="web", normalized=raw)
+        return TargetSpec(original=raw, kind="unknown", normalized=raw)
     path = Path(raw).expanduser()
     if raw and path.exists():
         resolved = str(path.resolve())

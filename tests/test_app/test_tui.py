@@ -26,6 +26,7 @@ from sage.app.tui import _is_refresh_key
 from sage.app.tui import _run_scan
 from sage.app.tui import _select_artifact_dir
 from sage.app.tui import _short_target
+from sage.app.tui import _scope_allowlist_for_scan
 from sage.app.tui import _step_action_summary
 from sage.app.tui import _status_lines
 from sage.app.tui import _should_use_mcp_audit
@@ -623,6 +624,12 @@ def test_profile_for_scan_uses_exploit_for_repo_with_instruction():
     assert _profile_for_scan("web", "generate a poc script and capture the flag") == "exploit"
     assert _profile_for_scan("web", "its padding oracle") == "exploit"
     assert _profile_for_scan("web", "", context_root="/tmp/repo") == "exploit"
+
+
+def test_scope_allowlist_for_scan_scopes_exploit_web_target():
+    assert _scope_allowlist_for_scan("http://example.com:8080/login", "web", "exploit") == ["example.com"]
+    assert _scope_allowlist_for_scan("http://example.com/login", "web", "safe") == []
+    assert _scope_allowlist_for_scan("/tmp/repo", "repo", "exploit") == []
 
 
 def test_context_hypothesis_instruction_uses_repo_signals():

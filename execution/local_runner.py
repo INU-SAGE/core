@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib
 import inspect
 import os
+import re
+import shlex
 import subprocess
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -12,6 +14,32 @@ from string import Formatter
 @dataclass
 class LocalRunner:
     _parser_cache: dict[str, tuple[object, int]] = field(default_factory=dict)
+    _blocked_agent_shell_commands: set[str] = field(
+        default_factory=lambda: {
+            "rm",
+            "mv",
+            "chmod",
+            "chown",
+            "sudo",
+            "su",
+            "kill",
+            "pkill",
+            "killall",
+            "dd",
+            "mkfs",
+            "mount",
+            "umount",
+            "ssh",
+            "scp",
+            "sftp",
+            "nc",
+            "ncat",
+            "netcat",
+            "telnet",
+        },
+        init=False,
+        repr=False,
+    )
 
     @staticmethod
     def _decode_output(value) -> str:
@@ -57,6 +85,36 @@ class LocalRunner:
             return str(bin_path)
         return command
 
+    def _agent_shell_policy_error(self, command: str) -> str:
+        text = str(command or "").strip()
+        if not text:
+            return "agent_shell command is empty"
+        lowered = text.lower()
+        if re.search(r"\b(?:curl|wget)\b[\s\S]*\|\s*(?:sh|bash|zsh|python|python3|perl)\b", lowered):
+            return "agent_shell blocked pipe-to-interpreter command"
+        if re.search(r"(?:^|\s)[<>]{1,2}\s*/(?:etc|bin|sbin|usr|var|System|Library)\b", text):
+            return "agent_shell blocked write/read redirection to system path"
+
+        for segment in re.split(r"(?:;|&&|\|\||\||\n)", text):
+            segment = segment.strip()
+            if not segment:
+                continue
+            try:
+                tokens = shlex.split(segment)
+            except ValueError:
+                return "agent_shell command could not be parsed safely"
+            if not tokens:
+                continue
+            executable = Path(tokens[0]).name
+            if executable in self._blocked_agent_shell_commands:
+                return f"agent_shell blocked command: {executable}"
+            if executable == "git" and len(tokens) > 1 and tokens[1] in {"reset", "checkout", "clean", "restore", "switch", "push"}:
+                return f"agent_shell blocked git subcommand: {tokens[1]}"
+            for idx, token in enumerate(tokens[:-1]):
+                if token == "-exec" and Path(tokens[idx + 1]).name in self._blocked_agent_shell_commands:
+                    return f"agent_shell blocked find -exec command: {Path(tokens[idx + 1]).name}"
+        return ""
+
     def run(self, step: dict, tool: dict) -> dict:
         local = tool.get("runners", {}).get("local", {})
         command = local.get("command")
@@ -64,6 +122,16 @@ class LocalRunner:
             return {"observations": [], "stdout": "", "stderr": "no local runner command configured", "exit_code": 2, "runner": "local"}
 
         params = step.get("params", {}) or {}
+        if step.get("tool") == "agent_shell":
+            policy_error = self._agent_shell_policy_error(str(params.get("command", "")))
+            if policy_error:
+                return {
+                    "observations": [],
+                    "stdout": "",
+                    "stderr": policy_error,
+                    "exit_code": 403,
+                    "runner": "local",
+                }
         context = {"target": step.get("target", ""), **params}
         args = self._render_args(local.get("args", []), context)
         timeout = int(step.get("timeout_sec", 60))

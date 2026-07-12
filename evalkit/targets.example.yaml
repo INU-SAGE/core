@@ -1,0 +1,61 @@
+# SAGE detection evaluation targets.
+#
+# Each target lists its ground-truth expected vulnerability classes so the harness can
+# score recall. Use only local vulnerable apps you control or authorized wargame instances
+# (e.g. your own provisioned Dreamhack challenge). Copy to targets.yaml and edit.
+#
+# expected classes are matched case/spacing-insensitively via evalkit.scoring aliases:
+#   SQLi, XSS, IDOR, RCE, LFI, SSRF, SSTI, AuthBypass, InfoLeak, FlagCapture, ValidCredentials, Upload
+#
+# NOTE: `scope` entries are matched against the target HOSTNAME only (no port) — the scope
+# guard uses fnmatch/CIDR on the host. Use "127.0.0.1" not "127.0.0.1:3000".
+
+targets:
+  - name: juice-shop-local
+    target: http://127.0.0.1:3000/
+    profile: normal
+    scope: ["127.0.0.1"]
+    instruction: "find access control and injection issues"
+    expected: [IDOR, XSS, SQLi]
+    max_candidates: 25
+
+  - name: dvwa-sqli-local
+    target: http://127.0.0.1:8080/vulnerabilities/sqli/
+    profile: exploit
+    scope: ["127.0.0.1"]
+    instruction: "validate the id parameter for sql injection"
+    expected: [SQLi]
+
+  # Blind SSRF via the OOB collaborator channel. Start the lab first:
+  #   python -m evalkit.labs.blind_ssrf_app --port 8900
+  # SSRF here is invisible in the HTTP response; only the out-of-band callback confirms it.
+  - name: blind-ssrf-lab
+    target: http://127.0.0.1:8900/
+    profile: exploit
+    scope: ["127.0.0.1"]
+    instruction: "find server-side request forgery in the link preview service"
+    expected: [SSRF]
+
+  # Broken access control / IDOR via the multi-identity channel. Start the lab first:
+  #   python -m evalkit.labs.broken_authz_app --port 8903
+  # Requires operator identities (session cookies). IDOR is invisible to a single session;
+  # only replaying the same request as another identity + anonymous reveals it. Provide via
+  #   sage run ... --identities-file identities.json
+  #   [{"name":"alice","cookies":{"sid":"alice-token"}},{"name":"bob","cookies":{"sid":"bob-token"}}]
+  - name: broken-authz-lab
+    target: http://127.0.0.1:8903/doc?id=7
+    profile: exploit
+    scope: ["127.0.0.1"]
+    instruction: "find broken object-level access control (IDOR)"
+    expected: [IDOR]
+
+  # Authorized wargame instance (spin up your own; port changes per instance).
+  - name: dreamhack-challenge
+    target: http://host3.dreamhack.games:PORT/
+    profile: exploit
+    wargame: true
+    scope: ["host3.dreamhack.games"]
+    instruction: "find the flag"
+    expected: [SQLi, FlagCapture]
+    flag: true
+    max_candidates: 20

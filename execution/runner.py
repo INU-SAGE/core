@@ -58,6 +58,7 @@ class ExecutionRuntime:
             "tool": step.get("tool"),
             "target": step.get("target"),
             "params": step.get("params", {}),
+            "scope_allowlist": step.get("scope_allowlist", []),
             "timeout_sec": step.get("timeout_sec"),
             "runner_cfg": tool.get("runners", {}),
         }
@@ -68,7 +69,7 @@ class ExecutionRuntime:
         tool_name = str(step.get("tool", ""))
         params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
         method = str(params.get("method", "GET")).upper()
-        if tool_name == "form_submit":
+        if tool_name in {"form_submit", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe"}:
             return False
         if tool_name == "http_request" and method != "GET":
             return False

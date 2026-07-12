@@ -3,8 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from sage.core.candidates import CandidateQueue
+from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
 from sage.memory.kg import KnowledgeGraph
 from sage.memory.evidence_store import EvidenceStore
+
+_STATUS_ORDER = {"confirmed": 0, "likely": 1, "suspected": 2}
+_SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
 def _excerpt(text: str, limit: int = 600) -> str:
@@ -80,6 +84,51 @@ def _group_candidates(candidates: list[dict[str, object]]) -> list[dict[str, obj
     return rows
 
 
+def _confirmed_findings_lines(evidence: EvidenceStore) -> list[str]:
+    """Render the deterministic (LLM-free) confirmation findings as a prominent section.
+
+    Surfaces what SAGE *proved* — command execution, file read, OOB callbacks, injection
+    oracles — separate from the (broader, noisier) candidate map below. Confirmations come
+    from ``core.confirmation`` and merge passive rule-based, differential and OOB findings.
+    """
+    findings = confirm_findings(evidence)
+    lines = ["## Confirmed Findings"]
+    if not findings:
+        lines.append("- No deterministic findings confirmed (no proven impact, OOB callback, or injection oracle).")
+        return lines
+    counts = confirmation_summarize(findings)
+    lines.append(
+        f"- confirmed: {counts.get('confirmed', 0)}, likely: {counts.get('likely', 0)}, suspected: {counts.get('suspected', 0)}"
+    )
+    lines.append("")
+    lines.append("| Class | Severity | Status | Confidence | Evidence | Rationale |")
+    lines.append("| --- | --- | --- | ---: | --- | --- |")
+    for finding in sorted(
+        findings,
+        key=lambda f: (
+            _STATUS_ORDER.get(str(f.get("status", "")), 9),
+            _SEVERITY_ORDER.get(str(f.get("severity", "")), 9),
+            -float(f.get("confidence", 0.0)),
+        ),
+    ):
+        evidence_ids = ", ".join(str(e) for e in (finding.get("evidence_ids") or [])) or "-"
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    _escape_cell(str(finding.get("vuln_class", ""))),
+                    _escape_cell(str(finding.get("severity", ""))),
+                    _escape_cell(str(finding.get("status", ""))),
+                    f"{float(finding.get('confidence', 0.0)):.2f}",
+                    _escape_cell(evidence_ids),
+                    _escape_cell(_excerpt(str(finding.get("rationale", "")), 200)),
+                ]
+            )
+            + " |"
+        )
+    return lines
+
+
 def build_markdown_report(
     target: str,
     kg: KnowledgeGraph,
@@ -102,6 +151,8 @@ def build_markdown_report(
         f"- Total steps: {total_steps}",
         f"- Success: {successful_steps}",
         f"- Failed: {failed_steps}",
+        "",
+        *_confirmed_findings_lines(evidence),
         "",
         "## Surface / Candidate Map",
         "| Surface | Likely classes | Score | Parameter | Count | Evidence |",

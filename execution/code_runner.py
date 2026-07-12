@@ -9,6 +9,14 @@ import re
 from sage.codeintel.indexer import RepositoryIndexer
 from sage.codeintel.retriever import CodeSnippetRetriever
 from sage.codeintel.symbols import SymbolSearcher
+from sage.core import sast_scanner
+
+# Client-side / server source types that SAST-lite always scans for dangerous sinks, even
+# when they are not part of the symbol index.
+_SINK_SCAN_SUFFIXES = {
+    ".js", ".jsx", ".ts", ".tsx", ".vue", ".html", ".htm", ".xml", ".jsp",
+    ".php", ".py", ".rb", ".java", ".go", ".ejs", ".hbs", ".twig",
+}
 
 
 @dataclass
@@ -131,7 +139,8 @@ class CodeRunner:
                 continue
             if any(part in {".git", "__pycache__", ".venv", "venv", "node_modules", "artifacts"} for part in path.relative_to(repo_root).parts[:-1]):
                 continue
-            if path.suffix.lower() not in {".php", ".json", ".conf", ".htaccess", ".ini", ".env"} and path.name != ".htaccess" and rel_path not in source_files:
+            scannable_suffixes = {".php", ".json", ".conf", ".htaccess", ".ini", ".env"} | _SINK_SCAN_SUFFIXES
+            if path.suffix.lower() not in scannable_suffixes and path.name != ".htaccess" and rel_path not in source_files:
                 continue
             full_path = (repo_root / rel_path).resolve()
             try:
@@ -168,6 +177,9 @@ class CodeRunner:
 
             if path_lower.endswith(".json"):
                 self._json_credential_hints(text=text, rel_path=rel_path, add=add)
+
+            for sink_hint in sast_scanner.scan_source(text, rel_path):
+                add(sink_hint["type"], sink_hint["value"], sink_hint["confidence"])
 
         return hints
 

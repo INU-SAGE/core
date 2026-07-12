@@ -6,13 +6,23 @@ import importlib
 import json
 import queue
 import re
+import secrets
 import threading
+import time
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlparse
 
 import requests
 
 from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
+from sage.core.diff_scorer import ResponseSnapshot, boolean_oracle, diff_signals
+from sage.core.oob_payloads import family_payload
+from sage.core import probe_scorer
+from sage.core import authz_scorer
+from sage.core.identity import ANONYMOUS, Identity
+from sage.core.scope_guard import ScopeGuard
+from sage.execution import signal_packs
+from sage.execution.signal_packs import api_exposure, ctf_wargame, generic_web, http_hygiene
 
 
 class _ObservationHTMLParser(HTMLParser):
@@ -71,6 +81,11 @@ class _ObservationHTMLParser(HTMLParser):
 class HTTPRunner:
     sessions: dict[str, requests.Session] = field(default_factory=dict)
     known_forms: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    scope_guard: ScopeGuard = field(default_factory=ScopeGuard)
+    max_redirects: int = 10
+    # Operator-provided identities for the access-control channel. Held here (never in steps
+    # or evidence) so session tokens are not persisted. Empty => authz_probe is a no-op.
+    identities: list[Identity] = field(default_factory=list)
 
     @staticmethod
     def _session_key(target: str) -> str:
@@ -93,6 +108,100 @@ class HTTPRunner:
         if path.startswith("http://") or path.startswith("https://"):
             return path
         return urljoin(target.rstrip("/") + "/", path.lstrip("/"))
+
+    @staticmethod
+    def _scope_allowlist(step: dict) -> list[str]:
+        raw = step.get("scope_allowlist", [])
+        if isinstance(raw, str):
+            return [raw] if raw.strip() else []
+        if isinstance(raw, list):
+            return [str(item).strip() for item in raw if str(item).strip()]
+        return []
+
+    @staticmethod
+    def _scope_denied_result(url: str, *, detail: str = "request") -> dict:
+        return {
+            "observations": [],
+            "stdout": "",
+            "stderr": f"{detail} out of scope: {url}",
+            "exit_code": 403,
+            "runner": "builtin",
+        }
+
+    def _scope_denial(self, url: str, allowlist: list[str], *, detail: str = "request") -> dict | None:
+        if not allowlist or self.scope_guard.allow(target=url, allowlist=allowlist):
+            return None
+        return self._scope_denied_result(url, detail=detail)
+
+    def _request_with_scope(
+        self,
+        session: requests.Session,
+        *,
+        method: str,
+        url: str,
+        params: dict[str, Any],
+        data: Any,
+        json_body: dict[str, Any] | None,
+        headers: dict[str, Any],
+        timeout: int,
+        allow_redirects: bool,
+        allowlist: list[str],
+    ) -> tuple[requests.Response | None, dict | None]:
+        denial = self._scope_denial(url, allowlist)
+        if denial is not None:
+            return None, denial
+
+        current_url = url
+        current_method = method
+        current_params = params
+        current_data = data
+        current_json = json_body
+        for redirect_count in range(self.max_redirects + 1):
+            response = session.request(
+                method=current_method,
+                url=current_url,
+                params=current_params,
+                data=current_data,
+                json=current_json,
+                headers=headers or None,
+                timeout=timeout,
+                allow_redirects=False,
+            )
+            if not allow_redirects:
+                return response, None
+            if response.status_code not in {301, 302, 303, 307, 308}:
+                return response, None
+            location = response.headers.get("Location")
+            if not location:
+                return response, None
+            next_url = urljoin(response.url or current_url, location)
+            denial = self._scope_denial(next_url, allowlist, detail="redirect")
+            if denial is not None:
+                denial["stdout"] = f"Blocked redirect: {response.url or current_url} -> {next_url}"
+                return None, denial
+            if redirect_count >= self.max_redirects:
+                return None, {
+                    "observations": [],
+                    "stdout": "",
+                    "stderr": f"too many redirects after {self.max_redirects}",
+                    "exit_code": 1,
+                    "runner": "builtin",
+                }
+            if response.status_code == 303 or (
+                response.status_code in {301, 302} and current_method not in {"GET", "HEAD"}
+            ):
+                current_method = "GET"
+                current_params = {}
+                current_data = None
+                current_json = None
+            current_url = next_url
+        return None, {
+            "observations": [],
+            "stdout": "",
+            "stderr": f"too many redirects after {self.max_redirects}",
+            "exit_code": 1,
+            "runner": "builtin",
+        }
 
     @staticmethod
     def _normalize_mapping(value: Any) -> dict[str, Any]:
@@ -122,12 +231,31 @@ class HTTPRunner:
             if form not in existing:
                 existing.append(form)
 
+    @staticmethod
+    def _cookie_flags(response: requests.Response) -> list[dict[str, Any]]:
+        """Extract per-cookie security flags (httponly/secure/samesite) set by this response."""
+        flags: list[dict[str, Any]] = []
+        for cookie in getattr(response, "cookies", None) or []:
+            httponly = cookie.has_nonstandard_attr("HttpOnly") or cookie.has_nonstandard_attr("httponly")
+            samesite = cookie.get_nonstandard_attr("SameSite") or cookie.get_nonstandard_attr("samesite") or ""
+            flags.append(
+                {
+                    "name": cookie.name,
+                    "secure": bool(cookie.secure),
+                    "httponly": bool(httponly),
+                    "samesite": samesite,
+                }
+            )
+        return flags
+
     def _extract_observations(
         self,
         target: str,
         request_cfg: dict[str, Any],
         response: requests.Response,
+        packs: list[str] | None = None,
     ) -> list[dict[str, Any]]:
+        active_packs = set(packs) if packs else set(signal_packs.ALL_PACKS)
         observations: list[dict[str, Any]] = []
         response_url = response.url
         observations.append({"type": "endpoint", "value": response_url, "confidence": 0.95})
@@ -225,7 +353,8 @@ class HTTPRunner:
                 observations.append({"type": "reflection", "value": value, "confidence": 0.85})
 
         lowered_body = body.lower()
-        observations.extend(self._marker_execution_hints(request_values, body))
+        if "generic_web" in active_packs:
+            observations.extend(generic_web.marker_execution_hints(request_values, body))
         if "__schema" in lowered_body or '"query"' in lowered_body and "graphql" in lowered_body:
             observations.append({"type": "api_finding", "value": "graphql_response_hint", "confidence": 0.76})
         if any(token in lowered_body for token in ("csrf", "csrf_token", "_token")):
@@ -235,8 +364,23 @@ class HTTPRunner:
         if response.status_code >= 500:
             observations.append({"type": "vuln", "value": "server_error_from_input", "confidence": 0.78})
 
-        observations.extend(self._impact_hints_from_body(body, content_type=content_type))
-        observations.extend(self._json_hints_from_body(response_url, content_type, body))
+        if "ctf_wargame" in active_packs:
+            observations.extend(ctf_wargame.impact_hints(body))
+        if "generic_web" in active_packs:
+            observations.extend(generic_web.impact_hints(body, content_type=content_type))
+        if "api_exposure" in active_packs:
+            observations.extend(api_exposure.json_exposure_hints(response_url, content_type, body))
+        if "http_hygiene" in active_packs:
+            is_html = "html" in (content_type or "").lower()
+            is_https = urlparse(response_url).scheme == "https"
+            observations.extend(
+                http_hygiene.header_hints(
+                    dict(response.headers), is_html=is_html, is_https=is_https, status=response.status_code
+                )
+            )
+            observations.extend(http_hygiene.cookie_hints(self._cookie_flags(response), is_https=is_https))
+            observations.extend(http_hygiene.secret_leak_hints(body))
+            observations.extend(http_hygiene.exposed_content_hints(response_url, body, content_type))
 
         deduped: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -279,103 +423,8 @@ class HTTPRunner:
         return urls
 
     @staticmethod
-    def _json_hints_from_body(response_url: str, content_type: str, body: str) -> list[dict[str, Any]]:
-        if "json" not in (content_type or "").lower():
-            return []
-        try:
-            payload = json.loads(body or "")
-        except Exception:
-            return []
-
-        records = payload if isinstance(payload, list) else [payload]
-        hints: list[dict[str, Any]] = []
-        for record in records[:100]:
-            if not isinstance(record, dict):
-                continue
-            doc_id = record.get("id") or record.get("doc_id") or record.get("document_id")
-            classification = str(record.get("classification", "") or record.get("role", "") or "").lower()
-            title = str(record.get("title", "") or record.get("name", "") or "").lower()
-            if doc_id is None:
-                continue
-            if any(token in classification for token in ("confidential", "secret", "admin", "private")) or any(
-                token in title for token in ("confidential", "secret", "flag", "restricted")
-            ):
-                hints.append({"type": "exposure", "value": f"privileged_document_id:{doc_id}", "confidence": 0.92})
-                hints.append({"type": "endpoint", "value": urljoin(response_url, f"/doc/{doc_id}"), "confidence": 0.86})
-        return hints
-
-    @staticmethod
-    def _marker_execution_hints(request_values: list[str], body: str) -> list[dict[str, Any]]:
-        lowered_body = (body or "").lower()
-        hints: list[dict[str, Any]] = []
-        for value in request_values[:20]:
-            text = str(value or "")
-            lowered_value = text.lower()
-            if "echo " not in lowered_value:
-                continue
-            if not any(token in text for token in ("&&", ";", "|", "$(", "`")):
-                continue
-            marker = lowered_value.split("echo ", 1)[1].strip().split()[0] if "echo " in lowered_value else ""
-            if marker and marker in lowered_body and ("ping statistics" in lowered_body or "64 bytes from" in lowered_body):
-                hints.append({"type": "vuln", "value": "command_execution_output", "confidence": 0.98})
-                hints.append({"type": "capability", "value": "shell_command_execution", "confidence": 0.97})
-                break
-        return hints
-
-    @staticmethod
-    def _impact_hints_from_body(body: str, content_type: str = "") -> list[dict[str, Any]]:
-        lowered = (body or "").lower()
-        lowered_content_type = (content_type or "").lower()
-        hints: list[dict[str, Any]] = []
-        for account in re.findall(r'alert\("hello\s+([^"]+)"\)', body or "", flags=re.IGNORECASE):
-            user = account.strip()
-            if user:
-                hints.append({"type": "auth_signal", "value": f"login_success:{user}", "confidence": 0.93})
-                hints.append({"type": "capability", "value": "valid_credentials_found", "confidence": 0.9})
-        if "invalid password" in lowered:
-            hints.append({"type": "auth_signal", "value": "account_exists_password_invalid", "confidence": 0.86})
-        if "user not found" in lowered:
-            hints.append({"type": "auth_signal", "value": "account_not_found", "confidence": 0.84})
-        if "only admin can edit user profile" in lowered:
-            hints.append({"type": "auth_signal", "value": "admin_required", "confidence": 0.88})
-        flag_match = re.search(r"(?i)\b(?:flag|dh|dreamhack)\{[^}\s]{1,200}\}", body or "")
-        if flag_match:
-            hints.append({"type": "secret", "value": flag_match.group(0), "confidence": 0.99})
-        if flag_match or "flag{" in lowered or "dh{" in lowered or "dreamhack{" in lowered:
-            hints.append({"type": "vuln", "value": "flag_like_secret_disclosed", "confidence": 0.99})
-            hints.append({"type": "capability", "value": "challenge_goal_reached", "confidence": 0.99})
-        if any(
-            token in lowered
-            for token in (
-                "you have an error in your sql syntax",
-                "mysql_fetch",
-                "ora-01756",
-                "sqlite error",
-                "postgresql query failed",
-                "sqlstate[",
-                "syntax error at or near",
-            )
-        ):
-            hints.append({"type": "vuln", "value": "sql_error_disclosure", "confidence": 0.9})
-            hints.append({"type": "capability", "value": "sql_input_reaches_parser", "confidence": 0.86})
-        if any(token in lowered for token in ("traceback (most recent call last)", "werkzeug debugger", "jinja2.exceptions")):
-            hints.append({"type": "vuln", "value": "debug_error_disclosure", "confidence": 0.88})
-        command_output_allowed = not any(token in lowered_content_type for token in ("javascript", "css", "font", "image"))
-        if command_output_allowed and "uid=" in lowered and "gid=" in lowered:
-            hints.append({"type": "vuln", "value": "command_execution_output", "confidence": 0.97})
-            hints.append({"type": "capability", "value": "shell_command_execution", "confidence": 0.95})
-        elif command_output_allowed and ("uid=" in lowered or "gid=" in lowered or " groups=" in lowered):
-            hints.append({"type": "vuln", "value": "possible_command_output", "confidence": 0.88})
-        if command_output_allowed and ("root:x:0:0:" in lowered or "/bin/bash" in lowered and "root:" in lowered):
-            hints.append({"type": "vuln", "value": "file_read_output", "confidence": 0.96})
-            hints.append({"type": "capability", "value": "arbitrary_file_read", "confidence": 0.93})
-        if "ping statistics" in lowered or "bytes from" in lowered:
-            hints.append({"type": "capability", "value": "network_command_output", "confidence": 0.8})
-        return hints
-
-    @staticmethod
     def _http_like_output(response: requests.Response, body_override: str | None = None) -> str:
-        status_line = f"HTTP/1.1 {response.status_code} {response.reason or ''}".rstrip()
+        status_line = f"HTTP/1.1 {response.status_code} {getattr(response, 'reason', '') or ''}".rstrip()
         header_lines = [status_line]
         for key, value in response.headers.items():
             header_lines.append(f"{key}: {value}")
@@ -434,7 +483,7 @@ class HTTPRunner:
                     headers={"Accept": "text/event-stream"},
                     stream=True,
                     timeout=(min(timeout, 5), timeout),
-                    allow_redirects=True,
+                    allow_redirects=False,
                 )
                 holder["response"] = response
                 content_type = str(response.headers.get("Content-Type", "")).lower()
@@ -520,6 +569,10 @@ class HTTPRunner:
 
     def _run_mcp_probe(self, step: dict, request_cfg: dict[str, Any]) -> dict:
         target = str(step.get("target", ""))
+        allowlist = self._scope_allowlist(step)
+        denial = self._scope_denial(target, allowlist)
+        if denial is not None:
+            return denial
         timeout = int(step.get("timeout_sec", 60))
         payload = self._mcp_payload(request_cfg)
         session = self._session(target)
@@ -536,12 +589,15 @@ class HTTPRunner:
             if sse_response is not None and endpoint and controller is not None:
                 try:
                     post_url = urljoin(sse_response.url, endpoint)
+                    denial = self._scope_denial(post_url, allowlist)
+                    if denial is not None:
+                        return denial
                     rpc_response = requests.post(
                         post_url,
                         json=payload,
                         headers=common_headers,
                         timeout=timeout,
-                        allow_redirects=True,
+                        allow_redirects=False,
                     )
                     controller["ready"].wait(timeout=min(timeout, 5))
                     sse_body = controller["get_body"]()
@@ -580,10 +636,10 @@ class HTTPRunner:
         try:
             rpc_response = session.post(
                 target,
-                json=payload,
                 headers=common_headers,
+                json=payload,
                 timeout=timeout,
-                allow_redirects=True,
+                allow_redirects=False,
             )
         except requests.Timeout:
             errors.append(f"mcp direct probe timeout after {timeout}s")
@@ -671,6 +727,14 @@ class HTTPRunner:
         builtin_kind = str(tool.get("runners", {}).get("builtin", {}).get("kind", "")).strip()
         if builtin_kind == "mcp_probe":
             return self._run_mcp_probe(step=step, request_cfg=request_cfg)
+        if builtin_kind == "differential_probe":
+            return self._run_differential_probe(step=step, request_cfg=request_cfg)
+        if builtin_kind == "oob_probe":
+            return self._run_oob_probe(step=step, request_cfg=request_cfg)
+        if builtin_kind == "misconfig_probe":
+            return self._run_misconfig_probe(step=step, request_cfg=request_cfg)
+        if builtin_kind == "authz_probe":
+            return self._run_authz_probe(step=step, request_cfg=request_cfg)
         if step.get("tool") == "form_submit":
             return self._run_form_submit(step=step, request_cfg=request_cfg)
         if isinstance(request_cfg.get("sequence"), list):
@@ -684,19 +748,26 @@ class HTTPRunner:
         json_body = request_cfg.get("json") if isinstance(request_cfg.get("json"), dict) else None
         headers = self._normalize_mapping(request_cfg.get("headers"))
         allow_redirects = bool(request_cfg.get("allow_redirects", True))
+        allowlist = self._scope_allowlist(step)
         session = self._session(url)
 
         try:
-            response = session.request(
+            response, denial = self._request_with_scope(
+                session,
                 method=method,
                 url=url,
                 params=params,
                 data=data,
-                json=json_body,
-                headers=headers or None,
+                json_body=json_body,
+                headers=headers,
                 timeout=timeout,
                 allow_redirects=allow_redirects,
+                allowlist=allowlist,
             )
+            if denial is not None:
+                return denial
+            if response is None:
+                raise requests.RequestException("http request did not return a response")
         except requests.Timeout:
             return {
                 "observations": [],
@@ -714,7 +785,7 @@ class HTTPRunner:
                 "runner": "builtin",
             }
 
-        observations = self._extract_observations(target=target, request_cfg=request_cfg, response=response)
+        observations = self._extract_observations(target=target, request_cfg=request_cfg, response=response, packs=step.get("signal_packs"))
         title = next((item["value"][6:] for item in observations if item.get("type") == "service" and str(item.get("value", "")).startswith("title:")), "")
         stdout_lines = [
             f"URL: {response.url}",
@@ -737,33 +808,432 @@ class HTTPRunner:
         timeout = int(step.get("timeout_sec", 60))
         base_url = self._build_url(target, {"method": "GET", "path": "/"})
         session = self._session(base_url)
+        allowlist = self._scope_allowlist(step)
         observations: list[dict[str, Any]] = []
         stdout_chunks: list[str] = []
-        for item in request_cfg.get("sequence", [])[:10]:
-            if not isinstance(item, dict):
-                continue
+        sequence_items = [item for item in request_cfg.get("sequence", [])[:10] if isinstance(item, dict)]
+        for item in sequence_items:
+            denial = self._scope_denial(self._build_url(target, item), allowlist)
+            if denial is not None:
+                return denial
+        for item in sequence_items:
             method = str(item.get("method", "GET")).upper()
             url = self._build_url(target, item)
             try:
-                response = session.request(
+                response, denial = self._request_with_scope(
+                    session,
                     method=method,
                     url=url,
                     params=self._normalize_mapping(item.get("params")),
                     data=self._normalize_body(item.get("data")),
-                    json=item.get("json") if isinstance(item.get("json"), dict) else None,
-                    headers=self._normalize_mapping(item.get("headers")) or None,
+                    json_body=item.get("json") if isinstance(item.get("json"), dict) else None,
+                    headers=self._normalize_mapping(item.get("headers")),
                     timeout=timeout,
                     allow_redirects=bool(item.get("allow_redirects", True)),
+                    allowlist=allowlist,
                 )
+                if denial is not None:
+                    return denial
+                if response is None:
+                    raise requests.RequestException("http sequence step did not return a response")
             except requests.Timeout:
                 return {"observations": observations, "stdout": "\n\n".join(stdout_chunks), "stderr": f"http sequence timeout after {timeout}s", "exit_code": 124, "runner": "builtin"}
             except requests.RequestException as exc:
                 return {"observations": observations, "stdout": "\n\n".join(stdout_chunks), "stderr": str(exc), "exit_code": 1, "runner": "builtin"}
-            observations.extend(self._extract_observations(target=target, request_cfg=item, response=response))
+            observations.extend(self._extract_observations(target=target, request_cfg=item, response=response, packs=step.get("signal_packs")))
             stdout_chunks.append(self._http_like_output(response))
         return {
             "observations": self._dedupe_observations(observations),
             "stdout": "\n\n".join(stdout_chunks),
+            "stderr": "",
+            "exit_code": 0,
+            "runner": "builtin",
+        }
+
+    @staticmethod
+    def _diff_findings_to_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Collapse differential findings to one observation per vuln class (highest tier)."""
+        rank = {"suspected": 0, "likely": 1, "confirmed": 2}
+        best: dict[str, dict[str, Any]] = {}
+        for finding in findings:
+            vuln_class = str(finding.get("vuln_class", ""))
+            if not vuln_class:
+                continue
+            current = best.get(vuln_class)
+            key = (rank.get(str(finding.get("status", "")), 0), float(finding.get("confidence", 0.0)))
+            if current is None or key > current["_key"]:
+                best[vuln_class] = {**finding, "_key": key}
+        observations: list[dict[str, Any]] = []
+        for vuln_class, finding in best.items():
+            observations.append(
+                {
+                    "type": "diff_finding",
+                    "value": vuln_class,
+                    "confidence": float(finding.get("confidence", 0.0)),
+                    "status": str(finding.get("status", "")),
+                    "rationale": str(finding.get("rationale", "")),
+                    "signals": list(finding.get("signals", []) or []),
+                }
+            )
+        return observations
+
+    def _run_differential_probe(self, step: dict, request_cfg: dict[str, Any]) -> dict:
+        """Active differential probe: send a benign baseline and one or more crafted requests,
+        then score the response differences with the deterministic diff engine.
+
+        params: ``param`` (name to inject), ``location`` (query|data), ``baseline_value``,
+        ``payloads`` (list of crafted values), optional ``boolean`` ({true, false}) oracle,
+        optional ``marker`` for reflection detection, ``method``.
+        """
+        target = str(step.get("target", ""))
+        timeout = int(step.get("timeout_sec", 60))
+        method = str(request_cfg.get("method", "GET")).upper()
+        param = str(request_cfg.get("param", "") or "")
+        location = str(request_cfg.get("location", "query")).lower()
+        baseline_value = str(request_cfg.get("baseline_value", "1"))
+        payloads = [str(p) for p in (request_cfg.get("payloads", []) or [])][:8]
+        marker = request_cfg.get("marker")
+        marker = str(marker) if marker else None
+        url = self._build_url(target, request_cfg)
+        allowlist = self._scope_allowlist(step)
+        session = self._session(url)
+
+        denial = self._scope_denial(url, allowlist)
+        if denial is not None:
+            return denial
+
+        def send(value: str) -> tuple[requests.Response | None, dict | None, float]:
+            params: dict[str, Any] = {}
+            data: Any = None
+            if param:
+                if location == "data":
+                    data = {param: value}
+                else:
+                    params = {param: value}
+            start = time.perf_counter()
+            try:
+                response, denial = self._request_with_scope(
+                    session,
+                    method=method,
+                    url=url,
+                    params=params,
+                    data=data,
+                    json_body=None,
+                    headers={},
+                    timeout=timeout,
+                    allow_redirects=True,
+                    allowlist=allowlist,
+                )
+            except (requests.Timeout, requests.RequestException) as exc:
+                return None, {"error": str(exc)}, (time.perf_counter() - start) * 1000.0
+            return response, denial, (time.perf_counter() - start) * 1000.0
+
+        base_resp, base_denial, base_ms = send(baseline_value)
+        if base_denial is not None and "stderr" in base_denial:
+            return base_denial
+        if base_resp is None:
+            return {"observations": [], "stdout": "", "stderr": "baseline request failed", "exit_code": 1, "runner": "builtin"}
+        baseline = ResponseSnapshot(status=base_resp.status_code, body=base_resp.text or "", elapsed_ms=base_ms)
+
+        findings: list[dict[str, Any]] = []
+        stdout_lines = [f"baseline {param}={baseline_value!r} -> {baseline.status} ({base_ms:.0f}ms, {baseline.length}b)"]
+        for payload in payloads:
+            resp, denial, ms = send(payload)
+            if denial is not None and "stderr" in denial:
+                return denial
+            if resp is None:
+                stdout_lines.append(f"test {param}={payload!r} -> (no response)")
+                continue
+            test = ResponseSnapshot(status=resp.status_code, body=resp.text or "", elapsed_ms=ms)
+            pair = diff_signals(baseline, test, marker=marker)
+            findings.extend(pair)
+            stdout_lines.append(f"test {param}={payload!r} -> {test.status} ({ms:.0f}ms, {test.length}b) diff={[f['vuln_class'] for f in pair]}")
+
+        boolean = request_cfg.get("boolean")
+        if isinstance(boolean, dict) and boolean.get("true") is not None and boolean.get("false") is not None:
+            true_resp, d_true, _ = send(str(boolean["true"]))
+            false_resp, d_false, _ = send(str(boolean["false"]))
+            if true_resp is not None and false_resp is not None and d_true is None and d_false is None:
+                true_snap = ResponseSnapshot(status=true_resp.status_code, body=true_resp.text or "")
+                false_snap = ResponseSnapshot(status=false_resp.status_code, body=false_resp.text or "")
+                oracle = boolean_oracle(baseline, true_snap, false_snap)
+                findings.extend(oracle)
+                stdout_lines.append(f"boolean oracle -> {[f['vuln_class'] for f in oracle]}")
+
+        observations = self._diff_findings_to_observations(findings)
+        return {
+            "observations": observations,
+            "stdout": "\n".join(stdout_lines),
+            "stderr": "",
+            "exit_code": 0,
+            "runner": "builtin",
+        }
+
+    def _run_oob_probe(self, step: dict, request_cfg: dict[str, Any]) -> dict:
+        """Out-of-band probe: inject callback URLs (SSRF/RCE/SQLi/XXE) carrying a unique token
+        into a parameter and fire them at the target. No verdict is drawn from the response —
+        the response is silent for blind bugs. Instead each sent token is recorded as an
+        ``oob_probe`` observation; the orchestrator correlates it against listener callbacks
+        at finalize to confirm the finding.
+
+        params: ``param``, ``location`` (query|data), ``baseline_value``, ``families``
+        (list of ssrf|rce|sqli|xxe). ``oob_base_url`` is injected per-step by the executor.
+        """
+        base_url = str(step.get("oob_base_url", "") or "").rstrip("/")
+        if not base_url:
+            return {"observations": [], "stdout": "oob probe skipped: no collaborator listener", "stderr": "", "exit_code": 0, "runner": "builtin"}
+
+        target = str(step.get("target", ""))
+        timeout = int(step.get("timeout_sec", 60))
+        method = str(request_cfg.get("method", "GET")).upper()
+        param = str(request_cfg.get("param", "") or "")
+        location = str(request_cfg.get("location", "query")).lower()
+        base_value = str(request_cfg.get("baseline_value", "1"))
+        families = [str(f).lower() for f in (request_cfg.get("families", []) or [])][:4]
+        url = self._build_url(target, request_cfg)
+        allowlist = self._scope_allowlist(step)
+        session = self._session(url)
+
+        denial = self._scope_denial(url, allowlist)
+        if denial is not None:
+            return denial
+
+        observations: list[dict[str, Any]] = []
+        stdout_lines: list[str] = [f"oob collaborator {base_url} target {url} param={param!r}"]
+        for family in families:
+            token = secrets.token_hex(8)
+            callback_url = f"{base_url}/oob/{family}/{token}"
+            value = family_payload(family, base_value, callback_url)
+            if value is None:
+                continue
+            params: dict[str, Any] = {}
+            data: Any = None
+            if param:
+                if location == "data":
+                    data = {param: value}
+                else:
+                    params = {param: value}
+            denial = None
+            try:
+                _, denial = self._request_with_scope(
+                    session,
+                    method=method,
+                    url=url,
+                    params=params,
+                    data=data,
+                    json_body=None,
+                    headers={},
+                    timeout=timeout,
+                    allow_redirects=True,
+                    allowlist=allowlist,
+                )
+            except (requests.Timeout, requests.RequestException) as exc:
+                # Still record the probe: a callback can arrive even if our socket errored.
+                stdout_lines.append(f"{family}: send failed ({exc})")
+            if denial is not None and "stderr" in denial:
+                return denial
+            observations.append(
+                {
+                    "type": "oob_probe",
+                    "value": f"{family}:{param}",
+                    "token": token,
+                    "family": family,
+                    "param": param,
+                    "callback_url": callback_url,
+                }
+            )
+            stdout_lines.append(f"{family}: injected token {token} via {param}")
+
+        return {
+            "observations": observations,
+            "stdout": "\n".join(stdout_lines),
+            "stderr": "",
+            "exit_code": 0,
+            "runner": "builtin",
+        }
+
+    def _run_misconfig_probe(self, step: dict, request_cfg: dict[str, Any]) -> dict:
+        """Deterministic header/redirect misconfiguration probe.
+
+        Runs (by default) three zero-false-positive checks by reading a specific response
+        signal: Open Redirect (Location -> off-site marker), CORS (reflected Origin), and
+        CRLF/header injection (injected header appears in the response). No body diffing.
+
+        params: ``param``, ``location`` (query|data), ``baseline_value``, ``method``,
+        optional ``checks`` (subset of open_redirect|cors|crlf).
+        """
+        target = str(step.get("target", ""))
+        timeout = int(step.get("timeout_sec", 60))
+        method = str(request_cfg.get("method", "GET")).upper()
+        param = str(request_cfg.get("param", "") or "")
+        location = str(request_cfg.get("location", "query")).lower()
+        base_value = str(request_cfg.get("baseline_value", "1"))
+        checks = [str(c).lower() for c in (request_cfg.get("checks") or ["open_redirect", "cors", "crlf", "host_header"])]
+        url = self._build_url(target, request_cfg)
+        allowlist = self._scope_allowlist(step)
+        session = self._session(url)
+
+        denial = self._scope_denial(url, allowlist)
+        if denial is not None:
+            return denial
+
+        def send(value: str | None, extra_headers: dict[str, str], allow_redirects: bool):
+            params: dict[str, Any] = {}
+            data: Any = None
+            if value is not None and param:
+                if location == "data":
+                    data = {param: value}
+                else:
+                    params = {param: value}
+            try:
+                return self._request_with_scope(
+                    session,
+                    method=method,
+                    url=url,
+                    params=params,
+                    data=data,
+                    json_body=None,
+                    headers=extra_headers,
+                    timeout=timeout,
+                    allow_redirects=allow_redirects,
+                    allowlist=allowlist,
+                )
+            except (requests.Timeout, requests.RequestException) as exc:
+                return None, {"error": str(exc)}
+
+        findings: list[dict[str, Any]] = []
+        stdout_lines: list[str] = [f"misconfig probe target {url} param={param!r} checks={checks}"]
+
+        if "open_redirect" in checks and param:
+            resp, denial = send(probe_scorer.OPEN_REDIRECT_MARKER, {}, allow_redirects=False)
+            if denial is not None and "stderr" in denial:
+                return denial
+            if resp is not None:
+                loc = resp.headers.get("Location", "")
+                finding = probe_scorer.open_redirect_signal(resp.status_code, loc)
+                stdout_lines.append(f"open_redirect: {resp.status_code} Location={loc!r} -> {'HIT' if finding else 'no'}")
+                if finding:
+                    findings.append(finding)
+
+        if "cors" in checks:
+            resp, denial = send(None, {"Origin": probe_scorer.CORS_ORIGIN}, allow_redirects=True)
+            if denial is not None and "stderr" in denial:
+                return denial
+            if resp is not None:
+                acao = resp.headers.get("Access-Control-Allow-Origin", "")
+                acac = resp.headers.get("Access-Control-Allow-Credentials", "")
+                finding = probe_scorer.cors_signal(probe_scorer.CORS_ORIGIN, acao, acac)
+                stdout_lines.append(f"cors: ACAO={acao!r} ACAC={acac!r} -> {'HIT' if finding else 'no'}")
+                if finding:
+                    findings.append(finding)
+
+        if "crlf" in checks and param:
+            resp, denial = send(base_value + probe_scorer.CRLF_PAYLOAD_SUFFIX, {}, allow_redirects=False)
+            if denial is not None and "stderr" in denial:
+                return denial
+            if resp is not None:
+                finding = probe_scorer.crlf_signal(dict(resp.headers))
+                stdout_lines.append(f"crlf: injected_header_present={'yes' if finding else 'no'}")
+                if finding:
+                    findings.append(finding)
+
+        if "host_header" in checks:
+            resp, denial = send(None, {"Host": probe_scorer.HOST_HEADER_MARKER}, allow_redirects=False)
+            if denial is not None and "stderr" in denial:
+                return denial
+            if resp is not None:
+                finding = probe_scorer.host_header_signal(resp.text or "", resp.headers.get("Location", ""))
+                stdout_lines.append(f"host_header: reflected={'yes' if finding else 'no'}")
+                if finding:
+                    findings.append(finding)
+
+        observations = self._diff_findings_to_observations(findings)
+        return {
+            "observations": observations,
+            "stdout": "\n".join(stdout_lines),
+            "stderr": "",
+            "exit_code": 0,
+            "runner": "builtin",
+        }
+
+    _ID_PARAM_NAMES = {
+        "id", "uid", "idx", "no", "num", "pid", "oid", "order", "orderid", "doc", "docid",
+        "document", "documentid", "account", "accountid", "user", "userid", "file", "object",
+    }
+
+    def _has_id_param(self, url: str) -> bool:
+        for key, _ in parse_qsl(urlparse(url).query, keep_blank_values=True):
+            lowered = key.lower()
+            if lowered in self._ID_PARAM_NAMES or lowered.endswith("_id") or lowered.endswith("id"):
+                return True
+        return False
+
+    def _run_authz_probe(self, step: dict, request_cfg: dict[str, Any]) -> dict:
+        """Access-control probe: replay the same request under each configured identity plus
+        anonymous, and score the differential for broken access control / IDOR.
+
+        Credentials come from ``self.identities`` (never from the step), so session tokens are
+        not persisted. No-op when no identities are configured. params: ``method``, ``url``.
+        """
+        if not self.identities:
+            return {"observations": [], "stdout": "authz probe skipped: no identities configured", "stderr": "", "exit_code": 0, "runner": "builtin"}
+
+        target = str(step.get("target", ""))
+        timeout = int(step.get("timeout_sec", 60))
+        method = str(request_cfg.get("method", "GET")).upper()
+        url = self._build_url(target, request_cfg)
+        allowlist = self._scope_allowlist(step)
+
+        denial = self._scope_denial(url, allowlist)
+        if denial is not None:
+            return denial
+
+        def replay(identity: Identity | None) -> ResponseSnapshot | None:
+            session = requests.Session()
+            headers: dict[str, str] = {}
+            if identity is not None:
+                for cookie_name, cookie_value in identity.cookies.items():
+                    session.cookies.set(cookie_name, cookie_value)
+                headers = dict(identity.headers)
+            try:
+                response, denied = self._request_with_scope(
+                    session,
+                    method=method,
+                    url=url,
+                    params={},
+                    data=None,
+                    json_body=None,
+                    headers=headers,
+                    timeout=timeout,
+                    allow_redirects=True,
+                    allowlist=allowlist,
+                )
+            except (requests.Timeout, requests.RequestException):
+                return None
+            finally:
+                session.close()
+            if denied is not None or response is None:
+                return None
+            return ResponseSnapshot(status=response.status_code, body=response.text or "")
+
+        responses: dict[str, ResponseSnapshot] = {}
+        stdout_lines = [f"authz probe {url} identities={[i.name for i in self.identities]}+anonymous"]
+        for identity in self.identities:
+            snap = replay(identity)
+            if snap is not None:
+                responses[identity.name] = snap
+                stdout_lines.append(f"{identity.name}: {snap.status} ({snap.length}b)")
+        anon_snap = replay(None)
+        if anon_snap is not None:
+            responses[ANONYMOUS] = anon_snap
+            stdout_lines.append(f"{ANONYMOUS}: {anon_snap.status} ({anon_snap.length}b)")
+
+        findings = authz_scorer.score_access(responses, has_id_param=self._has_id_param(url))
+        stdout_lines.append(f"findings: {[f['vuln_class'] for f in findings]}")
+        observations = self._diff_findings_to_observations(findings)
+        return {
+            "observations": observations,
+            "stdout": "\n".join(stdout_lines),
             "stderr": "",
             "exit_code": 0,
             "runner": "builtin",
