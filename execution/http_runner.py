@@ -19,6 +19,7 @@ import requests
 from sage.core.csp_analyzer import analyze_csp
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded, HTTPRequestLease
 from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
+from sage.core.openapi_ingest import ingest_openapi_text
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
@@ -770,6 +771,13 @@ class HTTPRunner:
             observations.append({"type": "parameter", "value": key, "confidence": 0.8})
 
         body = self._response_text(response)
+
+        # A fetched OpenAPI/Swagger spec documents the whole API surface; expand it into the
+        # same endpoint/form observations the crawler emits so every documented operation and
+        # parameter becomes an injection point.
+        if "json" in (content_type or "").lower() or body.lstrip()[:1] == "{":
+            observations.extend(ingest_openapi_text(body, response_url))
+
         parser = _ObservationHTMLParser()
         try:
             parser.feed(body)
