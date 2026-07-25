@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from typing import Any
+
+import requests
+
+from sage.core.diff_scorer import ResponseSnapshot, boolean_oracle, diff_signals, paired_boolean_oracle
+from sage.core.response_evidence import canonical_body
+from sage.core import sql_payloads
+from sage.core import waf_escalator
+from sage.execution.probes.base import ProbeContext, register
+
+
+@register("differential_probe")
+def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
+    """Active differential probe: send a benign baseline and one or more crafted requests,
+    then score the response differences with the deterministic diff engine.
+
+    params: ``param`` (name to inject), ``location`` (query|data), ``baseline_value``,
+    ``payloads`` (list of crafted values), optional ``boolean`` ({true, false}) oracle,
+    optional ``marker`` for reflection detection, ``method``.
+    """
+    target = str(step.get("target", ""))
+    timeout = int(step.get("timeout_sec", 60))
+    template_id = str(request_cfg.get("template_id", "") or "")
+    method = str(request_cfg.get("method", "GET")).upper()
+    param = str(request_cfg.get("param", "") or "")
+    location = str(request_cfg.get("location", "query")).lower()
+    param_path = list(request_cfg.get("param_path", []) or [param])
+    if template_id:
+        try:
+            baseline_value = ctx.template_baseline(template_id, location, param_path)
+            materialized_baseline = ctx.materialize_request_template(template_id)
+        except (KeyError, TypeError, ValueError):
+            return {"observations": [], "stdout": "", "stderr": "invalid imported request probe point", "exit_code": 2, "runner": "builtin"}
+        method = str(materialized_baseline["method"])
+    else:
+        baseline_value = str(request_cfg.get("baseline_value", "1"))
+    payloads = [str(p) for p in (request_cfg.get("payloads", []) or [])][:8]
+    marker = request_cfg.get("marker")
+    marker = str(marker) if marker else None
+    url = str(materialized_baseline["url"]) if template_id else ctx.build_url(target, request_cfg)
+    allowlist = ctx.scope_allowlist(step)
+
+    denial = ctx.scope_denial(url, allowlist)
+    if denial is not None:
+        return denial
+
+    # Replace only the query field under test. Retain companion fields already present
+    # in the endpoint (for example ``Submit=Submit``), because some applications do not
+    # execute the vulnerable branch without them. This also prevents duplicate target
+    # keys when the discovered URL already contains a baseline value.
+    if not template_id and param and location == "query":
+        url = ctx.without_query_fields(url, {param})
+    session = ctx.session(url)
+
+    if template_id:
+        refresh_denial = ctx.refresh_template_csrf(
+            template_id,
+            session=session,
+            timeout=timeout,
+            allowlist=allowlist,
+        )
+        if refresh_denial is not None:
+            return refresh_denial
+
+    def send(value: str) -> tuple[requests.Response | None, dict | None, float]:
+        params: dict[str, Any] = {}
+        data: Any = None
+        json_body: Any = None
+        headers: dict[str, Any] = {}
+        request_method = method
+        request_url = url
+        if template_id:
+            try:
+                materialized = ctx.materialize_request_template(
+                    template_id,
+                    location=location,
+                    path=param_path,
+                    value=value,
+                )
+            except (KeyError, TypeError, ValueError):
+                return None, {"error": "could not mutate imported request template"}, 0.0
+            request_method = str(materialized["method"])
+            request_url = str(materialized["url"])
+            params = ctx.normalize_mapping(materialized.get("params"))
+            data = ctx.normalize_body(materialized.get("data"))
+            json_body = materialized.get("json")
+            headers = ctx.normalize_mapping(materialized.get("headers"))
+        elif param:
+            if location == "data":
+                data = {param: value}
+            else:
+                params = {param: value}
+        start = time.perf_counter()
+        try:
+            response, denial = ctx.request_with_scope(
+                session,
+                method=request_method,
+                url=request_url,
+                params=params,
+                data=data,
+                json_body=json_body,
+                headers=headers,
+                timeout=timeout,
+                allow_redirects=True,
+                allowlist=allowlist,
+            )
+        except (requests.Timeout, requests.RequestException) as exc:
+            return None, {"error": str(exc)}, (time.perf_counter() - start) * 1000.0
+        return response, denial, (time.perf_counter() - start) * 1000.0
+
+    base_resp, base_denial, base_ms = send(baseline_value)
+    if base_denial is not None and "stderr" in base_denial:
+        return base_denial
+    if base_resp is None:
+        return {"observations": [], "stdout": "", "stderr": "baseline request failed", "exit_code": 1, "runner": "builtin"}
+    baseline = ResponseSnapshot(status=base_resp.status_code, body=ctx.response_text(base_resp), headers=dict(base_resp.headers), elapsed_ms=base_ms)
+
+    def proof_snapshot(snapshot: ResponseSnapshot) -> dict[str, Any]:
+        content_type = snapshot.headers.get("Content-Type", snapshot.headers.get("content-type", ""))
+        canonical = canonical_body(snapshot.body, content_type)
+        return {
+            "status": snapshot.status,
+            "length": snapshot.length,
+            "elapsed_ms": round(snapshot.elapsed_ms, 3),
+            "body_sha256": hashlib.sha256(snapshot.body.encode("utf-8", errors="replace")).hexdigest(),
+            "canonical_sha256": canonical.sha256,
+            "canonical_kind": canonical.kind,
+            "volatile_paths": list(canonical.volatile_paths),
+        }
+
+    poc_evidence: dict[str, Any] = {"baseline": proof_snapshot(baseline), "tests": []}
+
+    findings: list[dict[str, Any]] = []
+    blocked_payloads: list[str] = []
+    adaptive_sql_text: list[str] = []
+    stdout_lines = [f"baseline {param}={baseline_value!r} -> {baseline.status} ({base_ms:.0f}ms, {baseline.length}b)"]
+    for payload in payloads:
+        resp, denial, ms = send(payload)
+        if denial is not None and "stderr" in denial:
+            return denial
+        if resp is None:
+            stdout_lines.append(f"test {param}={payload!r} -> (no response)")
+            continue
+        test = ResponseSnapshot(status=resp.status_code, body=ctx.response_text(resp), headers=dict(resp.headers), elapsed_ms=ms)
+        if len(adaptive_sql_text) < 4:
+            adaptive_sql_text.append(test.body[:4000])
+        pair = diff_signals(baseline, test, marker=marker)
+        findings.extend(pair)
+        poc_evidence["tests"].append(
+            {"payload": payload, "response": proof_snapshot(test), "finding_classes": [item["vuln_class"] for item in pair]}
+        )
+        if not pair and waf_escalator.looks_blocked(test.status, test.body):
+            blocked_payloads.append(payload)
+        stdout_lines.append(f"test {param}={payload!r} -> {test.status} ({ms:.0f}ms, {test.length}b) diff={[f['vuln_class'] for f in pair]}")
+
+    # WAF-bypass escalation: if a payload was blocked and produced no finding, propose
+    # filter-evasion variants (LLM or heuristic) and re-score them with the diff engine.
+    if request_cfg.get("waf_escalate") and blocked_payloads and not findings:
+        for blocked in blocked_payloads[:2]:
+            for variant in waf_escalator.bypass_payloads(blocked, llm=ctx.llm):
+                resp, denial, ms = send(variant)
+                if denial is not None and "stderr" in denial:
+                    return denial
+                if resp is None:
+                    continue
+                test = ResponseSnapshot(status=resp.status_code, body=ctx.response_text(resp), headers=dict(resp.headers), elapsed_ms=ms)
+                pair = diff_signals(baseline, test, marker=marker)
+                if pair:
+                    findings.extend(pair)
+                    stdout_lines.append(f"waf-bypass {param}={variant!r} -> {test.status} landed {[f['vuln_class'] for f in pair]}")
+                    break
+
+    boolean = request_cfg.get("boolean")
+    if isinstance(boolean, dict) and boolean.get("true") is not None and boolean.get("false") is not None:
+        true_resp, d_true, _ = send(str(boolean["true"]))
+        false_resp, d_false, _ = send(str(boolean["false"]))
+        if true_resp is not None and false_resp is not None and d_true is None and d_false is None:
+            true_snap = ResponseSnapshot(status=true_resp.status_code, body=ctx.response_text(true_resp), headers=dict(true_resp.headers))
+            false_snap = ResponseSnapshot(status=false_resp.status_code, body=ctx.response_text(false_resp), headers=dict(false_resp.headers))
+            oracle = boolean_oracle(baseline, true_snap, false_snap)
+            proof_input = {
+                "mode": "baseline",
+                "baseline_value": baseline_value,
+                "true": str(boolean["true"]),
+                "false": str(boolean["false"]),
+            }
+            if isinstance(request_cfg.get("boolean_lineage"), dict):
+                proof_input["lineage"] = dict(request_cfg["boolean_lineage"])
+            for finding in oracle:
+                finding["proof"] = proof_input
+            findings.extend(oracle)
+            poc_evidence["boolean_oracle"] = {
+                "input": proof_input,
+                "true": {"payload": str(boolean["true"]), "response": proof_snapshot(true_snap)},
+                "false": {"payload": str(boolean["false"]), "response": proof_snapshot(false_snap)},
+                "finding_classes": [item["vuln_class"] for item in oracle],
+            }
+            stdout_lines.append(f"boolean oracle -> {[f['vuln_class'] for f in oracle]}")
+
+    configured_variants = request_cfg.get("boolean_variants", [])
+    configured_variants = configured_variants if isinstance(configured_variants, list) else []
+    try:
+        max_sql_variants = max(1, min(int(request_cfg.get("max_sql_variants", 6) or 6), 8))
+    except (TypeError, ValueError):
+        max_sql_variants = 6
+    boolean_variants: list[dict[str, Any]] = []
+    if request_cfg.get("adaptive_sql"):
+        boolean_variants.extend(
+            sql_payloads.generate_boolean_pairs(
+                baseline_value,
+                observed_text="\n".join(adaptive_sql_text),
+                limit=max_sql_variants,
+            )
+        )
+    boolean_variants.extend(item for item in configured_variants if isinstance(item, dict))
+    deduped_variants: list[dict[str, Any]] = []
+    seen_variant_pairs: set[tuple[str, str]] = set()
+    for variant in boolean_variants:
+        true_value = str(variant.get("true", "") or "")
+        false_value = str(variant.get("false", "") or "")
+        key = (true_value, false_value)
+        if key in seen_variant_pairs or not sql_payloads.is_safe_boolean_pair(true_value, false_value):
+            continue
+        seen_variant_pairs.add(key)
+        deduped_variants.append(variant)
+        if len(deduped_variants) >= max_sql_variants:
+            break
+    boolean_variants = deduped_variants
+    if isinstance(boolean_variants, list) and not any(
+        finding.get("vuln_class") == "BooleanInjection" for finding in findings
+    ):
+        for variant in boolean_variants[:max_sql_variants]:
+            if not isinstance(variant, dict):
+                continue
+            true_value = variant.get("true")
+            false_value = variant.get("false")
+            if true_value is None or false_value is None or variant.get("mode") != "paired":
+                if true_value is None or false_value is None or variant.get("mode") != "baseline":
+                    continue
+                true_resp, d_true, _ = send(str(true_value))
+                false_resp, d_false, _ = send(str(false_value))
+                if true_resp is None or false_resp is None or d_true is not None or d_false is not None:
+                    continue
+                oracle = boolean_oracle(
+                    baseline,
+                    ResponseSnapshot(status=true_resp.status_code, body=ctx.response_text(true_resp), headers=dict(true_resp.headers)),
+                    ResponseSnapshot(status=false_resp.status_code, body=ctx.response_text(false_resp), headers=dict(false_resp.headers)),
+                )
+                proof_input = {
+                    "mode": "baseline",
+                    "baseline_value": baseline_value,
+                    "true": str(true_value),
+                    "false": str(false_value),
+                }
+                if isinstance(variant.get("lineage"), dict):
+                    proof_input["lineage"] = dict(variant["lineage"])
+                for finding in oracle:
+                    finding["proof"] = proof_input
+                stdout_lines.append(
+                    f"baseline boolean variant -> {[finding['vuln_class'] for finding in oracle]}"
+                )
+                if oracle:
+                    poc_evidence["selected_boolean_oracle"] = {
+                        "input": proof_input,
+                        "finding_classes": [finding["vuln_class"] for finding in oracle],
+                    }
+                    findings.extend(oracle)
+                    break
+                continue
+            responses = [send(str(value))[0] for value in (true_value, false_value, true_value, false_value)]
+            if any(response is None for response in responses):
+                continue
+            snapshots = [
+                ResponseSnapshot(status=response.status_code, body=ctx.response_text(response), headers=dict(response.headers))
+                for response in responses
+                if response is not None
+            ]
+            oracle = paired_boolean_oracle(*snapshots)
+            proof_input = {
+                "mode": "paired",
+                "baseline_value": baseline_value,
+                "true": str(true_value),
+                "false": str(false_value),
+            }
+            if isinstance(variant.get("lineage"), dict):
+                proof_input["lineage"] = dict(variant["lineage"])
+            for finding in oracle:
+                finding["proof"] = proof_input
+            stdout_lines.append(
+                f"paired boolean oracle -> {[finding['vuln_class'] for finding in oracle]}"
+            )
+            if oracle:
+                poc_evidence["selected_boolean_oracle"] = {
+                    "input": proof_input,
+                    "true_responses": [proof_snapshot(snapshots[0]), proof_snapshot(snapshots[2])],
+                    "false_responses": [proof_snapshot(snapshots[1]), proof_snapshot(snapshots[3])],
+                    "finding_classes": [finding["vuln_class"] for finding in oracle],
+                }
+                findings.extend(oracle)
+                break
+
+    observations = ctx.diff_findings_to_observations(findings)
+    return {
+        "observations": observations,
+        "stdout": "\n".join(stdout_lines),
+        "stderr": "",
+        "exit_code": 0,
+        "runner": "builtin",
+        "poc_evidence": poc_evidence,
+    }

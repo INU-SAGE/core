@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+from typing import Any
+
+import requests
+
+from sage.core import probe_scorer
+from sage.execution.probes.base import ProbeContext, register
+
+
+@register("misconfig_probe")
+def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
+    """Deterministic header/redirect misconfiguration probe.
+
+    Runs (by default) three zero-false-positive checks by reading a specific response
+    signal: Open Redirect (Location -> off-site marker), CORS (reflected Origin), and
+    CRLF/header injection (injected header appears in the response). No body diffing.
+
+    params: ``param``, ``location`` (query|data), ``baseline_value``, ``method``,
+    optional ``checks`` (subset of open_redirect|cors|crlf).
+    """
+    target = str(step.get("target", ""))
+    timeout = int(step.get("timeout_sec", 60))
+    method = str(request_cfg.get("method", "GET")).upper()
+    param = str(request_cfg.get("param", "") or "")
+    location = str(request_cfg.get("location", "query")).lower()
+    base_value = str(request_cfg.get("baseline_value", "1"))
+    checks = [str(c).lower() for c in (request_cfg.get("checks") or ["open_redirect", "cors", "crlf", "host_header"])]
+    url = ctx.build_url(target, request_cfg)
+    allowlist = ctx.scope_allowlist(step)
+
+    denial = ctx.scope_denial(url, allowlist)
+    if denial is not None:
+        return denial
+    if param and location == "query":
+        url = ctx.without_query_fields(url, {param})
+    session = ctx.session(url)
+
+    def send(value: str | None, extra_headers: dict[str, str], allow_redirects: bool):
+        params: dict[str, Any] = {}
+        data: Any = None
+        if value is not None and param:
+            if location == "data":
+                data = {param: value}
+            else:
+                params = {param: value}
+        try:
+            return ctx.request_with_scope(
+                session,
+                method=method,
+                url=url,
+                params=params,
+                data=data,
+                json_body=None,
+                headers=extra_headers,
+                timeout=timeout,
+                allow_redirects=allow_redirects,
+                allowlist=allowlist,
+            )
+        except (requests.Timeout, requests.RequestException) as exc:
+            return None, {"error": str(exc)}
+
+    findings: list[dict[str, Any]] = []
+    stdout_lines: list[str] = [f"misconfig probe target {url} param={param!r} checks={checks}"]
+
+    if "open_redirect" in checks and param:
+        resp, denial = send(probe_scorer.OPEN_REDIRECT_MARKER, {}, allow_redirects=False)
+        if denial is not None and "stderr" in denial:
+            return denial
+        if resp is not None:
+            loc = resp.headers.get("Location", "")
+            finding = probe_scorer.open_redirect_signal(resp.status_code, loc)
+            stdout_lines.append(f"open_redirect: {resp.status_code} Location={loc!r} -> {'HIT' if finding else 'no'}")
+            if finding:
+                findings.append(finding)
+
+    if "cors" in checks:
+        resp, denial = send(None, {"Origin": probe_scorer.CORS_ORIGIN}, allow_redirects=True)
+        if denial is not None and "stderr" in denial:
+            return denial
+        if resp is not None:
+            acao = resp.headers.get("Access-Control-Allow-Origin", "")
+            acac = resp.headers.get("Access-Control-Allow-Credentials", "")
+            finding = probe_scorer.cors_signal(probe_scorer.CORS_ORIGIN, acao, acac)
+            stdout_lines.append(f"cors: ACAO={acao!r} ACAC={acac!r} -> {'HIT' if finding else 'no'}")
+            if finding:
+                findings.append(finding)
+
+    if "crlf" in checks and param:
+        resp, denial = send(base_value + probe_scorer.CRLF_PAYLOAD_SUFFIX, {}, allow_redirects=False)
+        if denial is not None and "stderr" in denial:
+            return denial
+        if resp is not None:
+            finding = probe_scorer.crlf_signal(dict(resp.headers))
+            stdout_lines.append(f"crlf: injected_header_present={'yes' if finding else 'no'}")
+            if finding:
+                findings.append(finding)
+
+    if "host_header" in checks:
+        resp, denial = send(None, {"Host": probe_scorer.HOST_HEADER_MARKER}, allow_redirects=False)
+        if denial is not None and "stderr" in denial:
+            return denial
+        if resp is not None:
+            finding = probe_scorer.host_header_signal(ctx.response_text(resp), resp.headers.get("Location", ""))
+            stdout_lines.append(f"host_header: reflected={'yes' if finding else 'no'}")
+            if finding:
+                findings.append(finding)
+
+    observations = ctx.diff_findings_to_observations(findings)
+    return {
+        "observations": observations,
+        "stdout": "\n".join(stdout_lines),
+        "stderr": "",
+        "exit_code": 0,
+        "runner": "builtin",
+    }
