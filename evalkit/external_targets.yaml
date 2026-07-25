@@ -1,0 +1,69 @@
+# Authorized local third-party benchmark targets.
+#
+# Juice Shop official local Docker command:
+#   docker run --rm -p 127.0.0.1:3000:3000 bkimminich/juice-shop
+#
+# DVWA official setup:
+#   git clone https://github.com/digininja/DVWA.git
+#   cd DVWA && docker compose up -d
+#   # initialize the database once through http://127.0.0.1:4280/setup.php
+#
+# Never point these exploit-profile entries at public or shared systems.
+
+targets:
+  - name: juice-shop-product-search
+    benchmark_group: juice-shop
+    target: http://127.0.0.1:3000/rest/products/search?q=apple
+    availability_url: http://127.0.0.1:3000/
+    profile: exploit
+    scope: ["127.0.0.1"]
+    scan_mode: quick
+    instruction: "validate injection behavior in the product search API"
+    expected: [SQLi]
+    # The benchmark ground truth focuses on this route's SQLi. Whole-app crawling may also
+    # confirm known low-severity header findings, which are valid but outside this case.
+    allowed: [SecurityMisconfiguration]
+    max_candidates: 25
+    max_rps: 100
+    max_network_concurrency: 4
+    retry_backoff_sec: 0.01
+
+  - name: dvwa-sqli-low
+    benchmark_group: dvwa
+    target: http://127.0.0.1:4280/vulnerabilities/sqli/?id=1&Submit=Submit
+    availability_url: http://127.0.0.1:4280/login.php
+    profile: exploit
+    scope: ["127.0.0.1"]
+    scan_mode: quick
+    instruction: "confirm SQL injection in the id input"
+    expected: [SQLi]
+    allowed: [SecurityMisconfiguration]
+    max_rps: 100
+    max_network_concurrency: 4
+    retry_backoff_sec: 0.01
+    session_setup: &dvwa_session
+      cookies:
+        security: low
+      login:
+        url: http://127.0.0.1:4280/login.php
+        method: POST
+        csrf_field: user_token
+        fields:
+          username: admin
+          password: password
+          Login: Login
+
+  - name: dvwa-reflected-xss-low
+    benchmark_group: dvwa
+    target: http://127.0.0.1:4280/vulnerabilities/xss_r/?name=hello
+    availability_url: http://127.0.0.1:4280/login.php
+    profile: exploit
+    scope: ["127.0.0.1"]
+    scan_mode: quick
+    instruction: "confirm reflected XSS in the name input using browser execution"
+    expected: [XSS]
+    allowed: [SecurityMisconfiguration]
+    max_rps: 100
+    max_network_concurrency: 4
+    retry_backoff_sec: 0.01
+    session_setup: *dvwa_session

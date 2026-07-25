@@ -2,16 +2,15 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import shutil
 import shlex
 import subprocess
 import time
-import ssl
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
-from urllib import error, request
+
+import requests
 
 
 class LLMClientError(RuntimeError):
@@ -31,16 +30,12 @@ class LLMClient:
     timeout_sec: int = field(default_factory=lambda: int(_env_or_default("SAGE_LLM_TIMEOUT_SEC", "60")))
     provider: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_PROVIDER", "auto"))
     skip_ssl_verify: bool = field(default_factory=lambda: _env_or_default("SAGE_LLM_SKIP_SSL_VERIFY", "false").lower() in ("true", "1", "yes"))
+    max_output_tokens: int = field(default_factory=lambda: int(_env_or_default("SAGE_LLM_MAX_OUTPUT_TOKENS", "4096")))
+    resolve_failure_ttl_sec: float = field(default_factory=lambda: float(_env_or_default("SAGE_LLM_RESOLVE_FAILURE_TTL_SEC", "30")))
     _resolved_config: tuple[str, str, str] | None = field(default=None, init=False, repr=False)
+    _resolution_failure: tuple[float, str] | None = field(default=None, init=False, repr=False)
     _ollama_boot_attempted: bool = field(default=False, init=False, repr=False)
-
-    def _get_ssl_context(self) -> ssl.SSLContext | None:
-        if self.skip_ssl_verify:
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            return ctx
-        return None
+    _session: requests.Session = field(default_factory=requests.Session, init=False, repr=False)
 
     @staticmethod
     def _is_local_base_url(base_url: str) -> bool:
@@ -69,6 +64,8 @@ class LLMClient:
             timeout_sec=int(read("TIMEOUT_SEC", "60")),
             provider=read("PROVIDER", "auto"),
             skip_ssl_verify=read("SKIP_SSL_VERIFY", "false").lower() in ("true", "1", "yes"),
+            max_output_tokens=int(read("MAX_OUTPUT_TOKENS", "4096")),
+            resolve_failure_ttl_sec=float(read("RESOLVE_FAILURE_TTL_SEC", "30")),
         )
 
     @classmethod
@@ -112,61 +109,58 @@ class LLMClient:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        req = request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
+        encoded_payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         try:
-            context = self._get_ssl_context()
-            if context is None:
-                opener = request.urlopen(req, timeout=self.timeout_sec)
-            else:
-                opener = request.urlopen(req, timeout=self.timeout_sec, context=context)
-            with opener as resp:
-                body = resp.read().decode("utf-8")
-        except error.HTTPError as exc:
-            detail = ""
-            try:
-                detail = exc.read().decode("utf-8")
-            except Exception:
-                detail = ""
-            if detail:
-                raise LLMClientError(f"llm request failed: HTTP {exc.code}: {detail}") from exc
-            raise LLMClientError(f"llm request failed: HTTP {exc.code}") from exc
-        except error.URLError as exc:
-            raise LLMClientError(f"llm request failed: {exc}") from exc
-        except (TimeoutError, socket.timeout) as exc:
+            response = self._session.post(
+                url,
+                data=encoded_payload,
+                headers=headers,
+                timeout=self.timeout_sec,
+                verify=not self.skip_ssl_verify,
+            )
+            response.raise_for_status()
+        except requests.Timeout as exc:
             raise LLMClientError(f"llm request timed out after {self.timeout_sec}s") from exc
-        except OSError as exc:
+        except requests.HTTPError as exc:
+            response = exc.response
+            detail = str(response.text or "") if response is not None else ""
+            code = response.status_code if response is not None else "unknown"
+            if detail:
+                raise LLMClientError(f"llm request failed: HTTP {code}: {detail}") from exc
+            raise LLMClientError(f"llm request failed: HTTP {code}") from exc
+        except requests.RequestException as exc:
             raise LLMClientError(f"llm request failed: {exc}") from exc
 
         try:
-            return json.loads(body)
+            parsed = response.json()
         except Exception as exc:
             raise LLMClientError(f"invalid llm response envelope: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise LLMClientError("invalid llm response envelope: expected a JSON object")
+        return parsed
 
     def _request_get_json(self, url: str) -> dict[str, Any]:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        req = request.Request(url, headers=headers, method="GET")
+        timeout = max(2, min(self.timeout_sec, 5))
         try:
-            context = self._get_ssl_context()
-            timeout = max(2, min(self.timeout_sec, 5))
-            if context is None:
-                opener = request.urlopen(req, timeout=timeout)
-            else:
-                opener = request.urlopen(req, timeout=timeout, context=context)
-            with opener as resp:
-                body = resp.read().decode("utf-8")
-        except Exception as exc:
+            response = self._session.get(
+                url,
+                headers=headers,
+                timeout=timeout,
+                verify=not self.skip_ssl_verify,
+            )
+            response.raise_for_status()
+        except requests.RequestException as exc:
             raise LLMClientError(f"probe failed: {exc}") from exc
         try:
-            return json.loads(body)
+            parsed = response.json()
         except Exception as exc:
             raise LLMClientError(f"probe returned invalid JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise LLMClientError("probe returned invalid JSON: expected a JSON object")
+        return parsed
 
     @staticmethod
     def _infer_provider_from_url(base_url: str) -> str:
@@ -233,20 +227,18 @@ class LLMClient:
 
     def _candidate_configs(self) -> list[tuple[str, str, str]]:
         provider = self.provider.strip().lower()
-        explicit_base = os.environ.get("SAGE_LLM_BASE_URL")
-        explicit_model = os.environ.get("SAGE_LLM_MODEL", self.model)
         candidates: list[tuple[str, str, str]] = []
 
         if provider in {"openai", "ollama"}:
             return [(provider, self.base_url, self.model)]
 
-        if explicit_base:
-            candidates.append((self._infer_provider_from_url(explicit_base), explicit_base, explicit_model))
+        if self.base_url.strip():
+            candidates.append((self._infer_provider_from_url(self.base_url), self.base_url, self.model))
 
         candidates.extend(
             [
-                ("ollama", "http://127.0.0.1:11434", explicit_model),
-                ("openai", "http://127.0.0.1:8000/v1", explicit_model),
+                ("ollama", "http://127.0.0.1:11434", self.model),
+                ("openai", "http://127.0.0.1:8000/v1", self.model),
             ]
         )
 
@@ -341,6 +333,11 @@ class LLMClient:
     def _resolve_runtime_config(self) -> tuple[str, str, str]:
         if self._resolved_config is not None:
             return self._resolved_config
+        if self._resolution_failure is not None:
+            failed_at, message = self._resolution_failure
+            if time.monotonic() - failed_at < max(0.0, self.resolve_failure_ttl_sec):
+                raise LLMClientError(message)
+            self._resolution_failure = None
 
         errors: list[str] = []
         for provider, base_url, requested_model in self._candidate_configs():
@@ -354,13 +351,17 @@ class LLMClient:
                 self.base_url = base_url
                 self.model = model
                 self.provider = provider
+                self._resolution_failure = None
                 return self._resolved_config
             except LLMClientError as exc:
                 errors.append(f"{provider}@{base_url}: {exc}")
 
         if errors:
-            raise LLMClientError("no reachable local LLM endpoint found; tried " + "; ".join(errors))
-        raise LLMClientError("no LLM configuration candidates available")
+            message = "no reachable local LLM endpoint found; tried " + "; ".join(errors)
+        else:
+            message = "no LLM configuration candidates available"
+        self._resolution_failure = (time.monotonic(), message)
+        raise LLMClientError(message)
 
     def _generate_openai_json(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> dict[str, Any]:
         target_base_url = base_url or self.base_url
@@ -381,6 +382,8 @@ class LLMClient:
         }
         if self._supports_temperature(target_base_url, target_model):
             payload["temperature"] = 0.1
+        if self.max_output_tokens > 0:
+            payload["max_tokens"] = self.max_output_tokens
         if not self._is_anthropic_compat_base_url(target_base_url):
             payload["response_format"] = {"type": "json_object"}
         parsed = self._request_json(self._openai_chat_url(base_url), payload)
@@ -408,6 +411,8 @@ class LLMClient:
         }
         if self._supports_temperature(target_base_url, target_model):
             payload["temperature"] = 0.2
+        if self.max_output_tokens > 0:
+            payload["max_tokens"] = self.max_output_tokens
         parsed = self._request_json(self._openai_chat_url(base_url), payload)
         content = parsed.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not content:
@@ -424,6 +429,8 @@ class LLMClient:
         }
         if self._supports_temperature(base_url, model):
             payload["temperature"] = 0.1
+        if self.max_output_tokens > 0:
+            payload["max_output_tokens"] = self.max_output_tokens
         parsed = self._request_json(self._openai_responses_url(base_url), payload)
         content = self._extract_responses_output_text(parsed)
         if not content:
@@ -440,6 +447,8 @@ class LLMClient:
         }
         if self._supports_temperature(base_url, model):
             payload["temperature"] = 0.2
+        if self.max_output_tokens > 0:
+            payload["max_output_tokens"] = self.max_output_tokens
         parsed = self._request_json(self._openai_responses_url(base_url), payload)
         content = self._extract_responses_output_text(parsed)
         if not content:
@@ -457,6 +466,8 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if self.max_output_tokens > 0:
+            payload["options"]["num_predict"] = self.max_output_tokens
         parsed = self._request_json(self._ollama_chat_url(base_url), payload)
         content = parsed.get("message", {}).get("content", "")
         if not content:
@@ -473,6 +484,8 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if self.max_output_tokens > 0:
+            payload["options"]["num_predict"] = self.max_output_tokens
         parsed = self._request_json(self._ollama_chat_url(base_url), payload)
         content = parsed.get("message", {}).get("content", "")
         if not content:

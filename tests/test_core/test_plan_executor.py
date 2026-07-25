@@ -163,3 +163,65 @@ def test_plan_executor_records_policy_blocked_step(tmp_path):
     assert state.run_logs[0]["exit_code"] == 403
     assert state.run_logs[0]["reason"] == "policy_blocked"
     assert "sqlmap" in state.completed_tools
+
+
+def test_plan_executor_prunes_targeted_probe_queue_after_confirmation(tmp_path):
+    kg, evidence, scheduler = _FakeKG(), _FakeEvidence(), _FakeScheduler()
+
+    class _ConfirmingRuntime(_FakeRuntime):
+        def execute(self, step, manifest):
+            self.executed.append(step.get("params", {}).get("param"))
+            return {
+                "runner": "builtin",
+                "exit_code": 0,
+                "stdout": "boolean oracle hit",
+                "stderr": "",
+                "observations": [
+                    {
+                        "type": "diff_finding",
+                        "value": "BooleanInjection",
+                        "status": "confirmed",
+                        "confidence": 0.95,
+                    }
+                ],
+            }
+
+    runtime = _ConfirmingRuntime()
+    executor = _make_executor(
+        kg=kg,
+        evidence=evidence,
+        policy=_FakePolicy(allow=True),
+        scheduler=scheduler,
+        planner=_ScriptedPlanner(followups=[]),
+        runtime=runtime,
+    )
+    steps = [
+        {
+            "tool": "differential_probe",
+            "target": "http://example.com/item?id=1&category=a",
+            "params": {"url": "http://example.com/item?id=1&category=a", "param": "id", "location": "query"},
+        },
+        {
+            "tool": "differential_probe",
+            "target": "http://example.com/item?id=1&category=a",
+            "params": {"url": "http://example.com/item?id=1&category=a", "param": "category", "location": "query"},
+        },
+    ]
+    state = ExecState(plan=deque(steps), run_logs=[])
+
+    executor.drain(
+        state=state,
+        cfg=RunConfig(scan_mode="quick", instruction="confirm SQL injection", stop_on_confirmed=True),
+        manifest={"tools": {"differential_probe": {"policy": {}}}},
+        max_concurrency=1,
+        final_scope=[],
+        signal_pack_names=[],
+        out_dir=tmp_path,
+        target_root=tmp_path,
+        snapshot_path=tmp_path / "snapshot.json",
+        effective_instruction=lambda: "confirm SQL injection",
+    )
+
+    assert runtime.executed == ["id"]
+    assert state.confirmed_families == {"sqli"}
+    assert state.metrics["steps_pruned"] == 1

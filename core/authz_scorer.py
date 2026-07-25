@@ -21,13 +21,14 @@ from typing import Any
 
 from sage.core.diff_scorer import ResponseSnapshot, body_similarity
 from sage.core.identity import ANONYMOUS
+from sage.core.response_evidence import canonical_body, json_diff_summary
 
 CONFIRMED = "confirmed"
 _SIMILARITY_THRESHOLD = 0.9
 
 
-def _finding(vuln_class, status, confidence, rationale, signals):
-    return {
+def _finding(vuln_class, status, confidence, rationale, signals, proof=None):
+    finding = {
         "vuln_class": vuln_class,
         "status": status,
         "confidence": confidence,
@@ -35,10 +36,34 @@ def _finding(vuln_class, status, confidence, rationale, signals):
         "signals": signals,
         "source": "authz",
     }
+    if isinstance(proof, dict):
+        finding["proof"] = proof
+    return finding
 
 
 def _substantive(snapshot: ResponseSnapshot | None) -> bool:
     return snapshot is not None and snapshot.status == 200 and snapshot.length > 0
+
+
+def _canonical_similarity(left: ResponseSnapshot, right: ResponseSnapshot) -> float:
+    left_type = left.headers.get("content-type", left.headers.get("Content-Type", ""))
+    right_type = right.headers.get("content-type", right.headers.get("Content-Type", ""))
+    return body_similarity(
+        canonical_body(left.body, left_type).text,
+        canonical_body(right.body, right_type).text,
+    )
+
+
+def _pair_proof(left_name: str, left: ResponseSnapshot, right_name: str, right: ResponseSnapshot) -> dict[str, Any]:
+    left_canonical = canonical_body(left.body, left.headers.get("Content-Type", ""))
+    right_canonical = canonical_body(right.body, right.headers.get("Content-Type", ""))
+    return {
+        "left_identity": left_name,
+        "right_identity": right_name,
+        "left_canonical_sha256": left_canonical.sha256,
+        "right_canonical_sha256": right_canonical.sha256,
+        "structural_diff": json_diff_summary(left.body, right.body),
+    }
 
 
 def score_access(
@@ -54,12 +79,13 @@ def score_access(
     # Missing authorization: an authenticated 200 is also served to anonymous unchanged.
     if authed and _substantive(anon):
         for name, snap in authed.items():
-            if body_similarity(snap.body, anon.body) >= _SIMILARITY_THRESHOLD:
+            if _canonical_similarity(snap, anon) >= _SIMILARITY_THRESHOLD:
                 findings.append(_finding(
                     "BrokenAccessControl", CONFIRMED, 0.85,
                     f"Content served to authenticated user '{name}' is returned identically to an "
                     "anonymous request; the endpoint does not enforce authorization.",
                     [f"anon_matches:{name}", "anon_status:200"],
+                    _pair_proof(name, snap, ANONYMOUS, anon),
                 ))
                 break
 
@@ -69,13 +95,14 @@ def score_access(
         for i in range(len(names)):
             for j in range(i + 1, len(names)):
                 a, b = authed[names[i]], authed[names[j]]
-                if body_similarity(a.body, b.body) >= _SIMILARITY_THRESHOLD:
+                if _canonical_similarity(a, b) >= _SIMILARITY_THRESHOLD:
                     findings.append(_finding(
                         "IDOR", CONFIRMED, 0.85,
                         f"An access-controlled object (anonymous denied {anon.status}) returns identical "
                         f"content to distinct users '{names[i]}' and '{names[j]}', proving object-level "
                         "authorization is missing.",
                         [f"cross_user_match:{names[i]}~{names[j]}", f"anon_status:{anon.status}"],
+                        _pair_proof(names[i], a, names[j], b),
                     ))
                     return findings
     return findings

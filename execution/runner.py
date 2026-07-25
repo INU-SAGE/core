@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from hashlib import sha256
+import copy
 import json
+import math
+import os
+import threading
 import time
 from pathlib import Path
 
@@ -12,6 +16,7 @@ from sage.execution.http_runner import HTTPRunner
 from sage.execution.browser_runner import BrowserRunner
 from sage.execution.code_runner import CodeRunner
 from sage.execution.remote_runner import RemoteRunner
+from sage.core.scope_guard import ScopeGuard
 from sage.utils.io import read_text, write_text
 
 
@@ -26,31 +31,173 @@ class ExecutionRuntime:
     cache_enabled: bool = True
     cache_ttl_sec: int = 3600
     cache_schema_version: int = 4
+    cache_flush_interval_sec: float = 1.0
+    cache_max_entries: int = 2000
     _cache: dict | None = field(default=None, init=False, repr=False)
+    _cache_dirty: bool = field(default=False, init=False, repr=False)
+    _cache_last_flush: float = field(default=0.0, init=False, repr=False)
+    _cache_lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
+    _unavailable_runners: set[tuple[str, str]] = field(default_factory=set, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        configured = os.environ.get("SAGE_CACHE_ENABLED", "").strip().lower()
+        if configured in {"0", "false", "no", "off"}:
+            self.cache_enabled = False
+
+    def configure_network_budget(self, budget) -> None:
+        """Share one run-scoped request budget across every network-capable runner."""
+        for runner in (self.http, self.browser, self.local, self.container, self.remote):
+            if hasattr(runner, "request_budget"):
+                runner.request_budget = budget
+
+    def configure_tls(self, verify: bool | str) -> None:
+        self.http.tls_verify = verify
+        for session in self.http.sessions.values():
+            session.verify = verify
+        self.browser.ignore_https_errors = verify is False
+
+    def configure_request_template(self, template: dict) -> str:
+        """Keep an operator-imported credential-bearing request on the HTTP runner only."""
+        return self.http.configure_request_template(template)
+
+    def configure_browser_session(
+        self,
+        *,
+        target: str,
+        storage_state: dict,
+        session_storage: dict,
+        cookies: list[dict],
+        headers: dict[str, str],
+        authenticated_origin: str = "",
+        identity_name: str = "primary",
+        make_default: bool = True,
+    ) -> None:
+        """Install one isolated, memory-only browser identity for this run."""
+        identity_name = str(identity_name or "").strip()
+        if not identity_name:
+            raise ValueError("browser identity name is required")
+        self.cache_enabled = False
+        self.browser.identity_storage_states[identity_name] = copy.deepcopy(storage_state)
+        self.browser.identity_session_storage[identity_name] = copy.deepcopy(session_storage)
+        if make_default:
+            self.browser.default_identity = identity_name
+            self.browser.session_storage_state = copy.deepcopy(storage_state)
+            self.browser.session_storage = copy.deepcopy(session_storage)
+            self.http.configure_browser_session(
+                target=target,
+                cookies=cookies,
+                headers=headers,
+                authenticated_origin=authenticated_origin,
+            )
+
+    def clear_sensitive_state(self) -> None:
+        self.http.clear_sensitive_state()
+        self.browser.session_cookies.clear()
+        self.browser.session_storage_state.clear()
+        self.browser.session_storage.clear()
+        self.browser.identity_storage_states.clear()
+        self.browser.identity_session_storage.clear()
+        self.browser.default_identity = ""
+
+    def configure_scope(self) -> None:
+        """Install one DNS-pinning scope guard across all in-process network channels."""
+        guard = ScopeGuard()
+        for runner in (self.http, self.browser, self.local, self.container):
+            if hasattr(runner, "scope_guard"):
+                runner.scope_guard = guard
 
     @staticmethod
     def _project_root() -> Path:
         return Path(__file__).resolve().parents[1]
 
     def _cache_path(self) -> Path:
+        configured = os.environ.get("SAGE_CACHE_PATH", "").strip()
+        if configured:
+            return Path(configured).expanduser().resolve()
         return self._project_root() / ".sage_cache" / "results.json"
 
     def _load_cache(self) -> dict:
-        if self._cache is not None:
+        with self._cache_lock:
+            if self._cache is not None:
+                return self._cache
+            path = self._cache_path()
+            if not path.exists():
+                self._cache = {}
+                return self._cache
+            try:
+                parsed = json.loads(read_text(str(path)))
+                self._cache = parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                self._cache = {}
             return self._cache
-        path = self._cache_path()
-        if not path.exists():
-            self._cache = {}
-            return self._cache
-        try:
-            self._cache = json.loads(read_text(str(path)))
-        except Exception:
-            self._cache = {}
-        return self._cache
 
     def _save_cache(self, cache: dict) -> None:
-        self._cache = cache
-        write_text(str(self._cache_path()), json.dumps(cache, ensure_ascii=True))
+        with self._cache_lock:
+            self._cache = dict(cache)
+            self._cache_dirty = True
+            self._flush_cache_locked(force=True)
+
+    def _flush_cache_locked(self, *, force: bool = False) -> None:
+        if not self._cache_dirty or self._cache is None:
+            return
+        now = time.monotonic()
+        if not force and (now - self._cache_last_flush) < self.cache_flush_interval_sec:
+            return
+        path = self._cache_path()
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        write_text(str(tmp), json.dumps(self._cache, ensure_ascii=True, separators=(",", ":")))
+        tmp.replace(path)
+        self._cache_dirty = False
+        self._cache_last_flush = now
+
+    def flush_cache(self) -> None:
+        with self._cache_lock:
+            self._flush_cache_locked(force=True)
+
+    @staticmethod
+    def _cache_timestamp(entry: object) -> float | None:
+        if not isinstance(entry, dict):
+            return None
+        try:
+            timestamp = float(entry.get("ts", 0))
+        except (TypeError, ValueError):
+            return None
+        return timestamp if math.isfinite(timestamp) else None
+
+    def _cache_get(self, key: str, ttl_sec: int) -> dict | None:
+        with self._cache_lock:
+            cache = self._load_cache()
+            cached = cache.get(key)
+            timestamp = self._cache_timestamp(cached)
+            if timestamp is None or (time.time() - timestamp) > ttl_sec:
+                cache.pop(key, None)
+                self._cache_dirty = cached is not None or self._cache_dirty
+                return None
+            assert isinstance(cached, dict)
+            result = cached.get("result")
+            return copy.deepcopy(result) if isinstance(result, dict) else None
+
+    def _cache_put(self, key: str, result: dict, ttl_sec: int) -> None:
+        with self._cache_lock:
+            cache = self._load_cache()
+            now = time.time()
+            expired = [
+                cache_key
+                for cache_key, value in cache.items()
+                if (timestamp := self._cache_timestamp(value)) is None or (now - timestamp) > ttl_sec
+            ]
+            for cache_key in expired:
+                cache.pop(cache_key, None)
+            cache[key] = {"ts": now, "result": copy.deepcopy(result)}
+            if len(cache) > self.cache_max_entries:
+                oldest = sorted(
+                    cache,
+                    key=lambda cache_key: self._cache_timestamp(cache.get(cache_key)) or 0.0,
+                )[: len(cache) - self.cache_max_entries]
+                for cache_key in oldest:
+                    cache.pop(cache_key, None)
+            self._cache_dirty = True
+            self._flush_cache_locked()
 
     def _cache_key(self, step: dict, tool: dict) -> str:
         payload = {
@@ -69,7 +216,7 @@ class ExecutionRuntime:
         tool_name = str(step.get("tool", ""))
         params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
         method = str(params.get("method", "GET")).upper()
-        if tool_name in {"form_submit", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe"}:
+        if tool_name in {"form_submit", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe"}:
             return False
         if tool_name == "http_request" and method != "GET":
             return False
@@ -83,6 +230,12 @@ class ExecutionRuntime:
         return True
 
     def execute(self, step: dict, manifest: dict) -> dict:
+        started = time.perf_counter()
+        result = self._execute(step, manifest)
+        result["duration_ms"] = round((time.perf_counter() - started) * 1000.0, 3)
+        return result
+
+    def _execute(self, step: dict, manifest: dict) -> dict:
         tool_name = step.get("tool")
         tool = manifest.get("tools", {}).get(tool_name, {})
         default_timeout = (
@@ -101,14 +254,17 @@ class ExecutionRuntime:
         )
         cacheable = self._cacheable_step(step)
         if self.cache_enabled and cacheable:
-            cache = self._load_cache()
             ckey = self._cache_key(step=step, tool=tool)
-            cached = cache.get(ckey)
-            now = time.time()
-            if cached and (now - float(cached.get("ts", 0))) <= cache_ttl:
-                result = dict(cached.get("result", {}))
+            result = self._cache_get(ckey, cache_ttl)
+            if result is not None:
                 result.setdefault("runner", "cache")
                 result["cached"] = True
+                if "http_requests" in result:
+                    result["http_requests"] = 0
+                if "http_response_bytes" in result:
+                    result["http_response_bytes"] = 0
+                result["network_request_channels"] = {}
+                result["network_accounting"] = "cache"
                 if step.get("tool") == "http_request":
                     self.http.ingest_cached_observations(list(result.get("observations", [])))
                 return result
@@ -124,22 +280,32 @@ class ExecutionRuntime:
             if runner_name not in run_order:
                 run_order.append(runner_name)
         attempts: list[dict] = []
+        deadline = time.monotonic() + max(1, int(step.get("timeout_sec", default_timeout)))
 
         for runner_name in run_order:
             if runner_name not in runners:
                 continue
+            runner_key = (str(tool_name or ""), runner_name)
+            if runner_key in self._unavailable_runners:
+                attempts.append({"runner": runner_name, "exit_code": 127, "skipped": "unavailable_in_run"})
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                attempts.append({"runner": runner_name, "exit_code": 124, "skipped": "step_deadline_exhausted"})
+                break
+            runner_step = {**step, "timeout_sec": max(1, int(math.ceil(remaining)))}
             if runner_name == "builtin":
-                result = self.http.run(step, tool)
+                result = self.http.run(runner_step, tool)
             elif runner_name == "builtin_browser":
-                result = self.browser.run(step, tool)
+                result = self.browser.run(runner_step, tool)
             elif runner_name == "builtin_code":
-                result = self.code.run(step, tool)
+                result = self.code.run(runner_step, tool)
             elif runner_name == "local":
-                result = self.local.run(step, tool)
+                result = self.local.run(runner_step, tool)
             elif runner_name == "container":
-                result = self.container.run(step, tool)
+                result = self.container.run(runner_step, tool)
             elif runner_name == "remote":
-                result = self.remote.run(step, tool)
+                result = self.remote.run(runner_step, tool)
             else:
                 continue
 
@@ -147,30 +313,30 @@ class ExecutionRuntime:
             attempts.append({"runner": runner_name, "exit_code": result.get("exit_code")})
 
             exit_code = int(result.get("exit_code", 0))
-            if exit_code in (127, 124):
+            if exit_code == 127:
+                self._unavailable_runners.add(runner_key)
+            if exit_code in (127, 124, 76):
                 continue
             result["attempts"] = attempts
-            if self.cache_enabled and cacheable:
-                cache = self._load_cache()
+            if self.cache_enabled and cacheable and exit_code == 0:
                 ckey = self._cache_key(step=step, tool=tool)
-                cache[ckey] = {"ts": time.time(), "result": result}
-                self._save_cache(cache)
+                self._cache_put(ckey, result, cache_ttl)
             return result
 
         if attempts:
+            timed_out = any(int(attempt.get("exit_code", 0) or 0) == 124 for attempt in attempts)
+            attempted_runner = next(
+                (str(attempt.get("runner", "")) for attempt in reversed(attempts) if "skipped" not in attempt),
+                str(attempts[-1].get("runner", "none")),
+            )
             fallback = {
                 "observations": [],
                 "stdout": "",
-                "stderr": "all configured runners failed",
-                "exit_code": 1,
-                "runner": attempts[-1]["runner"],
+                "stderr": "step deadline exhausted" if timed_out else "all configured runners failed",
+                "exit_code": 124 if timed_out else 1,
+                "runner": attempted_runner,
                 "attempts": attempts,
             }
-            if self.cache_enabled and cacheable:
-                cache = self._load_cache()
-                ckey = self._cache_key(step=step, tool=tool)
-                cache[ckey] = {"ts": time.time(), "result": fallback}
-                self._save_cache(cache)
             return fallback
 
         return {

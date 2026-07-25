@@ -8,22 +8,24 @@ import os
 from pathlib import Path
 import re
 import shutil
+import time
 from typing import Callable
 from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
 from sage.core.planner import AdaptivePlannerSelfCorrection
-from sage.core.budget import CandidateCRSBudget
+from sage.core.budget import BudgetedLLMClient, CandidateCRSBudget, HTTPRequestBudget, LLMCallBudget
 from sage.core.plan_executor import ExecState, PlanExecutor
 from sage.core.candidates import CandidateQueue
 from sage.core.offline import build_offline_focus_bundle, write_candidate_files
 from sage.core.policy import SafetyApprovalGate
 from sage.core.scheduler import Scheduler
 from sage.core.scope_guard import ScopeGuard
-from sage.core.oob_payloads import build_oob_findings
+from sage.core.oob_payloads import build_oob_findings, is_urlish_parameter
 from sage.core.identity import identities_from_config
+from sage.core import planner_payloads
 from sage.execution import signal_packs
-from sage.execution.oob_collaborator import OOBListener
+from sage.execution.oob_collaborator import OOBListener, OOBPollClient
 from sage.execution.runner import ExecutionRuntime
 from sage.memory.kg import KnowledgeGraph
 from sage.memory.evidence_store import EvidenceStore
@@ -55,6 +57,18 @@ from sage.handoff.models import (
 )
 from sage.handoff.store import HandoffStore
 from sage.handoff.validator import HandoffValidator, ValidationStatus
+from sage.handoff.poc_exporter import (
+    build_poc_recipe,
+    build_submission_bundle,
+    confirmation_signals,
+    dumps_redacted_json,
+    redact_poc_text,
+    render_bug_bounty_report,
+    render_reproduction_script,
+)
+from sage.handoff.evidence_artifacts import dumps_sanitized_har
+from sage.handoff.screenshot_redactor import redact_screenshot
+from sage.handoff.submission_index import write_submission_index
 from sage.targets import detect_target_spec
 from sage.utils.io import read_text
 from sage.utils.io import write_text
@@ -82,8 +96,18 @@ class RunConfig:
     wargame_mode: bool = False
     max_candidates: int | None = None
     llm_budget_usd: float | None = None
-    identities: list[dict] = field(default_factory=list)
+    max_requests: int | None = None
+    max_rps: float | None = None
+    max_wall_time_sec: float | None = None
+    max_network_concurrency: int | None = None
+    max_retries: int | None = None
+    retry_backoff_sec: float | None = None
+    stop_on_confirmed: bool = False
+    identities: list[dict] = field(default_factory=list, repr=False)
+    imported_request: dict | None = field(default=None, repr=False)
     dynamic_instruction_provider: Callable[[], str] | None = None
+    verification_enabled: bool = True
+    tls_verify: bool = True
 
 _KNOWN_VALUE_PATTERNS = (
     re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
@@ -101,6 +125,7 @@ class SAGECoreOrchestrator:
     runtime: ExecutionRuntime = field(default_factory=ExecutionRuntime)
     kg: KnowledgeGraph = field(default_factory=KnowledgeGraph)
     evidence: EvidenceStore = field(default_factory=EvidenceStore)
+    llm_usage_budget: LLMCallBudget | None = field(default=None, init=False, repr=False)
 
     @staticmethod
     def _safe_target(target: str) -> str:
@@ -126,6 +151,14 @@ class SAGECoreOrchestrator:
     @staticmethod
     def _latest_run_dir(target_root: Path) -> Path | None:
         latest = target_root / "latest"
+        pointer = latest / "pointer.txt"
+        if pointer.exists():
+            try:
+                pointed = target_root / read_text(str(pointer)).strip()
+                if pointed.is_dir() and pointed.name.startswith("run-"):
+                    return pointed
+            except OSError:
+                pass
         if latest.exists():
             return latest
         runs = sorted(
@@ -142,12 +175,25 @@ class SAGECoreOrchestrator:
             src = out_dir / name
             if src.exists():
                 dst = latest_path / name
+                try:
+                    if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
+                        continue
+                except OSError:
+                    pass
                 if src.is_dir():
                     if dst.exists():
                         shutil.rmtree(dst)
                     shutil.copytree(src, dst)
                 else:
-                    write_text(str(dst), read_text(str(src)))
+                    if dst.exists():
+                        if dst.is_dir():
+                            shutil.rmtree(dst)
+                        else:
+                            dst.unlink()
+                    try:
+                        os.link(src, dst)
+                    except OSError:
+                        write_text(str(dst), read_text(str(src)))
 
     @staticmethod
     def _build_claims(step: dict, evidence_id: str, observations: list[dict]) -> list[dict]:
@@ -209,6 +255,21 @@ class SAGECoreOrchestrator:
                 parsed = urlparse(url)
                 canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
                 return f"{tool}|{canonical_url}"
+        if tool in {"differential_probe", "oob_probe", "misconfig_probe", "ssti_probe", "nosqli_probe", "authz_probe"} and isinstance(params, dict):
+            url = str(params.get("url", "") or target).strip()
+            parsed = urlparse(url)
+            canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}" if parsed.netloc else url.split("?", 1)[0]
+            return f"{tool}|{canonical_url}|{str(params.get('param', '') or '')}|{str(params.get('location', '') or '')}"
+        if tool == "dom_xss_probe" and isinstance(params, dict):
+            url = str(params.get("url", "") or target).strip()
+            parsed = urlparse(url)
+            canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+            actions = params.get("actions", [])
+            try:
+                action_signature = json.dumps(actions, sort_keys=True, ensure_ascii=True) if actions else ""
+            except TypeError:
+                action_signature = str(actions)
+            return f"{tool}|{canonical_url}|{str(params.get('param', '') or '')}|{action_signature}"
         try:
             params_text = json.dumps(params, sort_keys=True, ensure_ascii=True)
         except TypeError:
@@ -217,7 +278,7 @@ class SAGECoreOrchestrator:
 
     @staticmethod
     def _is_multi_instance_tool(tool_name: str) -> bool:
-        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe"}
+        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe"}
 
     def _configure_identities(self, identities: list[dict]) -> None:
         """Load operator-provided identities onto the HTTP runner for the access-control probe.
@@ -237,39 +298,47 @@ class SAGECoreOrchestrator:
             os.environ.pop("SAGE_AUTHZ_ENABLED", None)
 
     def _configure_browser(self) -> None:
-        """Flag browser availability (so the planner only emits DOM-XSS probes when they can
-        run) and wire an escalation LLM onto the browser runner when one is configured.
-
-        The LLM only *proposes* context-tailored XSS payloads; execution stays deterministically
-        confirmed, so this cannot add false positives. Left unset (heuristic-only) when offline
-        or no LLM is configured."""
+        """Flag browser availability so the planner only emits DOM-XSS probes when a JS backend
+        exists, and wire the shared escalation LLM onto the runners."""
         try:
             import playwright.sync_api  # noqa: F401
 
             os.environ["SAGE_BROWSER_ENABLED"] = "1"
         except Exception:
             os.environ.pop("SAGE_BROWSER_ENABLED", None)
-            return
+        self._configure_escalation_llm()
 
-        browser_runner = getattr(self.runtime, "browser", None)
-        if browser_runner is None:
-            return
+    def _configure_escalation_llm(self) -> None:
+        """Attach an escalation LLM to the HTTP (WAF-bypass) and browser (XSS payload) runners.
+
+        The LLM only *proposes* payload variants; the diff engine / browser still confirm, so it
+        cannot add false positives. Left as None (deterministic heuristic fallback) when offline
+        or no LLM is configured."""
         offline = os.environ.get("SAGE_OFFLINE_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
         no_calls = str(os.environ.get("SAGE_MAX_LLM_CALLS", "")).strip() == "0"
         configured = any(
             key.startswith("SAGE_ESCALATE_LLM_") or key.startswith("SAGE_LLM_") for key in os.environ
         )
-        if offline or no_calls or not configured:
-            browser_runner.llm = None
-            return
-        try:
-            from sage.llm.client import LLMClient
+        client = None
+        if not (offline or no_calls or not configured):
+            try:
+                from sage.llm.client import LLMClient
 
-            browser_runner.llm = LLMClient.from_env("SAGE_ESCALATE_LLM", fallback_prefix="SAGE_LLM")
-        except Exception:
-            browser_runner.llm = None
+                client = LLMClient.from_env("SAGE_ESCALATE_LLM", fallback_prefix="SAGE_LLM")
+                if self.llm_usage_budget is not None:
+                    client = BudgetedLLMClient(
+                        client=client,
+                        budget=self.llm_usage_budget,
+                        purpose="escalation",
+                    )
+            except Exception:
+                client = None
+        for attr in ("http", "browser"):
+            runner = getattr(self.runtime, attr, None)
+            if runner is not None:
+                runner.llm = client
 
-    def _start_oob_listener(self) -> tuple[OOBListener | None, str]:
+    def _start_oob_listener(self) -> tuple[OOBListener | OOBPollClient | None, str]:
         """Start the out-of-band collaborator for this run.
 
         Active OOB probing is high-risk, so it only runs under the ``exploit`` profile
@@ -283,14 +352,27 @@ class SAGECoreOrchestrator:
             return None, ""
         external = os.environ.get("SAGE_OOB_BASE_URL", "").strip()
         if external:
-            return None, external.rstrip("/")
+            poll_url = os.environ.get("SAGE_OOB_POLL_URL", "").strip()
+            if not poll_url:
+                return None, external.rstrip("/")
+            try:
+                client = OOBPollClient(
+                    base_url=external,
+                    poll_url=poll_url,
+                    api_key=os.environ.get("SAGE_OOB_API_KEY", ""),
+                    timeout=float(os.environ.get("SAGE_OOB_POLL_TIMEOUT_SEC", "5") or 5),
+                    wait_sec=float(os.environ.get("SAGE_OOB_POLL_WAIT_SEC", "5") or 5),
+                ).start()
+            except (TypeError, ValueError):
+                return None, external.rstrip("/")
+            return client, external.rstrip("/")
         try:
             listener = OOBListener().start()
         except OSError:
             return None, ""
         return listener, listener.base_url
 
-    def _correlate_oob(self, *, listener: OOBListener, target: str) -> None:
+    def _correlate_oob(self, *, listener: OOBListener | OOBPollClient, target: str) -> None:
         """Match sent OOB probe tokens against received callbacks and record confirmed findings.
 
         Reads every ``oob_probe`` observation from the evidence store, asks the listener which
@@ -308,9 +390,8 @@ class SAGECoreOrchestrator:
         tokens = [str(obs.get("token", "")) for obs in probes if obs.get("token")]
         received = listener.received_tokens(tokens)
         findings = build_oob_findings(probes, received)
-        if not findings:
-            return
-        observations = [
+
+        observations: list[dict] = [
             {
                 "type": "oob_finding",
                 "value": finding["vuln_class"],
@@ -321,11 +402,26 @@ class SAGECoreOrchestrator:
             }
             for finding in findings
         ]
+
+        # XSS-exfil chain: a bot executed our XSS and beaconed data (its cookie/flag) back.
+        # Lift the exfiltrated value out of the callback as a captured secret -> FlagCapture.
+        for probe in probes:
+            if str(probe.get("family", "")) != "xss_exfil":
+                continue
+            token = str(probe.get("token", ""))
+            if not token or token not in received:
+                continue
+            for exfiltrated in listener.exfil_for_token(token):
+                observations.append({"type": "secret", "value": exfiltrated, "confidence": 0.99})
+
+        if not observations:
+            return
+        classes = sorted({o.get("value") for o in observations if o.get("type") == "oob_finding"})
         step = {"tool": "oob_correlation", "target": target}
         result = {
             "runner": "builtin",
             "exit_code": 0,
-            "stdout": f"OOB callbacks confirmed: {', '.join(f['vuln_class'] for f in findings)}",
+            "stdout": f"OOB callbacks confirmed: {', '.join(classes) or 'exfil'}",
             "stderr": "",
         }
         self.evidence.add(step, result, observations)
@@ -510,14 +606,22 @@ class SAGECoreOrchestrator:
         lowered = str(value or "").lower()
         if "xss" in lowered:
             return "XSS"
+        if "nosql" in lowered:
+            return "NoSQLi"
         if "sqli" in lowered or "sql" in lowered:
             return "SQLi"
+        if "booleaninjection" in lowered or "timebasedinjection" in lowered:
+            return "SQLi"
+        if "ssti" in lowered or "template" in lowered:
+            return "SSTI"
         if "lfi" in lowered or "file_read" in lowered:
             return "LFI"
         if "ssrf" in lowered:
             return "SSRF"
-        if "idor" in lowered:
+        if "idor" in lowered or "accesscontrol" in lowered or "brokenaccess" in lowered:
             return "IDOR"
+        if "authz" in lowered or "authorization" in lowered:
+            return "AuthZ"
         if "csrf" in lowered:
             return "CSRF"
         if "rce" in lowered or "command" in lowered or "shell" in lowered:
@@ -562,6 +666,8 @@ class SAGECoreOrchestrator:
             if isinstance(mapping, dict) and mapping:
                 parameter = str(next(iter(mapping.keys())))
                 break
+        if parameter is None and params.get("param"):
+            parameter = str(params.get("param"))
         return route or target, method, parameter
 
     @staticmethod
@@ -585,7 +691,18 @@ class SAGECoreOrchestrator:
             obs_type = str(obs.get("type", "") or "")
             value = str(obs.get("value", "") or "unknown")
             confidence = float(obs.get("confidence", 0.5) or 0.5)
-            if obs_type == "vuln":
+            if obs_type in {"diff_finding", "oob_finding"}:
+                status = str(obs.get("status", "") or "suspected")
+                signals.append(
+                    {
+                        "class": SAGECoreOrchestrator._vuln_class_from_value(value),
+                        "confidence": confidence,
+                        "summary": f"{status} deterministic finding: {value}",
+                        "why": str(obs.get("rationale", "") or f"A class-specific probe reported {value} as {status}."),
+                        "missing": [] if status == "confirmed" else ["class-specific deterministic confirmation"],
+                    }
+                )
+            elif obs_type == "vuln":
                 signals.append(
                     {
                         "class": SAGECoreOrchestrator._vuln_class_from_value(value),
@@ -793,6 +910,50 @@ class SAGECoreOrchestrator:
         else:
             decision = "inconclusive"
         poc_allowed = decision in {"confirmed", "likely"}
+        poc_guidance = {
+            "XSS": (
+                "Prove harmless JavaScript execution with a unique browser marker.",
+                ["Capture a clean baseline", "Render one marker-setting payload in a browser", "Save execution log, DOM, and screenshot"],
+                ["browser_window_marker"],
+            ),
+            "SQLi": (
+                "Prove a stable boolean response oracle without extracting database records.",
+                ["Capture a benign baseline", "Send one true and one false predicate", "Compare status, length, and bounded body"],
+                ["boolean_true_false_pair"],
+            ),
+            "SSRF": (
+                "Prove server-side reachability using one unique authorized collaborator token.",
+                ["Prepare a unique OOB callback", "Inject the callback once", "Correlate token and timestamp"],
+                ["oob_callback_token"],
+            ),
+            "IDOR": (
+                "Prove object-level authorization failure using owned test identities without recording credentials.",
+                ["Request as the expected identity", "Replay as a second same-role identity", "Compare access decision and bounded response metadata"],
+                ["cross_identity_diff"],
+            ),
+            "AuthZ": (
+                "Prove authorization failure using owned test identities without recording credentials.",
+                ["Request as the authorized identity", "Replay as a lower-privilege identity", "Compare access decisions"],
+                ["cross_identity_diff"],
+            ),
+            "SSTI": (
+                "Prove template evaluation using unique arithmetic only.",
+                ["Send a harmless arithmetic expression", "Verify only the computed product appears", "Save response evidence"],
+                ["template_arithmetic"],
+            ),
+            "NoSQLi": (
+                "Prove operator injection with a literal/$eq/$ne three-way oracle.",
+                ["Capture literal behavior", "Compare $eq behavior", "Confirm bounded $ne divergence"],
+                ["nosql_three_way_oracle"],
+            ),
+        }.get(
+            candidate.vuln_class,
+            (
+                "Use a harmless marker to compare baseline and test behavior.",
+                ["Capture baseline", "Send one marker-based test", "Capture diff"],
+                ["harmless_marker"],
+            ),
+        )
         return ValidationDecision(
             id=f"{candidate.id}-VALIDATION",
             input_finding_id=candidate.id,
@@ -815,12 +976,12 @@ class SAGECoreOrchestrator:
             non_exploitability_conditions=[str(item) for item in verification.get("risks", []) or []],
             missing_evidence=[str(item) for item in verification.get("next_actions", []) or []],
             recommended_poc_plan=RecommendedPocPlan(
-                safe_poc_goal="Use a harmless marker to compare baseline and test behavior.",
-                minimal_test_steps=["Capture baseline", "Send one marker-based test", "Capture diff"],
-                suggested_payload_class=["harmless_marker"],
+                safe_poc_goal=poc_guidance[0],
+                minimal_test_steps=poc_guidance[1],
+                suggested_payload_class=poc_guidance[2],
             ),
             safety_constraints=SafetyConstraints(
-                max_request_count=3,
+                max_request_count=5 if candidate.vuln_class == "SQLi" else 3,
                 rate_limit="manual single-request pace",
                 allowed_methods=["GET", "POST"],
                 disallowed_methods=["DELETE", "PUT", "PATCH"],
@@ -856,10 +1017,50 @@ class SAGECoreOrchestrator:
         )
 
     @staticmethod
-    def _poc_plan_from_decision(candidate: FindingCandidate, decision: ValidationDecision) -> PocPlan:
+    def _poc_plan_from_decision(
+        candidate: FindingCandidate,
+        decision: ValidationDecision,
+        evidence: EvidenceStore | None = None,
+    ) -> PocPlan:
         marker = f"SAGE_MARKER_{candidate.id}_SAFE"
-        target = candidate.target
-        separator = "&" if "?" in target else "?"
+        source_proof: dict | None = None
+        canonical_candidate_class = str(candidate.vuln_class or "").lower()
+        if evidence is not None and (canonical_candidate_class == "sqli" or "xss" in canonical_candidate_class):
+            source_ids = {ref.id for ref in candidate.evidence}
+            for item in evidence.to_list():
+                if str(item.get("evidence_id", "")) not in source_ids:
+                    continue
+                step = item.get("step", {}) if isinstance(item.get("step"), dict) else {}
+                step_params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+                for observation in item.get("observations", []) or []:
+                    if (
+                        canonical_candidate_class == "sqli"
+                        and
+                        str(observation.get("type", "")) == "diff_finding"
+                        and str(observation.get("value", "")) == "BooleanInjection"
+                        and str(observation.get("status", "")) == "confirmed"
+                        and isinstance(observation.get("proof"), dict)
+                    ):
+                        source_proof = dict(observation["proof"])
+                        break
+                    if (
+                        "xss" in canonical_candidate_class
+                        and str(observation.get("type", "")) == "diff_finding"
+                        and str(observation.get("value", "")).lower() in {"reflectedxss", "storedxss", "domxss"}
+                        and str(observation.get("status", "")) == "confirmed"
+                    ):
+                        source_proof = {
+                            "actions": list(step_params.get("actions", []) or []),
+                            "xss_mode": (
+                                "stored"
+                                if str(observation.get("value", "")).lower() == "storedxss"
+                                else str(step_params.get("xss_mode", "reflected") or "reflected")
+                            ),
+                        }
+                        break
+                if source_proof is not None:
+                    break
+        recipe = build_poc_recipe(candidate, marker, source_proof=source_proof)
         return PocPlan(
             id=f"{candidate.id}-POC-PLAN",
             finding_id=candidate.id,
@@ -869,7 +1070,7 @@ class SAGECoreOrchestrator:
             risk=decision.risk,
             objective=decision.recommended_poc_plan.safe_poc_goal,
             preconditions=PocPreconditions(
-                target=target,
+                target=candidate.target,
                 environment="authorized test environment",
                 auth_context="unknown",
                 test_account=None,
@@ -877,14 +1078,19 @@ class SAGECoreOrchestrator:
                 version=None,
                 feature_flag_or_config=None,
             ),
-            baseline_request=f"GET {target} HTTP/1.1",
-            expected_baseline="Response should not contain the harmless marker.",
-            test_request=f"GET {target}{separator}sage_marker={marker} HTTP/1.1",
-            marker=marker,
+            baseline_request=recipe.baseline_request,
+            expected_baseline=recipe.expected_baseline,
+            test_request=recipe.test_request,
+            marker=recipe.marker,
             evidence_to_collect=decision.expected_evidence_from_poc,
             safety_guardrails=decision.safety_constraints.stop_conditions,
-            success_criteria=["Marker behavior differs in a way that supports the validated finding."],
-            failure_criteria=["No marker reflection or security-relevant behavior change is observed."],
+            success_criteria=recipe.success_criteria,
+            failure_criteria=recipe.failure_criteria,
+            vuln_class=recipe.vuln_class,
+            proof_strategy=recipe.proof_strategy,
+            execution_tool=recipe.execution_tool,
+            execution_params=recipe.execution_params,
+            reproduction_commands=recipe.reproduction_commands,
         )
 
     @staticmethod
@@ -940,25 +1146,114 @@ class SAGECoreOrchestrator:
         store: HandoffStore,
         wargame_mode: bool,
     ) -> PocResult:
-        baseline_url = self._url_from_get_request(plan.baseline_request, candidate.target)
-        test_url = self._url_from_get_request(plan.test_request, candidate.target)
         manifest = load_tools_manifest()
-        baseline_step = {
-            "tool": "http_request",
-            "target": candidate.target,
-            "params": {"method": "GET", "url": baseline_url},
-            "time_based": True,
-        }
-        test_step = {
-            "tool": "http_request",
-            "target": candidate.target,
-            "params": {"method": "GET", "url": test_url},
-            "time_based": True,
-        }
-        baseline = self.runtime.execute(baseline_step, manifest)
-        test = self.runtime.execute(test_step, manifest)
-        baseline_stdout = str(baseline.get("stdout", "") or "")
-        test_stdout = str(test.get("stdout", "") or "")
+        target_host = urlparse(candidate.target if "://" in candidate.target else f"http://{candidate.target}").hostname
+        exact_scope = [target_host] if target_host else []
+        evidence_dir = store.get_finding_dir(candidate.id) / "evidence"
+        source_ids = {ref.id for ref in candidate.evidence}
+        source_evidence = [item for item in self.evidence.to_list() if str(item.get("evidence_id")) in source_ids]
+        source_observations = [
+            observation
+            for item in source_evidence
+            for observation in (item.get("observations", []) or [])
+        ]
+        source_signals = [
+            f"source:{signal}"
+            for signal in confirmation_signals(plan.vuln_class, {"observations": source_observations})
+        ]
+        baseline: dict = {"exit_code": 0, "stdout": "Class-specific runner captures its own baseline."}
+        test: dict = {}
+        oob_listener: OOBListener | OOBPollClient | None = None
+
+        if plan.execution_tool == "http_request":
+            baseline_url = self._url_from_get_request(plan.baseline_request, candidate.target)
+            test_url = self._url_from_get_request(plan.test_request, candidate.target)
+            baseline_step = {
+                "tool": "http_request",
+                "target": candidate.target,
+                "params": {"method": "GET", "url": baseline_url},
+                "scope_allowlist": exact_scope,
+                "time_based": True,
+            }
+            test_step = {
+                "tool": "http_request",
+                "target": candidate.target,
+                "params": {"method": "GET", "url": test_url},
+                "scope_allowlist": exact_scope,
+                "time_based": True,
+            }
+            baseline = self.runtime.execute(baseline_step, manifest)
+            test = self.runtime.execute(test_step, manifest)
+        else:
+            execution_params = dict(plan.execution_params)
+            if plan.execution_tool == "dom_xss_probe":
+                execution_params["screenshot_path"] = str(evidence_dir / "browser_execution.png")
+            test_step = {
+                "tool": plan.execution_tool,
+                "target": candidate.target,
+                "params": execution_params,
+                "scope_allowlist": exact_scope,
+                "time_based": True,
+            }
+            if plan.execution_tool == "oob_probe":
+                oob_listener, oob_base_url = self._start_oob_listener()
+                if oob_base_url:
+                    test_step["oob_base_url"] = oob_base_url
+                else:
+                    test = {
+                        "runner": "builtin",
+                        "exit_code": 2,
+                        "stdout": "",
+                        "stderr": "OOB proof requires exploit profile and a reachable authorized collaborator.",
+                        "observations": [],
+                    }
+            if not test:
+                test = self.runtime.execute(test_step, manifest)
+
+            if oob_listener is not None:
+                probes = [
+                    obs
+                    for obs in test.get("observations", []) or []
+                    if str(obs.get("type", "")) == "oob_probe"
+                ]
+                tokens = [str(obs.get("token", "")) for obs in probes if obs.get("token")]
+                received: set[str] = set()
+                for _ in range(10):
+                    received = oob_listener.received_tokens(tokens)
+                    if received:
+                        break
+                    time.sleep(0.1)
+                findings = build_oob_findings(probes, received)
+                test.setdefault("observations", []).extend(
+                    {
+                        "type": "oob_finding",
+                        "value": finding["vuln_class"],
+                        "status": finding["status"],
+                        "confidence": finding["confidence"],
+                        "rationale": finding["rationale"],
+                        "signals": finding["signals"],
+                    }
+                    for finding in findings
+                )
+                test["poc_evidence"] = {
+                    **dict(test.get("poc_evidence", {}) or {}),
+                    "oob_received_tokens": sorted(received),
+                    "oob_interactions": [
+                        {
+                            "timestamp": hit.ts,
+                            "method": hit.method,
+                            "path": hit.path,
+                            "host": hit.host,
+                            "remote": hit.remote,
+                            "user_agent": hit.user_agent,
+                        }
+                        for hit in oob_listener.interactions()
+                    ],
+                }
+                oob_listener.stop()
+
+        baseline_stdout = redact_poc_text(baseline.get("stdout", "") or "")
+        test_stdout = redact_poc_text(test.get("stdout", "") or "")
         diff = "\n".join(
             difflib.unified_diff(
                 baseline_stdout.splitlines(),
@@ -968,28 +1263,111 @@ class SAGECoreOrchestrator:
                 lineterm="",
             )
         )
-        marker_seen = plan.marker in test_stdout
-        flag_seen = "flag{" in test_stdout.lower()
-        if marker_seen or (wargame_mode and flag_seen):
+        fresh_signals = confirmation_signals(plan.vuln_class, test)
+        observed_signals = list(dict.fromkeys(fresh_signals + source_signals))
+        marker_seen = plan.execution_tool == "http_request" and plan.marker in test_stdout
+        raw_test_stdout = str(test.get("stdout", "") or "")
+        flag_seen = "flag{" in raw_test_stdout.lower()
+        if observed_signals or (wargame_mode and flag_seen):
             result_status = "confirmed"
             confidence = max(candidate.confidence, 0.8)
+        elif marker_seen:
+            result_status = "inconclusive"
+            confidence = max(candidate.confidence, 0.5)
         elif int(test.get("exit_code", 1) or 1) != 0:
             result_status = "blocked"
             confidence = 0.0
         else:
             result_status = "not_reproduced"
             confidence = 0.3
+        evidence_files = {
+            "request_baseline.http": redact_poc_text(plan.baseline_request),
+            "response_baseline.txt": baseline_stdout,
+            "request_test.http": redact_poc_text(plan.test_request),
+            "response_test.txt": test_stdout,
+            "diff.txt": diff,
+            "tool_observations.json": dumps_redacted_json(test.get("observations", []) or []),
+        }
+        poc_evidence = dict(test.get("poc_evidence", {}) or {})
+        structured_proof = {
+            key: value
+            for key, value in poc_evidence.items()
+            if key not in {"console", "dom", "screenshot_path"}
+        }
+        if structured_proof:
+            evidence_files["class_proof.json"] = dumps_redacted_json(structured_proof)
+        if poc_evidence:
+            evidence_files["session.sanitized.har"] = dumps_sanitized_har(
+                baseline_request=plan.baseline_request,
+                test_request=plan.test_request,
+                poc_evidence=poc_evidence,
+            )
+        if poc_evidence.get("console"):
+            evidence_files["browser_console.txt"] = redact_poc_text("\n".join(poc_evidence["console"]))
+        if poc_evidence.get("dom"):
+            evidence_files["browser_dom.html"] = redact_poc_text(poc_evidence["dom"])
+        evidence_files["source_evidence.json"] = dumps_redacted_json(source_evidence)
         evidence_refs = self._write_poc_evidence_files(
             store=store,
             finding_id=candidate.id,
-            files={
-                "request_baseline.http": plan.baseline_request,
-                "response_baseline.txt": baseline_stdout,
-                "request_test.http": plan.test_request,
-                "response_test.txt": test_stdout,
-                "diff.txt": diff,
-            },
+            files=evidence_files,
         )
+        screenshot_path = str(poc_evidence.get("screenshot_path", "") or "")
+        screenshot_redaction: dict = {}
+        if screenshot_path and Path(screenshot_path).is_file():
+            redacted_path = evidence_dir / "browser_execution.redacted.png"
+            screenshot_redaction = redact_screenshot(screenshot_path, redacted_path)
+            redaction_metadata = evidence_dir / "screenshot_redaction.json"
+            write_text(str(redaction_metadata), dumps_redacted_json(screenshot_redaction))
+            evidence_refs.append(str(redaction_metadata))
+            if screenshot_redaction.get("status") == "redacted" and redacted_path.is_file():
+                evidence_refs.append(str(redacted_path))
+            else:
+                evidence_refs.append(screenshot_path)
+
+        impact_by_class = {
+            "XSS": ImpactAnalysis(
+                confidentiality="Victim-origin data access is possible; this PoC did not extract data.",
+                integrity="JavaScript executed in the target origin.",
+                availability="Not tested.",
+                required_privilege="Depends on the affected page.",
+                user_interaction="Victim must render the affected page or content.",
+                attack_complexity="low" if result_status == "confirmed" else "unknown",
+            ),
+            "SQLi": ImpactAnalysis(
+                confidentiality="Database predicates may be inferred; no records were extracted.",
+                integrity="Potential database query manipulation; not tested destructively.",
+                availability="Not tested.",
+                required_privilege="Depends on endpoint authentication.",
+                user_interaction="none",
+                attack_complexity="low" if result_status == "confirmed" else "unknown",
+            ),
+            "SSRF": ImpactAnalysis(
+                confidentiality="Server-side network reachability was tested only against an authorized callback.",
+                integrity="Not tested.",
+                availability="Not tested.",
+                required_privilege="Depends on endpoint authentication.",
+                user_interaction="none",
+                attack_complexity="low" if result_status == "confirmed" else "unknown",
+            ),
+            "IDOR": ImpactAnalysis(
+                confidentiality="Another identity may access an object it does not own.",
+                integrity="Cross-user modification was not tested.",
+                availability="Not tested.",
+                required_privilege="A separate test identity may be required.",
+                user_interaction="none",
+                attack_complexity="low" if result_status == "confirmed" else "unknown",
+            ),
+        }
+        fixes_by_class = {
+            "XSS": ["Apply context-aware output encoding and enforce a restrictive Content Security Policy."],
+            "SQLi": ["Use parameterized queries and typed server-side input validation."],
+            "SSRF": ["Allowlist outbound destinations and block private, link-local, and metadata address ranges after DNS resolution."],
+            "IDOR": ["Enforce object-level authorization on every request using the authenticated subject."],
+            "AuthZ": ["Enforce server-side authorization for every protected action and object."],
+            "SSTI": ["Do not render untrusted input as a template; use data-only template variables and sandboxing."],
+            "NoSQLi": ["Reject operator-shaped input and construct typed database filters server-side."],
+        }
         return PocResult(
             id=f"{candidate.id}-POC-RESULT",
             finding_id=candidate.id,
@@ -997,9 +1375,15 @@ class SAGECoreOrchestrator:
             confidence=confidence,
             risk=plan.risk,
             result_summary=(
-                "Wargame flag or marker was observed in scoped PoC output."
+                (
+                    f"Class-specific proof succeeded via {plan.proof_strategy}."
+                    if fresh_signals or marker_seen or (wargame_mode and flag_seen)
+                    else f"Existing deterministic {plan.proof_strategy} evidence remains confirmed; the fresh bounded replay did not replace it."
+                )
                 if result_status == "confirmed"
-                else "Scoped PoC request completed without confirming the expected marker or flag."
+                else "The harmless marker was observed, but marker reflection alone does not prove the claimed vulnerability."
+                if result_status == "inconclusive" and marker_seen
+                else f"The {plan.proof_strategy} PoC did not produce its deterministic success signal."
             ),
             test_context=TestContext(
                 target=candidate.target,
@@ -1008,7 +1392,7 @@ class SAGECoreOrchestrator:
                 auth_context="unknown",
                 test_account_role=None,
                 version=None,
-                tool_used="http_request",
+                tool_used=plan.execution_tool,
             ),
             baseline_observation=BaselineObservation(
                 request=plan.baseline_request,
@@ -1017,22 +1401,63 @@ class SAGECoreOrchestrator:
             test_observation=TestObservation(
                 request=plan.test_request,
                 response_summary=test_stdout[:1000] or "empty response",
-                marker_location="body" if marker_seen or flag_seen else None,
+                marker_location=(
+                    "browser execution / deterministic observation"
+                    if observed_signals
+                    else "body" if marker_seen or flag_seen else None
+                ),
             ),
             diff=diff or "no response diff",
             evidence_refs=evidence_refs,
-            impact_analysis=ImpactAnalysis(
+            impact_analysis=impact_by_class.get(plan.vuln_class, ImpactAnalysis(
                 confidentiality="flag capture" if flag_seen else "unknown",
                 integrity="unknown",
                 availability="unknown",
                 required_privilege="unknown",
                 user_interaction="none",
                 attack_complexity="low" if result_status == "confirmed" else "unknown",
+            )),
+            limitations=(
+                [
+                    "No sensitive records, credentials, destructive actions, or persistence were used for confirmation.",
+                    *( ["Confirmation relies on preserved source evidence because the fresh bounded replay did not independently confirm."] if source_signals and not fresh_signals and not marker_seen else [] ),
+                    *( ["Screenshot OCR redaction was unavailable; manually review the retained local screenshot before submission."] if screenshot_redaction.get("status") == "unavailable" else [] ),
+                ]
+                if result_status == "confirmed"
+                else [f"The bounded {plan.proof_strategy} proof did not reproduce the expected behavior."]
             ),
-            limitations=[] if result_status == "confirmed" else ["Generic HTTP marker PoC may not match the validated exploit path."],
-            recommended_fix=["Fix the validated root cause and add regression coverage."],
-            next_steps=["Preserve baseline/test/diff evidence for report review."],
+            recommended_fix=fixes_by_class.get(plan.vuln_class, ["Fix the validated root cause and add regression coverage."]),
+            next_steps=["Review redaction and screenshots, then submit the generated bug-bounty report with its evidence bundle."],
+            proof_type=plan.proof_strategy,
+            observed_signals=observed_signals or (["marker:body"] if marker_seen else []),
+            reproduction_commands=plan.reproduction_commands,
         )
+
+    @staticmethod
+    def _write_bug_bounty_artifacts(
+        store: HandoffStore,
+        candidate: FindingCandidate,
+        decision: ValidationDecision,
+        plan: PocPlan,
+        result: PocResult,
+    ) -> dict[str, str]:
+        finding_dir = store.get_finding_dir(candidate.id)
+        report_path = finding_dir / "05_bug_bounty_report.md"
+        bundle_path = finding_dir / "poc_bundle.json"
+        script_path = finding_dir / "reproduce.sh"
+        result.evidence_refs.extend([str(bundle_path), str(script_path)])
+        write_text(str(report_path), render_bug_bounty_report(candidate, decision, plan, result))
+        write_text(str(bundle_path), dumps_redacted_json(build_submission_bundle(candidate, decision, plan, result)))
+        write_text(str(script_path), render_reproduction_script(plan))
+        try:
+            script_path.chmod(0o700)
+        except OSError:
+            pass
+        return {
+            "bug_bounty_report": str(report_path),
+            "poc_bundle": str(bundle_path),
+            "reproduction_script": str(script_path),
+        }
 
     def _write_handoff_artifacts(
         self,
@@ -1056,6 +1481,10 @@ class SAGECoreOrchestrator:
             gate = validator.check_poc_allowed(candidate, decision, wargame_mode=wargame_mode)
             item = {
                 "id": candidate.id,
+                "vuln_class": candidate.vuln_class,
+                "target": candidate.target,
+                "method": candidate.affected_surface.method,
+                "parameter": candidate.affected_surface.parameter,
                 "candidate": str(candidate_path),
                 "validation": str(validation_path),
                 "poc_gate": gate.status.value,
@@ -1063,12 +1492,20 @@ class SAGECoreOrchestrator:
                 "warnings": gate.warnings,
             }
             if gate.allowed:
-                plan = self._poc_plan_from_decision(candidate, decision)
+                plan = self._poc_plan_from_decision(candidate, decision, evidence=self.evidence)
                 item["poc_plan"] = str(store.save_poc_plan(plan))
                 if not no_auto_poc:
                     result = self._execute_handoff_poc(candidate, plan, store, wargame_mode=wargame_mode)
+                    item.update(self._write_bug_bounty_artifacts(store, candidate, decision, plan, result))
                     item["poc_result"] = str(store.save_poc_result(result))
+                    item["poc_status"] = result.result
+                    item["poc_confidence"] = result.confidence
+                    item["proof_type"] = result.proof_type
             saved.append(item)
+        if saved:
+            index_paths = write_submission_index(store.root, saved)
+            for item in saved:
+                item.update(index_paths)
         return saved
 
     def _verification_feedback_steps(
@@ -1180,11 +1617,29 @@ class SAGECoreOrchestrator:
         }
         write_text(str(snapshot_path), json.dumps(payload, ensure_ascii=True))
 
+    def _analysis_revision(self) -> tuple[int, int, int, int]:
+        """Cheap invalidation token for candidate/report/verification reuse."""
+        return (
+            len(self.evidence.items),
+            len(self.evidence.claims),
+            len(self.kg.nodes),
+            len(self.kg.edges),
+        )
+
+    def _verification_judge(self):
+        # Construct without kwargs so lightweight test/integration stubs remain compatible.
+        judge = VerificationJudge()
+        if hasattr(judge, "budget"):
+            judge.budget = self.llm_usage_budget
+        return judge
+
     def _build_candidates_report_and_verify(
         self,
         target: str,
         budget: CandidateCRSBudget,
         out_dir: Path,
+        *,
+        verification_enabled: bool = True,
     ) -> tuple[CandidateQueue, str, dict]:
         """Build the candidate queue, write candidate/offline artifacts, and run verification.
 
@@ -1217,13 +1672,23 @@ class SAGECoreOrchestrator:
         offline_focus = build_offline_focus_bundle(target=target, evidence=self.evidence)
         write_text(str(out_dir / "offline_focus.json"), json.dumps(offline_focus, ensure_ascii=True))
         write_candidate_files(offline_focus, out_dir)
-        verification = VerificationJudge().evaluate(
-            target=target,
-            profile=self.profile,
-            report_md=report_md,
-            evidence=self.evidence,
-            kg=self.kg,
-        )
+        if verification_enabled:
+            verification = self._verification_judge().evaluate(
+                target=target,
+                profile=self.profile,
+                report_md=report_md,
+                evidence=self.evidence,
+                kg=self.kg,
+            )
+        else:
+            verification = {
+                "judge_mode": "skipped",
+                "verdict": "not_run",
+                "final_score": 0,
+                "reason": "Verification deferred for context-only analysis.",
+                "next_actions": [],
+                "confirmations": [],
+            }
         return candidate_queue, report_md, verification
 
     def _bootstrap_or_resume_plan(
@@ -1248,6 +1713,94 @@ class SAGECoreOrchestrator:
             force=cfg.force,
             kg=self.kg,
         )
+        if cfg.imported_request:
+            template_id = str(cfg.imported_request.get("template_id", "") or "")
+            template_method = str(cfg.imported_request.get("method", "GET") or "GET").upper()
+            points = [
+                item
+                for item in cfg.imported_request.get("injection_points", []) or []
+                if isinstance(item, dict)
+            ]
+            point_limit = {"quick": 4, "balanced": 8, "deep": 16}.get(cfg.scan_mode, 8)
+            imported_steps: list[dict] = [
+                {
+                    "tool": "http_request",
+                    "target": target,
+                    "params": {"template_id": template_id, "method": template_method},
+                    "time_based": True,
+                    "planner_source": "operator_import",
+                    "planner_rationale": "replay the operator-captured request without persisting credentials",
+                }
+            ]
+            for point in points[:point_limit]:
+                name = str(point.get("name", "") or "")
+                location = str(point.get("location", "") or "")
+                path = list(point.get("path", []) or [name])
+                if not name or location not in {"query", "data", "json", "path", "header"}:
+                    continue
+                imported_steps.append(
+                    {
+                        "tool": "differential_probe",
+                        "target": target,
+                        "params": {
+                            "template_id": template_id,
+                            "method": template_method,
+                            "param": name,
+                            "param_path": path,
+                            "location": location,
+                            "payloads": [],
+                            "adaptive_sql": True,
+                            "marker": planner_payloads.DIFF_MARKER,
+                        },
+                        "time_based": True,
+                        "planner_source": "operator_import",
+                        "planner_rationale": f"bounded imported-request differential probe at {location}:{name}",
+                    }
+                )
+            id_points = [
+                point
+                for point in points
+                if str(point.get("location", "")) == "path"
+                or str(point.get("name", "")).lower() in getattr(self.runtime.http, "_ID_PARAM_NAMES", set())
+                or str(point.get("name", "")).lower().endswith(("id", "_id"))
+            ]
+            if cfg.identities and id_points:
+                imported_steps.append(
+                    {
+                        "tool": "authz_probe",
+                        "target": target,
+                        "params": {
+                            "template_id": template_id,
+                            "method": template_method,
+                            "param": str(id_points[0].get("name", "id")),
+                            "max_identities": 2,
+                        },
+                        "time_based": True,
+                        "planner_source": "operator_import",
+                        "planner_rationale": "replay the captured object request across operator-owned identities and anonymous",
+                    }
+                )
+            url_points = [point for point in points if is_urlish_parameter(str(point.get("name", "")))]
+            if self.profile == "exploit" and url_points:
+                point = url_points[0]
+                imported_steps.append(
+                    {
+                        "tool": "oob_probe",
+                        "target": target,
+                        "params": {
+                            "template_id": template_id,
+                            "method": template_method,
+                            "param": str(point.get("name", "url")),
+                            "param_path": list(point.get("path", []) or [point.get("name", "url")]),
+                            "location": str(point.get("location", "query")),
+                            "families": ["ssrf"],
+                        },
+                        "time_based": True,
+                        "planner_source": "operator_import",
+                        "planner_rationale": "bounded SSRF callback proof for an imported URL-like field",
+                    }
+                )
+            planned = imported_steps + planned
         planned = self.scheduler.schedule(planned, profile=self.profile)
         return deque(planned), []
 
@@ -1264,6 +1817,9 @@ class SAGECoreOrchestrator:
         candidate_queue: CandidateQueue,
         report_md: str,
         final_verification: dict,
+        run_metrics: dict[str, float | int],
+        run_started: float,
+        http_budget: HTTPRequestBudget | None = None,
     ) -> dict:
         """Write the final report/runlog/snapshot artifacts, optional handoff packets, and
         return the run result dictionary."""
@@ -1273,6 +1829,7 @@ class SAGECoreOrchestrator:
             kg=self.kg,
             evidence=self.evidence,
             candidates=candidate_queue.to_dict().get("candidates", []),
+            report_md=report_md,
         )
         candidates_path = out_dir / "candidates.json"
         offline_focus_path = out_dir / "offline_focus.json"
@@ -1296,10 +1853,54 @@ class SAGECoreOrchestrator:
         write_text(str(runlog_path), json.dumps(run_logs, ensure_ascii=True))
         write_text(str(runlog_summary_path), self._summarize_run_logs(run_logs))
         self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=deque(), run_logs=run_logs, status="completed")
+        total_run_ms = (time.perf_counter() - run_started) * 1000.0
+
+        def percentile(values: list[float], ratio: float) -> float:
+            if not values:
+                return 0.0
+            ordered = sorted(values)
+            index = min(len(ordered) - 1, max(0, int(round((len(ordered) - 1) * ratio))))
+            return round(ordered[index], 3)
+
+        runner_values = [float(item.get("runner_ms", 0.0) or 0.0) for item in run_logs]
+        planner_values = [float(item.get("planner_ms", 0.0) or 0.0) for item in run_logs]
+        queue_values = [float(item.get("queue_wait_ms", 0.0) or 0.0) for item in run_logs]
+        metrics = {
+            **run_metrics,
+            "total_run_ms": round(total_run_ms, 3),
+            "steps": len(run_logs),
+            "failed_steps": sum(1 for item in run_logs if int(item.get("exit_code", 0) or 0) != 0),
+            "cache_hits": sum(1 for item in run_logs if bool(item.get("cached", False))),
+            "runner_ms_p50": percentile(runner_values, 0.50),
+            "runner_ms_p95": percentile(runner_values, 0.95),
+            "planner_ms_p50": percentile(planner_values, 0.50),
+            "planner_ms_p95": percentile(planner_values, 0.95),
+            "queue_wait_ms_p50": percentile(queue_values, 0.50),
+            "queue_wait_ms_p95": percentile(queue_values, 0.95),
+            "llm": self.llm_usage_budget.to_dict() if self.llm_usage_budget is not None else {},
+        }
+        if http_budget is not None:
+            request_budget_metrics = http_budget.to_dict()
+            metrics["request_budget"] = request_budget_metrics
+            metrics["request_count"] = request_budget_metrics["used_requests"]
+            metrics["request_count_by_channel"] = request_budget_metrics.get("requests_by_channel", {})
+            metrics["request_count_exact"] = not bool(
+                int(metrics.get("network_connect_tunnels", 0) or 0)
+                or int(metrics.get("network_approximate_steps", 0) or 0)
+                or int(metrics.get("network_tls_interception_failures", 0) or 0)
+            )
+        try:
+            metrics["artifact_bytes"] = sum(
+                path.stat().st_size for path in out_dir.rglob("*") if path.is_file()
+            )
+        except OSError:
+            metrics["artifact_bytes"] = 0
+        metrics_path = out_dir / "metrics.json"
+        write_text(str(metrics_path), json.dumps(metrics, indent=2, ensure_ascii=True))
         self._sync_latest_dir(
             target_root=target_root,
             out_dir=out_dir,
-            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "findings"],
+            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "metrics.json", "findings"],
         )
         log.info("report_ready", extra={"markdown": str(md_path), "html": str(html_path), "bytes": len(report_md)})
         return {
@@ -1319,6 +1920,8 @@ class SAGECoreOrchestrator:
             "target_root": str(target_root),
             "verification": final_verification,
             "handoff_artifacts": handoff_artifacts,
+            "metrics": metrics,
+            "metrics_path": str(metrics_path),
         }
 
     def run(
@@ -1336,9 +1939,27 @@ class SAGECoreOrchestrator:
         wargame_mode: bool = False,
         max_candidates: int | None = None,
         llm_budget_usd: float | None = None,
+        max_requests: int | None = None,
+        max_rps: float | None = None,
+        max_wall_time_sec: float | None = None,
+        max_network_concurrency: int | None = None,
+        max_retries: int | None = None,
+        retry_backoff_sec: float | None = None,
+        stop_on_confirmed: bool | None = None,
         identities: list[dict] | None = None,
+        imported_request: dict | None = None,
         dynamic_instruction_provider: Callable[[], str] | None = None,
+        verification_enabled: bool = True,
+        tls_verify: bool = True,
     ) -> dict:
+        run_started = time.perf_counter()
+        if stop_on_confirmed is None:
+            configured_early_stop = os.environ.get("SAGE_STOP_ON_CONFIRMED", "").strip().lower()
+            stop_on_confirmed = (
+                configured_early_stop in {"1", "true", "yes", "on"}
+                if configured_early_stop
+                else scan_mode == "quick"
+            )
         cfg = RunConfig(
             force=force,
             resume=resume,
@@ -1352,22 +1973,64 @@ class SAGECoreOrchestrator:
             wargame_mode=wargame_mode,
             max_candidates=max_candidates,
             llm_budget_usd=llm_budget_usd,
+            max_requests=max_requests,
+            max_rps=max_rps,
+            max_wall_time_sec=max_wall_time_sec,
+            max_network_concurrency=max_network_concurrency,
+            max_retries=max_retries,
+            retry_backoff_sec=retry_backoff_sec,
+            stop_on_confirmed=bool(stop_on_confirmed),
             identities=list(identities or []),
+            imported_request=imported_request,
             dynamic_instruction_provider=dynamic_instruction_provider,
+            verification_enabled=verification_enabled,
+            tls_verify=bool(tls_verify),
         )
+        budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
+        http_budget = HTTPRequestBudget.from_env(
+            scan_mode=scan_mode,
+            max_requests=max_requests,
+            max_rps=max_rps,
+            max_wall_time_sec=max_wall_time_sec,
+            max_concurrency=max_network_concurrency,
+            max_retries=max_retries,
+            retry_backoff_sec=retry_backoff_sec,
+        )
+        if hasattr(self.runtime, "configure_network_budget"):
+            self.runtime.configure_network_budget(http_budget)
+        elif hasattr(self.runtime, "http") and hasattr(self.runtime.http, "request_budget"):
+            self.runtime.http.request_budget = http_budget
+        if hasattr(self.runtime, "configure_tls"):
+            self.runtime.configure_tls(cfg.tls_verify)
+        try:
+            verification_reserve = max(0, int(os.environ.get("SAGE_VERIFY_RESERVED_LLM_CALLS", "2")))
+        except ValueError:
+            verification_reserve = 2
+        self.llm_usage_budget = LLMCallBudget(
+            max_calls=budget.max_llm_calls,
+            verification_reserve=verification_reserve,
+        )
+        if hasattr(self.planner, "llm_budget"):
+            self.planner.llm_budget = self.llm_usage_budget
+        if hasattr(self.planner, "_llm_usable"):
+            self.planner._llm_usable = None
+        if hasattr(self.planner, "_secondary_llm_usable"):
+            self.planner._secondary_llm_usable = None
+        if budget.max_llm_calls <= 0:
+            if hasattr(self.planner, "_llm_usable"):
+                self.planner._llm_usable = False
+            if hasattr(self.planner, "_secondary_llm_usable"):
+                self.planner._secondary_llm_usable = False
         self._configure_identities(cfg.identities)
         self._configure_browser()
+        if cfg.imported_request:
+            if not hasattr(self.runtime, "configure_request_template"):
+                raise RuntimeError("runtime does not support imported HTTP request templates")
+            self.runtime.configure_request_template(cfg.imported_request)
         log = get_logger(__name__)
         manifest = load_tools_manifest()
         session = {"target": target, "profile": self.profile}
         log.info("session_start", extra=session)
-        budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
-        if hasattr(self.planner, "max_llm_steps"):
-            self.planner.max_llm_steps = min(int(getattr(self.planner, "max_llm_steps", budget.max_llm_calls)), budget.max_llm_calls)
-            if budget.max_llm_calls <= 0:
-                self.planner._llm_usable = False
-                self.planner._secondary_llm_usable = False
-
         def _effective_instruction() -> str:
             base = str(instruction or "").strip()
             if dynamic_instruction_provider is None:
@@ -1389,8 +2052,18 @@ class SAGECoreOrchestrator:
             final_scope=final_scope,
             cfg=cfg,
         )
+        parsed_target = urlparse(target if "://" in target else f"http://{target}")
+        if parsed_target.scheme in {"http", "https"} and parsed_target.hostname and not final_scope:
+            # A web scan without an explicit scope is restricted to its exact target host.
+            # Subdomains and sibling hosts require an explicit wildcard/operator rule.
+            final_scope.append(parsed_target.hostname)
+        self.scope_guard.clear_dns_pins()
+        if hasattr(self.runtime, "configure_scope"):
+            self.runtime.configure_scope()
         if not self.scope_guard.allow(target=target, allowlist=final_scope):
-            raise RuntimeError(f"target out of scope: {target}")
+            target_scope = self.scope_guard.evaluate(target=target, allowlist=final_scope)
+            if not target_scope.allowed:
+                raise RuntimeError(f"target out of scope: {target} ({target_scope.reason})")
 
         project_root = Path(__file__).resolve().parents[1]
         target_root = self._target_root_dir(project_root=project_root, target=target)
@@ -1445,6 +2118,7 @@ class SAGECoreOrchestrator:
 
         signal_pack_names = signal_packs.packs_for(profile=self.profile, wargame=cfg.wargame_mode)
         oob_listener, oob_base_url = self._start_oob_listener()
+        last_analysis: tuple[CandidateQueue, str, dict, tuple[int, int, int, int]] | None = None
         while True:
             executor.drain(
                 state=state,
@@ -1460,12 +2134,28 @@ class SAGECoreOrchestrator:
                 oob_base_url=oob_base_url,
             )
 
-            _, _, verification = self._build_candidates_report_and_verify(
+            analysis_started = time.perf_counter()
+            candidate_queue, report_md, verification = self._build_candidates_report_and_verify(
                 target=target,
                 budget=budget,
                 out_dir=out_dir,
+                verification_enabled=cfg.verification_enabled,
             )
-            if not self._should_continue_from_verification(verification, verification_loop):
+            state.metrics["analysis_ms"] = state.metrics.get("analysis_ms", 0) + (
+                time.perf_counter() - analysis_started
+            ) * 1000.0
+            state.metrics["analysis_count"] = state.metrics.get("analysis_count", 0) + 1
+            last_analysis = (
+                candidate_queue,
+                report_md,
+                verification,
+                self._analysis_revision(),
+            )
+            if (
+                http_budget.exhausted
+                or not cfg.verification_enabled
+                or not self._should_continue_from_verification(verification, verification_loop)
+            ):
                 break
             verification_loop += 1
             followup_steps = self._verification_feedback_steps(
@@ -1512,11 +2202,20 @@ class SAGECoreOrchestrator:
             self._correlate_oob(listener=oob_listener, target=target)
             oob_listener.stop()
 
-        candidate_queue, report_md, final_verification = self._build_candidates_report_and_verify(
-            target=target,
-            budget=budget,
-            out_dir=out_dir,
-        )
+        if last_analysis is not None and last_analysis[3] == self._analysis_revision():
+            candidate_queue, report_md, final_verification, _ = last_analysis
+        else:
+            analysis_started = time.perf_counter()
+            candidate_queue, report_md, final_verification = self._build_candidates_report_and_verify(
+                target=target,
+                budget=budget,
+                out_dir=out_dir,
+                verification_enabled=cfg.verification_enabled,
+            )
+            state.metrics["analysis_ms"] = state.metrics.get("analysis_ms", 0) + (
+                time.perf_counter() - analysis_started
+            ) * 1000.0
+            state.metrics["analysis_count"] = state.metrics.get("analysis_count", 0) + 1
         return self._finalize_run(
             target=target,
             cfg=cfg,
@@ -1528,4 +2227,7 @@ class SAGECoreOrchestrator:
             candidate_queue=candidate_queue,
             report_md=report_md,
             final_verification=final_verification,
+            run_metrics=state.metrics,
+            run_started=run_started,
+            http_budget=http_budget,
         )

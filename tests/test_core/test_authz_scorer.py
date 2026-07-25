@@ -45,6 +45,22 @@ def test_idor_when_two_users_share_protected_object():
     assert _classes(findings) == {"IDOR"}
 
 
+def test_idor_canonicalizes_dynamic_json_and_records_field_level_proof():
+    headers = {"Content-Type": "application/json"}
+    findings = score_access(
+        {
+            "alice": R(200, '{"order":{"id":7,"email":"owner@example.test"},"timestamp":"one"}', headers),
+            "bob": R(200, '{"timestamp":"two","order":{"email":"owner@example.test","id":7}}', headers),
+            "anonymous": R(403, '{"error":"denied"}', headers),
+        },
+        has_id_param=True,
+    )
+    finding = next(item for item in findings if item["vuln_class"] == "IDOR")
+    assert finding["proof"]["left_canonical_sha256"] == finding["proof"]["right_canonical_sha256"]
+    assert "order.email" in finding["proof"]["structural_diff"]["matching_sensitive_paths"]
+    assert "owner@example.test" not in str(finding["proof"])
+
+
 def test_no_idor_when_users_see_different_content():
     findings = score_access(
         {"alice": R(200, "alice data " * 50), "bob": R(200, "bob data " * 50), "anonymous": R(403, "no")},

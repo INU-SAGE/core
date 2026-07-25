@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from sage.core.csp_analyzer import analyze_csp
+
 # High-signal secret patterns (kept tight to avoid false positives). The matched value is
 # never emitted — only the provider kind — so nothing sensitive is logged.
 _SECRET_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
@@ -37,6 +39,11 @@ def header_hints(headers: dict[str, str], *, is_html: bool, is_https: bool, stat
     csp = lowered.get("content-security-policy", "")
     if not csp:
         hints.append({"type": "vuln", "value": "missing_security_header:csp", "confidence": 0.7})
+    else:
+        analysis = analyze_csp(csp)
+        if analysis["bypassable"]:
+            reason = (analysis["weaknesses"] or ["weak"])[0]
+            hints.append({"type": "vuln", "value": f"csp_weak:{reason}", "confidence": 0.65})
     if is_https and "strict-transport-security" not in lowered:
         hints.append({"type": "vuln", "value": "missing_security_header:hsts", "confidence": 0.7})
     if "x-frame-options" not in lowered and "frame-ancestors" not in csp.lower():

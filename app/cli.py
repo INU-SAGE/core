@@ -1,4 +1,5 @@
 import argparse
+import copy
 import json
 import os
 import sys
@@ -12,6 +13,8 @@ from sage.app.tui import run_tui
 from sage.llm.client import LLMClient, LLMClientError
 from sage.registry.loader import load_tools_manifest
 from sage.handoff.store import HandoffStore
+from sage.http_input import load_imported_request
+from sage.execution.interactive_login import capture_interactive_login, validate_identity_name
 from sage.targets import detect_target_spec
 from sage.utils.logger import get_logger
 
@@ -76,6 +79,181 @@ def _load_identities(path: str | None) -> list[dict]:
     if not isinstance(data, list):
         raise SystemExit("--identities-file must be a JSON list of {name, cookies, headers} objects")
     return data
+
+
+def _add_interactive_login_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--interactive-login",
+        action="store_true",
+        help="open a visible Chromium window and use the completed login for this run only",
+    )
+    parser.add_argument("--login-url", default="", help="login page URL; defaults to the target")
+    parser.add_argument("--login-identity", default="primary", help="safe label for the captured identity")
+    parser.add_argument(
+        "--interactive-identity",
+        action="append",
+        default=[],
+        metavar="NAME[=LOGIN_URL]",
+        help=(
+            "capture a separate visible-browser identity; repeat for attacker/victim "
+            "(maximum 2, implies --interactive-login)"
+        ),
+    )
+    parser.add_argument(
+        "--login-browser",
+        choices=["chromium", "chrome", "msedge"],
+        default="chromium",
+        help="visible browser channel",
+    )
+    parser.add_argument(
+        "--login-complete-url",
+        default="",
+        help="optional Playwright URL glob that marks login complete; otherwise press Enter",
+    )
+    parser.add_argument("--login-timeout", type=int, default=300, help="interactive login timeout in seconds")
+    parser.add_argument(
+        "--auth-scope",
+        action="append",
+        default=[],
+        help="additional hostname/wildcard required by login or SSO; target host is always included",
+    )
+    parser.add_argument(
+        "--login-token-key",
+        default="",
+        help="optional local/sessionStorage key to map to an in-memory Authorization header",
+    )
+    parser.add_argument("--login-token-prefix", default="Bearer", help="Authorization prefix for --login-token-key")
+
+
+def _interactive_login_specs(args: argparse.Namespace) -> list[tuple[str, str]]:
+    raw_specs = list(getattr(args, "interactive_identity", []) or [])
+    if not raw_specs:
+        if not bool(getattr(args, "interactive_login", False)):
+            return []
+        return [
+            (
+                validate_identity_name(
+                    str(getattr(args, "login_identity", "primary") or "primary").strip()
+                ),
+                str(getattr(args, "login_url", "") or "").strip(),
+            )
+        ]
+    if len(raw_specs) > 2:
+        raise ValueError("at most 2 --interactive-identity values are supported for AuthZ comparison")
+    default_login_url = str(getattr(args, "login_url", "") or "").strip()
+    specs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in raw_specs:
+        value = str(raw or "").strip()
+        name, separator, login_url = value.partition("=")
+        name = name.strip()
+        login_url = login_url.strip() if separator else default_login_url
+        if not name:
+            raise ValueError("--interactive-identity requires NAME or NAME=LOGIN_URL")
+        name = validate_identity_name(name)
+        if name in seen:
+            raise ValueError(f"duplicate interactive identity: {name}")
+        seen.add(name)
+        specs.append((name, login_url))
+    return specs
+
+
+def _capture_login_for_run(
+    *,
+    orchestrator: SAGECoreOrchestrator,
+    args: argparse.Namespace,
+    target: str,
+    identities: list[dict],
+    imported_request: dict | None = None,
+) -> tuple[list[dict], dict | None]:
+    try:
+        specs = _interactive_login_specs(args)
+    except ValueError as exc:
+        raise SystemExit(f"interactive login failed: {exc}") from exc
+    if not specs:
+        return identities, imported_request
+    captured_sessions = []
+    try:
+        runtime = getattr(orchestrator, "runtime", None)
+        if runtime is None or not hasattr(runtime, "configure_browser_session"):
+            raise RuntimeError("runtime does not support interactive browser sessions")
+        for index, (identity_name, login_url) in enumerate(specs):
+            print(
+                f"Opening interactive login {index + 1}/{len(specs)} for identity {identity_name!r}...",
+                file=sys.stderr,
+            )
+            captured = capture_interactive_login(
+                target=target,
+                login_url=login_url,
+                identity_name=identity_name,
+                auth_scope=list(getattr(args, "auth_scope", []) or []),
+                browser_channel=str(getattr(args, "login_browser", "chromium") or "chromium"),
+                complete_url=str(getattr(args, "login_complete_url", "") or ""),
+                timeout_sec=int(getattr(args, "login_timeout", 300) or 300),
+                ignore_https_errors=bool(getattr(args, "insecure_tls", False)),
+                token_key=str(getattr(args, "login_token_key", "") or ""),
+                token_prefix=str(getattr(args, "login_token_prefix", "Bearer") or "Bearer"),
+            )
+            runtime.configure_browser_session(
+                target=target,
+                storage_state=captured.storage_state,
+                session_storage=captured.session_storage,
+                cookies=captured.http_cookies,
+                headers=captured.http_headers,
+                authenticated_origin=captured.target_origin,
+                identity_name=captured.identity_name,
+                make_default=index == 0,
+            )
+            captured_sessions.append(captured)
+            print(
+                "Interactive login captured: "
+                + json.dumps(captured.safe_metadata(), ensure_ascii=True),
+                file=sys.stderr,
+            )
+    except KeyboardInterrupt:
+        runtime = getattr(orchestrator, "runtime", None)
+        if runtime is not None and hasattr(runtime, "clear_sensitive_state"):
+            runtime.clear_sensitive_state()
+        os.environ.pop("SAGE_AUTHZ_ENABLED", None)
+        raise
+    except Exception as exc:  # noqa: BLE001 - credential cleanup is required for every browser failure
+        runtime = getattr(orchestrator, "runtime", None)
+        if runtime is not None and hasattr(runtime, "clear_sensitive_state"):
+            runtime.clear_sensitive_state()
+        os.environ.pop("SAGE_AUTHZ_ENABLED", None)
+        raise SystemExit(f"interactive login failed: {exc}") from exc
+
+    captured_names = {captured.identity_name for captured in captured_sessions}
+    captured_identities = [
+        captured.identity_config()
+        for captured in captured_sessions
+        if captured.http_cookies or captured.http_headers
+    ]
+    merged = captured_identities + [
+        item
+        for item in identities
+        if str(item.get("name", "")) not in captured_names
+    ]
+    template = copy.deepcopy(imported_request) if imported_request is not None else None
+    if template is not None:
+        headers = {
+            str(key): str(value)
+            for key, value in (template.get("headers", {}) or {}).items()
+        }
+        headers = {
+            key: value
+            for key, value in headers.items()
+            if key.lower() not in {"authorization", "proxy-authorization", "cookie"}
+        }
+        template["headers"] = headers
+    return merged, template
+
+
+def _clear_sensitive_runtime(orchestrator: object) -> None:
+    runtime = getattr(orchestrator, "runtime", None)
+    if runtime is not None and hasattr(runtime, "clear_sensitive_state"):
+        runtime.clear_sensitive_state()
+    os.environ.pop("SAGE_AUTHZ_ENABLED", None)
 
 
 def _offline_mode_enabled(args: argparse.Namespace | None = None) -> bool:
@@ -209,6 +387,7 @@ def _run_context_first(
         instruction=context_instruction,
         max_candidates=None,
         llm_budget_usd=None,
+        verification_enabled=False,
     )
 
 
@@ -255,6 +434,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     run_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
     run_p.add_argument("--offline", action="store_true", help="disable remote LLMs and use deterministic planning with local verification defaults")
+    run_p.add_argument("--insecure-tls", action="store_true", help="allow invalid target TLS certificates (authorized labs only)")
     run_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
     run_p.add_argument("--poc", action="store_true", help="write handoff packets and execute gated PoC steps")
     run_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
@@ -262,7 +442,48 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
     run_p.add_argument("--max-candidates", type=int, default=None, help="maximum candidates to keep for CRS triage")
     run_p.add_argument("--llm-budget-usd", type=float, default=None, help="soft LLM budget annotation for this run")
+    run_p.add_argument("--max-requests", type=int, default=None, help="hard HTTP request limit for this run")
+    run_p.add_argument("--max-rps", type=float, default=None, help="maximum shared HTTP requests per second")
+    run_p.add_argument("--max-wall-time", type=float, default=None, help="HTTP request wall-clock budget in seconds")
+    run_p.add_argument("--max-network-concurrency", type=int, default=None, help="maximum shared in-flight network requests")
+    run_p.add_argument("--max-retries", type=int, default=None, help="maximum idempotent transport retries")
+    run_p.add_argument("--retry-backoff", type=float, default=None, help="base exponential retry backoff in seconds")
+    run_p.add_argument(
+        "--stop-on-confirmed",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="stop redundant targeted probes after confirmation (enabled by default for quick scans)",
+    )
     run_p.add_argument("--identities-file", default=None, help="JSON file of access-control identities [{name, cookies, headers}] for IDOR/authz probing")
+    _add_interactive_login_args(run_p)
+
+    request_p = sub.add_parser("run-request", help="replay and test an operator-captured raw HTTP, curl, or HAR request")
+    request_p.add_argument("request_file", help="raw HTTP request, curl command, or HAR file")
+    request_p.add_argument("--format", choices=["auto", "raw", "curl", "har"], default="auto")
+    request_p.add_argument("--har-entry", type=int, default=0, help="zero-based HAR request entry index")
+    request_p.add_argument("--base-url", default="", help="origin for a relative raw request without Host")
+    request_p.add_argument("--csrf-url", default="", help="page used to refresh an HTML CSRF token")
+    request_p.add_argument("--csrf-field", default="", help="form/JSON field to replace with the refreshed CSRF token")
+    request_p.add_argument("--csrf-header", default="", help="header to replace with the refreshed CSRF token")
+    request_p.add_argument("--profile", default="exploit", choices=["safe", "normal", "exploit"])
+    request_p.add_argument("--scan-mode", default="balanced", choices=["quick", "balanced", "deep"])
+    request_p.add_argument("--instruction", default="", help="operator instruction for the captured request")
+    request_p.add_argument("--scope", action="append", default=[], help="explicit allowlist rule; required by risky profiles")
+    request_p.add_argument("--offline", action="store_true", help="disable remote LLM use")
+    request_p.add_argument("--insecure-tls", action="store_true", help="allow invalid target TLS certificates")
+    request_p.add_argument("--poc", action="store_true", help="execute gated class-specific PoC replay")
+    request_p.add_argument("--handoff", action="store_true", help="write structured handoff packets")
+    request_p.add_argument("--handoff-dir", default="artifacts/handoff")
+    request_p.add_argument("--no-auto-poc", action="store_true")
+    request_p.add_argument("--identities-file", default=None)
+    request_p.add_argument("--max-candidates", type=int, default=None)
+    request_p.add_argument("--max-requests", type=int, default=None)
+    request_p.add_argument("--max-rps", type=float, default=None)
+    request_p.add_argument("--max-wall-time", type=float, default=None)
+    request_p.add_argument("--max-network-concurrency", type=int, default=None)
+    request_p.add_argument("--max-retries", type=int, default=None)
+    request_p.add_argument("--retry-backoff", type=float, default=None)
+    _add_interactive_login_args(request_p)
 
     verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
     verify_p.add_argument("target", help="target hostname, URL, or local repository path")
@@ -277,6 +498,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--scenario", default="default", help="scenario key from registry/scenarios.yaml")
     verify_p.add_argument("--scope", action="append", default=[], help="additional allowlist scope rule (supports wildcard/CIDR)")
     verify_p.add_argument("--offline", action="store_true", help="disable remote LLMs and use deterministic planning with local verification defaults")
+    verify_p.add_argument("--insecure-tls", action="store_true", help="allow invalid target TLS certificates (authorized labs only)")
     verify_p.add_argument("--handoff", action="store_true", help="write structured model-to-model handoff packets")
     verify_p.add_argument("--poc", action="store_true", help="write handoff packets and execute gated PoC steps")
     verify_p.add_argument("--handoff-dir", default="artifacts/handoff", help="handoff artifact directory")
@@ -284,7 +506,20 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--wargame", action="store_true", help="allow scoped wargame PoC and flag capture behavior")
     verify_p.add_argument("--max-candidates", type=int, default=None, help="maximum candidates to keep for CRS triage")
     verify_p.add_argument("--llm-budget-usd", type=float, default=None, help="soft LLM budget annotation for this run")
+    verify_p.add_argument("--max-requests", type=int, default=None, help="hard HTTP request limit for this run")
+    verify_p.add_argument("--max-rps", type=float, default=None, help="maximum shared HTTP requests per second")
+    verify_p.add_argument("--max-wall-time", type=float, default=None, help="HTTP request wall-clock budget in seconds")
+    verify_p.add_argument("--max-network-concurrency", type=int, default=None, help="maximum shared in-flight network requests")
+    verify_p.add_argument("--max-retries", type=int, default=None, help="maximum idempotent transport retries")
+    verify_p.add_argument("--retry-backoff", type=float, default=None, help="base exponential retry backoff in seconds")
+    verify_p.add_argument(
+        "--stop-on-confirmed",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="stop redundant targeted probes after confirmation (enabled by default for quick scans)",
+    )
     verify_p.add_argument("--identities-file", default=None, help="JSON file of access-control identities [{name, cookies, headers}] for IDOR/authz probing")
+    _add_interactive_login_args(verify_p)
 
     mcp_p = sub.add_parser("mcp-audit", help="run dedicated MCP audit workflow")
     mcp_p.add_argument("target", help="HTTP MCP endpoint target")
@@ -364,21 +599,100 @@ def _main_impl(args: argparse.Namespace) -> int:
             context_hypothesis = _context_hypothesis_instruction(orch)
             if context_hypothesis:
                 composed_instruction = f"{composed_instruction}\n{context_hypothesis}".strip()
-        orch.run(
+        identities, _ = _capture_login_for_run(
+            orchestrator=orch,
+            args=args,
             target=args.target,
-            force=args.force,
-            resume=args.resume,
-            scenario=args.scenario,
-            scope_allowlist=args.scope,
-            scan_mode=args.scan_mode,
-            instruction=composed_instruction,
-            handoff_enabled=args.handoff or args.poc or args.wargame,
-            handoff_dir=args.handoff_dir,
-            no_auto_poc=args.no_auto_poc,
-            wargame_mode=args.wargame,
-            max_candidates=args.max_candidates,
-            llm_budget_usd=args.llm_budget_usd,
             identities=_load_identities(getattr(args, "identities_file", None)),
+        )
+        try:
+            orch.run(
+                target=args.target,
+                force=args.force,
+                resume=args.resume,
+                scenario=args.scenario,
+                scope_allowlist=args.scope,
+                scan_mode=args.scan_mode,
+                instruction=composed_instruction,
+                handoff_enabled=args.handoff or args.poc or args.wargame,
+                handoff_dir=args.handoff_dir,
+                no_auto_poc=args.no_auto_poc,
+                wargame_mode=args.wargame,
+                max_candidates=args.max_candidates,
+                llm_budget_usd=args.llm_budget_usd,
+                max_requests=args.max_requests,
+                max_rps=args.max_rps,
+                max_wall_time_sec=args.max_wall_time,
+                max_network_concurrency=args.max_network_concurrency,
+                max_retries=args.max_retries,
+                retry_backoff_sec=args.retry_backoff,
+                stop_on_confirmed=args.stop_on_confirmed,
+                identities=identities,
+                tls_verify=not args.insecure_tls,
+            )
+        finally:
+            _clear_sensitive_runtime(orch)
+        return 0
+
+    if args.command == "run-request":
+        try:
+            imported = load_imported_request(
+                args.request_file,
+                input_format=args.format,
+                base_url=args.base_url,
+                har_entry=args.har_entry,
+                csrf_url=args.csrf_url,
+                csrf_field=args.csrf_field,
+                csrf_header=args.csrf_header,
+            )
+        except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"could not import request: {exc}") from exc
+        orch = SAGECoreOrchestrator(profile=args.profile)
+        instruction = _compose_cli_instruction(
+            instruction=args.instruction or "analyze the operator-captured request and produce bounded deterministic proof",
+            offline=args.offline,
+            poc=args.poc,
+        )
+        identities, imported_template = _capture_login_for_run(
+            orchestrator=orch,
+            args=args,
+            target=imported.url,
+            identities=_load_identities(args.identities_file),
+            imported_request=imported.runtime_template(),
+        )
+        try:
+            result = orch.run(
+                target=imported.url,
+                scenario="default",
+                scope_allowlist=args.scope,
+                scan_mode=args.scan_mode,
+                instruction=instruction,
+                handoff_enabled=args.handoff or args.poc,
+                handoff_dir=args.handoff_dir,
+                no_auto_poc=args.no_auto_poc,
+                max_candidates=args.max_candidates,
+                max_requests=args.max_requests,
+                max_rps=args.max_rps,
+                max_wall_time_sec=args.max_wall_time,
+                max_network_concurrency=args.max_network_concurrency,
+                max_retries=args.max_retries,
+                retry_backoff_sec=args.retry_backoff,
+                identities=identities,
+                tls_verify=not args.insecure_tls,
+                imported_request=imported_template,
+            )
+        finally:
+            _clear_sensitive_runtime(orch)
+        print(
+            json.dumps(
+                {
+                    "imported_request": imported.safe_metadata(),
+                    "output_dir": result.get("output_dir"),
+                    "handoff_artifacts": result.get("handoff_artifacts", []),
+                },
+                indent=2,
+                ensure_ascii=True,
+            )
         )
         return 0
 
@@ -398,30 +712,49 @@ def _main_impl(args: argparse.Namespace) -> int:
             context_hypothesis = _context_hypothesis_instruction(orch)
             if context_hypothesis:
                 composed_instruction = f"{composed_instruction}\n{context_hypothesis}".strip()
-        run_result = orch.run(
+        identities, _ = _capture_login_for_run(
+            orchestrator=orch,
+            args=args,
             target=args.target,
-            force=args.force,
-            resume=args.resume,
-            scenario=args.scenario,
-            scope_allowlist=args.scope,
-            scan_mode=args.scan_mode,
-            instruction=composed_instruction,
-            handoff_enabled=args.handoff or args.poc or args.wargame,
-            handoff_dir=args.handoff_dir,
-            no_auto_poc=args.no_auto_poc,
-            wargame_mode=args.wargame,
-            max_candidates=args.max_candidates,
-            llm_budget_usd=args.llm_budget_usd,
             identities=_load_identities(getattr(args, "identities_file", None)),
         )
+        try:
+            run_result = orch.run(
+                target=args.target,
+                force=args.force,
+                resume=args.resume,
+                scenario=args.scenario,
+                scope_allowlist=args.scope,
+                scan_mode=args.scan_mode,
+                instruction=composed_instruction,
+                handoff_enabled=args.handoff or args.poc or args.wargame,
+                handoff_dir=args.handoff_dir,
+                no_auto_poc=args.no_auto_poc,
+                wargame_mode=args.wargame,
+                max_candidates=args.max_candidates,
+                llm_budget_usd=args.llm_budget_usd,
+                max_requests=args.max_requests,
+                max_rps=args.max_rps,
+                max_wall_time_sec=args.max_wall_time,
+                max_network_concurrency=args.max_network_concurrency,
+                max_retries=args.max_retries,
+                retry_backoff_sec=args.retry_backoff,
+                stop_on_confirmed=args.stop_on_confirmed,
+                identities=identities,
+                tls_verify=not args.insecure_tls,
+            )
+        finally:
+            _clear_sensitive_runtime(orch)
         judge = VerificationJudge()
-        verification = judge.evaluate(
-            target=args.target,
-            profile=args.profile,
-            report_md=run_result.get("report_md", ""),
-            evidence=orch.evidence,
-            kg=orch.kg,
-        )
+        verification = run_result.get("verification", {}) or {}
+        if not verification:
+            verification = judge.evaluate(
+                target=args.target,
+                profile=args.profile,
+                report_md=run_result.get("report_md", ""),
+                evidence=orch.evidence,
+                kg=orch.kg,
+            )
         paths = judge.write_outputs_to_dir(
             target=args.target,
             result=verification,
@@ -440,6 +773,7 @@ def _main_impl(args: argparse.Namespace) -> int:
             max_steps=args.max_steps,
         )
         judge = VerificationJudge()
+        judge.budget = getattr(runner, "llm_usage_budget", None)
         verification = judge.evaluate(
             target=args.target,
             profile=args.profile,
@@ -459,6 +793,7 @@ def _main_impl(args: argparse.Namespace) -> int:
             "runlog.json",
             "runlog.summary.md",
             "snapshot.json",
+            "metrics.json",
         ]
         for path_str in paths.values():
             src = Path(path_str)

@@ -1,4 +1,19 @@
+import requests
+
 from sage.llm.client import LLMClient, LLMClientError
+
+
+class _JSONResponse:
+    def __init__(self, payload: dict, status_code: int = 200):
+        self._payload = payload
+        self.status_code = status_code
+        self.text = ""
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._payload
 
 
 def test_extract_json_object_parses_wrapped_response():
@@ -66,6 +81,10 @@ def test_generate_text_routes_to_openai(monkeypatch):
 def test_resolve_runtime_config_prefers_reachable_ollama(monkeypatch):
     client = LLMClient(provider="auto")
 
+    def _unreachable_openai(base_url: str, requested_model: str):
+        raise LLMClientError("down")
+
+    monkeypatch.setattr(client, "_resolve_openai_model", _unreachable_openai)
     monkeypatch.setattr(client, "_ensure_ollama_running", lambda: None)
     monkeypatch.setattr(client, "_resolve_ollama_model", lambda base_url, requested_model: "llama3.1")
 
@@ -103,6 +122,22 @@ def test_from_env_prefers_scoped_prefix(monkeypatch):
     assert client.base_url == "http://127.0.0.1:9000/v1"
 
 
+def test_auto_candidates_start_with_scoped_instance_config(monkeypatch):
+    monkeypatch.setenv("SAGE_LLM_BASE_URL", "http://127.0.0.1:8000/v1")
+    monkeypatch.setenv("SAGE_LLM_MODEL", "shared-model")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_PROVIDER", "auto")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_BASE_URL", "https://planner.example/v1")
+    monkeypatch.setenv("SAGE_PLANNER_LLM_MODEL", "planner-model")
+
+    client = LLMClient.from_env("SAGE_PLANNER_LLM")
+
+    assert client._candidate_configs()[0] == (
+        "openai",
+        "https://planner.example/v1",
+        "planner-model",
+    )
+
+
 def test_from_env_falls_back_to_shared_prefix(monkeypatch):
     monkeypatch.setenv("SAGE_LLM_MODEL", "shared-model")
     monkeypatch.delenv("SAGE_VERIFY_LLM_MODEL", raising=False)
@@ -110,6 +145,15 @@ def test_from_env_falls_back_to_shared_prefix(monkeypatch):
     client = LLMClient.from_env("SAGE_VERIFY_LLM")
 
     assert client.model == "shared-model"
+
+
+def test_from_env_reads_role_specific_output_cap(monkeypatch):
+    monkeypatch.setenv("SAGE_LLM_MAX_OUTPUT_TOKENS", "4096")
+    monkeypatch.setenv("SAGE_VERIFY_LLM_MAX_OUTPUT_TOKENS", "768")
+
+    client = LLMClient.from_env("SAGE_VERIFY_LLM")
+
+    assert client.max_output_tokens == 768
 
 
 def test_warmup_from_env_uses_start_cmd_for_local_openai(monkeypatch):
@@ -142,13 +186,14 @@ def test_warmup_from_env_skips_non_local_base_url(monkeypatch):
     assert LLMClient.warmup_from_env("SAGE_CHAT_LLM") is False
 
 
-def test_request_json_wraps_timeout(monkeypatch):
+def test_request_json_wraps_timeout():
     client = LLMClient(timeout_sec=3)
 
-    def _fake_urlopen(req, timeout=3):
-        raise TimeoutError("timed out")
+    class _TimeoutSession:
+        def post(self, *args, **kwargs):
+            raise requests.Timeout("timed out")
 
-    monkeypatch.setattr("sage.llm.client.request.urlopen", _fake_urlopen)
+    client._session = _TimeoutSession()
 
     try:
         client._request_json("http://127.0.0.1:11434/api/chat", {"x": 1})
@@ -158,30 +203,84 @@ def test_request_json_wraps_timeout(monkeypatch):
     raise AssertionError("expected LLMClientError")
 
 
-def test_request_get_json_sends_bearer_token(monkeypatch):
+def test_request_get_json_sends_bearer_token():
     client = LLMClient(api_key="secret-token")
     captured = {"auth": None}
 
-    class _Resp:
-        def __enter__(self):
-            return self
+    class _Session:
+        def get(self, url, *, headers, timeout, verify):
+            captured["auth"] = headers.get("Authorization")
+            return _JSONResponse({"data": []})
 
-        def __exit__(self, exc_type, exc, tb):
-            return False
-
-        def read(self):
-            return b'{"data":[]}'
-
-    def _fake_urlopen(req, timeout=5):
-        captured["auth"] = req.headers.get("Authorization")
-        return _Resp()
-
-    monkeypatch.setattr("sage.llm.client.request.urlopen", _fake_urlopen)
+    client._session = _Session()
 
     payload = client._request_get_json("https://api.openai.com/v1/models")
 
     assert payload == {"data": []}
     assert captured["auth"] == "Bearer secret-token"
+
+
+def test_request_json_reuses_session_and_sends_compact_utf8():
+    client = LLMClient()
+    calls = []
+
+    class _Session:
+        def post(self, url, *, data, headers, timeout, verify):
+            calls.append({"url": url, "data": data, "headers": headers})
+            return _JSONResponse({"ok": True})
+
+    session = _Session()
+    client._session = session
+
+    assert client._request_json("https://api.example/v1", {"prompt": "한글", "value": 1}) == {"ok": True}
+    assert client._request_json("https://api.example/v1", {"prompt": "두번째"}) == {"ok": True}
+
+    assert client._session is session
+    assert len(calls) == 2
+    assert calls[0]["data"] == '{"prompt":"한글","value":1}'.encode("utf-8")
+    assert b"\\u" not in calls[0]["data"]
+
+
+def test_resolve_runtime_config_caches_success(monkeypatch):
+    client = LLMClient(base_url="https://api.example/v1", model="model-a", provider="auto")
+    calls = {"count": 0}
+
+    def _resolve(base_url: str, requested_model: str):
+        calls["count"] += 1
+        return requested_model
+
+    monkeypatch.setattr(client, "_resolve_openai_model", _resolve)
+
+    assert client._resolve_runtime_config() == ("openai", "https://api.example/v1", "model-a")
+    assert client._resolve_runtime_config() == ("openai", "https://api.example/v1", "model-a")
+    assert calls["count"] == 1
+
+
+def test_resolve_runtime_config_caches_failure_during_ttl(monkeypatch):
+    client = LLMClient(
+        base_url="https://api.example/v1",
+        model="model-a",
+        provider="auto",
+        resolve_failure_ttl_sec=60,
+    )
+    calls = {"count": 0}
+    monkeypatch.setattr(client, "_candidate_configs", lambda: [("openai", client.base_url, client.model)])
+
+    def _resolve(base_url: str, requested_model: str):
+        calls["count"] += 1
+        raise LLMClientError("down")
+
+    monkeypatch.setattr(client, "_resolve_openai_model", _resolve)
+
+    for _ in range(2):
+        try:
+            client._resolve_runtime_config()
+        except LLMClientError as exc:
+            assert "down" in str(exc)
+        else:
+            raise AssertionError("expected LLMClientError")
+
+    assert calls["count"] == 1
 
 
 def test_resolve_openai_model_skips_probe_for_anthropic_compat(monkeypatch):
@@ -245,6 +344,7 @@ def test_generate_json_uses_responses_api_for_gpt5_family(monkeypatch):
     assert "messages" not in captured["payload"]
     assert "input" in captured["payload"]
     assert "temperature" not in captured["payload"]
+    assert captured["payload"]["max_output_tokens"] == 4096
 
 
 def test_generate_json_uses_chat_completions_for_huggingface_router(monkeypatch):
@@ -274,6 +374,7 @@ def test_generate_json_uses_chat_completions_for_huggingface_router(monkeypatch)
     assert captured["payload"]["model"] == "Qwen/Qwen3-Coder-480B-A35B-Instruct:cerebras"
     assert "messages" in captured["payload"]
     assert "input" not in captured["payload"]
+    assert captured["payload"]["max_tokens"] == 4096
 
 
 def test_generate_text_uses_responses_output_text_when_available(monkeypatch):
@@ -305,3 +406,42 @@ def test_generate_openai_json_keeps_temperature_for_anthropic_compat(monkeypatch
 
     assert result == {"ok": True}
     assert captured["payload"]["temperature"] == 0.1
+    assert captured["payload"]["max_tokens"] == 4096
+
+
+def test_generate_ollama_json_uses_num_predict_output_cap(monkeypatch):
+    client = LLMClient(
+        base_url="http://127.0.0.1:11434",
+        model="qwen2.5-coder",
+        provider="ollama",
+        max_output_tokens=512,
+    )
+    captured = {}
+
+    def _fake_request_json(url: str, payload: dict):
+        captured["payload"] = payload
+        return {"message": {"content": "{\"ok\": true}"}}
+
+    monkeypatch.setattr(client, "_request_json", _fake_request_json)
+
+    assert client._generate_ollama_json("sys", "user") == {"ok": True}
+    assert captured["payload"]["options"]["num_predict"] == 512
+
+
+def test_non_positive_output_cap_is_omitted(monkeypatch):
+    client = LLMClient(
+        base_url="https://router.huggingface.co/v1",
+        model="model-a",
+        provider="openai",
+        max_output_tokens=0,
+    )
+    captured = {}
+
+    def _fake_request_json(url: str, payload: dict):
+        captured["payload"] = payload
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    monkeypatch.setattr(client, "_request_json", _fake_request_json)
+
+    assert client._generate_openai_text("sys", "user") == "ok"
+    assert "max_tokens" not in captured["payload"]

@@ -12,7 +12,20 @@ TriState = Literal[True, False, "unknown"]
 TARGET_TYPES = {"web", "repo", "api", "wordpress_plugin", "mcp", "unknown"}
 SCOPE_STATUSES = {"in_scope", "out_of_scope", "unknown"}
 RISKS = {"info", "low", "medium", "high", "critical"}
-VULN_CLASSES = {"XSS", "SQLi", "LFI", "SSRF", "IDOR", "AuthZ", "CSRF", "RCE", "InfoLeak", "Other"}
+VULN_CLASSES = {
+    "XSS",
+    "SQLi",
+    "NoSQLi",
+    "SSTI",
+    "LFI",
+    "SSRF",
+    "IDOR",
+    "AuthZ",
+    "CSRF",
+    "RCE",
+    "InfoLeak",
+    "Other",
+}
 DECISIONS = {"confirmed", "likely", "inconclusive", "unlikely", "rejected"}
 POC_RESULTS = {"confirmed", "not_reproduced", "blocked", "inconclusive"}
 APPROVAL_STATUSES = {"approved", "needs_approval", "blocked"}
@@ -325,6 +338,11 @@ class PocPlan:
     safety_guardrails: list[str]
     success_criteria: list[str]
     failure_criteria: list[str]
+    vuln_class: str = "Other"
+    proof_strategy: str = "generic_marker_diff"
+    execution_tool: str = "http_request"
+    execution_params: dict[str, Any] = field(default_factory=dict)
+    reproduction_commands: list[str] = field(default_factory=list)
     handoff_type: str = "poc_plan"
     stage: str = "poc_planning"
     created_by: str = "codex"
@@ -341,6 +359,8 @@ class PocPlan:
         self.safety_guardrails = [str(item) for item in _coerce_list(self.safety_guardrails)]
         self.success_criteria = [str(item) for item in _coerce_list(self.success_criteria)]
         self.failure_criteria = [str(item) for item in _coerce_list(self.failure_criteria)]
+        self.execution_params = dict(self.execution_params or {})
+        self.reproduction_commands = [str(item) for item in _coerce_list(self.reproduction_commands)]
 
     def to_dict(self) -> dict[str, Any]:
         return to_plain_data(self)
@@ -397,6 +417,9 @@ class PocResult:
     limitations: list[str]
     recommended_fix: list[str]
     next_steps: list[str]
+    proof_type: str = "generic_marker_diff"
+    observed_signals: list[str] = field(default_factory=list)
+    reproduction_commands: list[str] = field(default_factory=list)
     handoff_type: str = "poc_result"
     stage: str = "poc_result"
     created_by: str = "codex"
@@ -416,6 +439,8 @@ class PocResult:
         self.limitations = [str(item) for item in _coerce_list(self.limitations)]
         self.recommended_fix = [str(item) for item in _coerce_list(self.recommended_fix)]
         self.next_steps = [str(item) for item in _coerce_list(self.next_steps)]
+        self.observed_signals = [str(item) for item in _coerce_list(self.observed_signals)]
+        self.reproduction_commands = [str(item) for item in _coerce_list(self.reproduction_commands)]
 
     def to_dict(self) -> dict[str, Any]:
         return to_plain_data(self)

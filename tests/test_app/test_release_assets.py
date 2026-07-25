@@ -7,3 +7,6 @@ def test_release_assets_exist():
     assert (root / ".env.codex-claude.example").exists()
     assert (root / "Dockerfile").exists()
     assert (root / "scripts" / "release_check.sh").exists()
+    assert (root / "scripts" / "quality_gate.sh").exists()
+    assert (root / ".github" / "workflows" / "quality.yml").exists()
+    assert (root / ".github" / "workflows" / "external-benchmark.yml").exists()

@@ -26,7 +26,26 @@ def instruction_tags(instruction: str) -> set[str]:
     tags: set[str] = set()
     if any(token in text for token in ["xss", "cross site"]):
         tags.add("xss")
-    if any(token in text for token in ["sql", "sqli", "injection"]):
+    if any(token in text for token in ["sql", "sqli", "blind-sqli"]):
+        tags.add("sqli")
+    if any(token in text for token in ["ssti", "template injection", "template-injection"]):
+        tags.add("ssti")
+    if any(token in text for token in ["nosql", "mongo", "operator injection"]):
+        tags.add("nosqli")
+    if any(token in text for token in ["ssrf", "server-side request forgery"]):
+        tags.add("ssrf")
+    if any(token in text for token in ["xxe", "xml external"]):
+        tags.add("xxe")
+    if any(token in text for token in ["rce", "command injection", "remote code execution"]):
+        tags.add("rce")
+    if any(token in text for token in ["redirect", "cors", "crlf", "host header", "misconfig"]):
+        tags.add("misconfig")
+    if any(token in text for token in ["idor", "access control", "authorization", "authz"]):
+        tags.add("idor")
+    # Keep the historical generic-injection behavior only when no more precise injection
+    # family was named. This makes instructions such as "validate injection behavior" useful
+    # without misclassifying "SSTI injection" as SQLi.
+    if "injection" in text and not tags.intersection({"xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig"}):
         tags.add("sqli")
     if any(token in text for token in ["graphql", "api"]):
         tags.add("api")

@@ -5,19 +5,12 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import threading
 
 from sage.codeintel.indexer import RepositoryIndexer
 from sage.codeintel.retriever import CodeSnippetRetriever
 from sage.codeintel.symbols import SymbolSearcher
 from sage.core import sast_scanner
-
-# Client-side / server source types that SAST-lite always scans for dangerous sinks, even
-# when they are not part of the symbol index.
-_SINK_SCAN_SUFFIXES = {
-    ".js", ".jsx", ".ts", ".tsx", ".vue", ".html", ".htm", ".xml", ".jsp",
-    ".php", ".py", ".rb", ".java", ".go", ".ejs", ".hbs", ".twig",
-}
-
 
 @dataclass
 class CodeRunner:
@@ -25,12 +18,27 @@ class CodeRunner:
     searcher: SymbolSearcher = field(default_factory=SymbolSearcher)
     retriever: CodeSnippetRetriever = field(default_factory=CodeSnippetRetriever)
     _cache: dict[str, dict] = field(default_factory=dict)
+    _root_locks: dict[str, threading.Lock] = field(default_factory=dict, init=False, repr=False)
+    _root_locks_guard: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def _load_index(self, root: str) -> dict:
         resolved_root = str(Path(root).expanduser().resolve())
-        if resolved_root not in self._cache:
-            self._cache[resolved_root] = self.indexer.index(resolved_root)
-        return self._cache[resolved_root]
+        with self._root_locks_guard:
+            root_lock = self._root_locks.setdefault(resolved_root, threading.Lock())
+
+        # The lock is per repository: callers for the same root share one in-flight build,
+        # while unrelated repositories remain independently indexable.
+        with root_lock:
+            cached = self._cache.get(resolved_root)
+            if cached is not None:
+                is_current = getattr(self.indexer, "is_current", None)
+                if is_current is None or is_current(resolved_root, cached):
+                    return cached
+            indexed = self.indexer.index(resolved_root)
+            indexed["_source_hints"] = self._source_hints(root=resolved_root, index=indexed)
+            indexed.pop("_texts", None)
+            self._cache[resolved_root] = indexed
+            return indexed
 
     def run(self, step: dict, tool: dict) -> dict:
         runner_cfg = tool.get("runners", {}).get("builtin_code", {})
@@ -77,7 +85,7 @@ class CodeRunner:
                     "confidence": 0.72,
                 }
             )
-        observations.extend(self._source_hints(root=str(Path(root).resolve()), index=index))
+        observations.extend(list(index.get("_source_hints", []) or []))
         risky_symbols = self.searcher.top_risky_symbols(index=index, limit=10)
         for symbol in risky_symbols:
             observations.append(
@@ -115,7 +123,6 @@ class CodeRunner:
         }
 
     def _source_hints(self, root: str, index: dict) -> list[dict]:
-        repo_root = Path(root).expanduser().resolve()
         hints: list[dict] = []
         seen: set[tuple[str, str]] = set()
 
@@ -129,30 +136,11 @@ class CodeRunner:
             seen.add(key)
             hints.append({"type": obs_type, "value": text, "confidence": confidence})
 
-        source_files = {str(item.get("path", "") or "") for item in index.get("files", [])}
-        for path in sorted(repo_root.rglob("*")):
-            if not path.is_file():
-                continue
-            try:
-                rel_path = path.relative_to(repo_root).as_posix()
-            except ValueError:
-                continue
-            if any(part in {".git", "__pycache__", ".venv", "venv", "node_modules", "artifacts"} for part in path.relative_to(repo_root).parts[:-1]):
-                continue
-            scannable_suffixes = {".php", ".json", ".conf", ".htaccess", ".ini", ".env"} | _SINK_SCAN_SUFFIXES
-            if path.suffix.lower() not in scannable_suffixes and path.name != ".htaccess" and rel_path not in source_files:
-                continue
-            full_path = (repo_root / rel_path).resolve()
-            try:
-                full_path.relative_to(repo_root)
-            except ValueError:
-                continue
-            if not full_path.is_file() or full_path.stat().st_size > 256_000:
-                continue
-            try:
-                text = full_path.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
+        texts = index.get("_texts", {}) if isinstance(index, dict) else {}
+        if not isinstance(texts, dict):
+            return hints
+        for rel_path, raw_text in sorted(texts.items()):
+            text = str(raw_text)
             lowered = text.lower()
             path_lower = rel_path.lower()
 
@@ -244,6 +232,9 @@ class CodeRunner:
             return self._error("symbol_search requires params.query")
         index = self._load_index(root)
         matches = self.searcher.search(index=index, query=query, limit=int(params.get("limit", 10) or 10))
+        texts = index.get("_texts", {}) if isinstance(index.get("_texts", {}), dict) else {}
+        fingerprint = index.get("_fingerprint", {}) if isinstance(index.get("_fingerprint", {}), dict) else {}
+        file_stats = fingerprint.get("files", {}) if isinstance(fingerprint.get("files", {}), dict) else {}
         observations: list[dict] = []
         for match in matches:
             observations.append(
@@ -272,6 +263,8 @@ class CodeRunner:
                 rel_path=str(match.get("path", "")),
                 line=int(match.get("line", 1)),
                 context=3,
+                source_text=texts.get(str(match.get("path", ""))),
+                source_fingerprint=file_stats.get(str(match.get("path", ""))),
             )
             if snippet:
                 observations.append(

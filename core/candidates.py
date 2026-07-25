@@ -36,10 +36,10 @@ class CandidateQueue:
     def _request_surface(step: dict[str, Any], default_target: str) -> tuple[str, str | None]:
         params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
         surface = str(params.get("url") or params.get("path") or step.get("target") or default_target)
-        parameter = None
+        parameter = str(params.get("param")) if params.get("param") is not None else None
         for key in ("params", "data", "json"):
             mapping = params.get(key)
-            if isinstance(mapping, dict) and mapping:
+            if parameter is None and isinstance(mapping, dict) and mapping:
                 parameter = str(next(iter(mapping.keys())))
                 break
         return surface, parameter
@@ -49,6 +49,8 @@ class CandidateQueue:
         lowered = text.lower()
         if "xss" in lowered or "reflection" in lowered:
             return "XSS"
+        if "nosql" in lowered or "mongo" in lowered:
+            return "NoSQLi"
         if "sqli" in lowered or "sql" in lowered:
             return "SQLi"
         if "lfi" in lowered or "file_read" in lowered or "/etc/passwd" in lowered:
@@ -70,7 +72,7 @@ class CandidateQueue:
     @staticmethod
     def _score_signal(obs_type: str, value: str, confidence: float, tool: str, stdout: str) -> float:
         score = confidence * 0.7
-        if obs_type == "vuln":
+        if obs_type in {"vuln", "diff_finding", "oob_finding"}:
             score += 0.25
         if obs_type in {"reflection", "exposure", "api_finding", "risky_symbol"}:
             score += 0.12
@@ -114,12 +116,19 @@ class CandidateQueue:
                     "auth_signal",
                     "form",
                     "parameter",
+                    "diff_finding",
+                    "oob_finding",
                 }:
                     continue
                 confidence = float(obs.get("confidence", 0.5) or 0.5)
                 candidate_surface = surface
                 candidate_parameter = parameter
-                if obs_type == "candidate_signal" and ":" in value:
+                if obs_type in {"diff_finding", "oob_finding"}:
+                    # Deterministic runners already emit the canonical vulnerability class;
+                    # do not send it through fuzzy text classification (e.g. NoSQLi contains
+                    # the SQL substring but is a distinct class).
+                    vuln_class = value
+                elif obs_type == "candidate_signal" and ":" in value:
                     prefix, rest = value.split(":", 1)
                     vuln_class = cls._class_from_text(prefix)
                     candidate_surface = rest or surface
@@ -159,7 +168,11 @@ class CandidateQueue:
                         summary=f"{vuln_class} candidate from {tool}: {value[:160] or obs_type}",
                         score=score,
                         evidence_ids=[evidence_id],
-                        missing=["runtime reproduction", "baseline/test diff"] if tool in {"repo_index", "symbol_search"} else [],
+                        missing=(
+                            ["runtime reproduction", "baseline/test diff"]
+                            if tool in {"repo_index", "symbol_search"}
+                            else (["impact confirmation"] if obs_type == "diff_finding" and str(obs.get("status", "")) != "confirmed" else [])
+                        ),
                     )
                     continue
                 existing.score = max(existing.score, score)

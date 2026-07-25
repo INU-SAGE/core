@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.planner import AdaptivePlannerSelfCorrection
 
 
@@ -14,10 +15,10 @@ def _steps(next_steps):
     return [s for s in next_steps if s.get("tool") == "dom_xss_probe"]
 
 
-def _run(profile):
+def _run(profile, *, instruction="find xss issues", observations=None):
     planner = AdaptivePlannerSelfCorrection()
     step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}}
-    observations = [{"type": "endpoint", "value": "http://example.com/search?q=hi", "confidence": 0.8}]
+    observations = observations or [{"type": "endpoint", "value": "http://example.com/search?q=hi", "confidence": 0.8}]
     return planner.self_correct(
         step=step,
         result={"exit_code": 0},
@@ -26,7 +27,7 @@ def _run(profile):
         completed_tools=set(),
         pending_tools=set(),
         scan_mode="balanced",
-        instruction="find issues",
+        instruction=instruction,
         force=True,
     )
 
@@ -35,9 +36,8 @@ def test_generates_dom_xss_probe_in_exploit_with_browser(browser_enabled):
     probes = _steps(_run("exploit"))
     assert probes
     params = [p["params"].get("param") for p in probes]
-    # A URL-mode probe on the reflected 'q' param and a form-mode probe (no param) on the root.
     assert "q" in params
-    assert any(p.get("param") is None for p in [pr["params"] for pr in probes])
+    assert all(p.get("param") is not None for p in [pr["params"] for pr in probes])
 
 
 def test_no_dom_xss_probe_without_browser(monkeypatch):
@@ -47,3 +47,133 @@ def test_no_dom_xss_probe_without_browser(monkeypatch):
 
 def test_no_dom_xss_probe_in_normal_profile(browser_enabled):
     assert _steps(_run("normal")) == []
+
+
+def test_no_dom_xss_probe_for_unrelated_query_endpoint(browser_enabled):
+    assert _steps(_run("exploit", instruction="find issues")) == []
+
+
+def test_generates_dom_xss_probe_for_unprotected_html_reflection(browser_enabled):
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/search?q=hi", "confidence": 0.8},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+        {"type": "reflection", "value": "hi", "confidence": 0.85},
+    ]
+    assert _steps(_run("exploit", instruction="find issues", observations=observations))
+
+
+def test_strong_csp_suppresses_reflection_only_browser_probe(browser_enabled):
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/search?q=hi", "confidence": 0.8},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+        {"type": "reflection", "value": "hi", "confidence": 0.85},
+        {"type": "security_control", "value": "csp_strong", "confidence": 0.9},
+    ]
+    assert _steps(_run("exploit", instruction="find issues", observations=observations)) == []
+
+
+def test_form_signal_schedules_interaction_probe_without_query(browser_enabled):
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/app", "confidence": 0.8},
+        {"type": "form", "value": '{"action":"http://example.com/app","fields":["q"]}', "confidence": 0.85},
+    ]
+    probes = _steps(_run("exploit", instruction="find issues", observations=observations))
+    assert len(probes) == 1
+    assert probes[0]["params"].get("param") is None
+    assert probes[0]["params"]["actions"][0] == {
+        "action": "fill",
+        "selector": '[name="q"]',
+        "value": "{{payload}}",
+    }
+
+
+def test_sast_dom_sink_schedules_dynamic_browser_confirmation(browser_enabled):
+    class _KG:
+        def summary(self):
+            return {
+                "top_findings": [
+                    {
+                        "type": "source_hint",
+                        "value": "sink:dom_xss:innerHTML:static/app.js:12",
+                        "confidence": 0.68,
+                    }
+                ]
+            }
+
+    planner = AdaptivePlannerSelfCorrection()
+    planner._llm_usable = False
+    steps = planner.self_correct(
+        step={"tool": "http_request", "target": "http://example.com/", "params": {"url": "http://example.com/"}},
+        result={"exit_code": 0},
+        observations=[{"type": "endpoint", "value": "http://example.com/", "confidence": 0.8}],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="find issues",
+        force=True,
+        kg=_KG(),
+    )
+    probes = _steps(steps)
+    assert probes
+    assert "SAST sink" in probes[0]["planner_rationale"]
+
+
+def test_confirmed_xss_chains_to_auto_discovered_report_form(monkeypatch):
+    monkeypatch.setenv("SAGE_BROWSER_ENABLED", "1")
+
+    class _KG:
+        def summary(self):
+            return {
+                "top_findings": [
+                    {
+                        "type": "form",
+                        "value": '{"action":"http://example.com/report","method":"POST","fields":["url"],"source_url":"http://example.com/report"}',
+                        "confidence": 0.85,
+                    }
+                ]
+            }
+
+    planner = AdaptivePlannerSelfCorrection()
+    planner._llm_usable = False
+    steps = planner.self_correct(
+        step={
+            "tool": "dom_xss_probe",
+            "target": "http://example.com/vuln?q=x",
+            "params": {"url": "http://example.com/vuln?q=x", "param": "q"},
+        },
+        result={"exit_code": 0},
+        observations=[
+            {
+                "type": "diff_finding",
+                "value": "ReflectedXSS",
+                "status": "confirmed",
+                "confidence": 0.95,
+            }
+        ],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="find xss",
+        force=True,
+        kg=_KG(),
+    )
+    chains = [step for step in steps if step.get("tool") == "xss_exfil_probe"]
+    assert len(chains) == 1
+    assert chains[0]["params"]["report_url"] == "http://example.com/report"
+    assert chains[0]["params"]["report_param"] == "url"
+
+
+def test_dom_probe_signature_ignores_payload_value():
+    first = {
+        "tool": "dom_xss_probe",
+        "target": "http://example.com/search?q=one",
+        "params": {"url": "http://example.com/search?q=one", "param": "q"},
+    }
+    second = {
+        "tool": "dom_xss_probe",
+        "target": "http://example.com/search?q=two",
+        "params": {"url": "http://example.com/search?q=two", "param": "q"},
+    }
+    assert SAGECoreOrchestrator._step_signature(first) == SAGECoreOrchestrator._step_signature(second)

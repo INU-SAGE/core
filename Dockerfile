@@ -15,7 +15,8 @@ RUN python -m pip install --no-cache-dir --upgrade pip setuptools>=68 wheel buil
 
 COPY . /app
 
-RUN python -m pip install --no-cache-dir --no-build-isolation -e .
+RUN python -m pip install --no-cache-dir --no-build-isolation ".[browser]" \
+    && python -m playwright install --with-deps chromium
 
 VOLUME ["/app/artifacts"]
 

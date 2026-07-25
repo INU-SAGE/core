@@ -66,6 +66,32 @@ def test_candidate_queue_promotes_deterministic_surface_signals():
     assert "http://example.com/rest/user/login" in surfaces
 
 
+def test_candidate_queue_includes_exact_deterministic_finding_class_and_parameter():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={
+            "tool": "nosqli_probe",
+            "target": "http://example.com",
+            "params": {"url": "http://example.com/users", "param": "name", "location": "query"},
+        },
+        result={"runner": "builtin", "exit_code": 0, "stdout": "operator oracle hit", "stderr": ""},
+        observations=[
+            {
+                "type": "diff_finding",
+                "value": "NoSQLi",
+                "status": "confirmed",
+                "confidence": 0.9,
+            }
+        ],
+    )
+
+    candidate = CandidateQueue.from_evidence("http://example.com", evidence).candidates[0]
+    assert candidate.vuln_class == "NoSQLi"
+    assert candidate.surface == "http://example.com/users"
+    assert candidate.parameter == "name"
+    assert candidate.missing == []
+
+
 def test_candidate_crs_budget_reads_overrides(monkeypatch):
     monkeypatch.setenv("SAGE_MAX_CANDIDATES", "9")
     monkeypatch.setenv("SAGE_MAX_LLM_CALLS", "2")

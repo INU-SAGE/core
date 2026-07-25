@@ -13,6 +13,44 @@ import json
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
+from sage.core.sql_payloads import generate_boolean_pairs
+
+
+_FOCUSED_VULN_TAGS = {"sqli", "xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig", "idor"}
+
+
+def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
+    """Return whether an active probe family fits the requested class and input shape.
+
+    Explicit operator intent wins. For broad scans, parameter names provide a conservative
+    routing hint so URL callbacks do not receive Mongo operators and numeric IDs do not
+    receive every expensive probe family.
+    """
+    tool = str(tool or "")
+    lowered = str(param or "").lower()
+    focused = tags & _FOCUSED_VULN_TAGS
+    tool_tags = {
+        "differential_probe": {"sqli"},
+        "oob_probe": {"ssrf", "xxe", "rce"},
+        "misconfig_probe": {"misconfig"},
+        "ssti_probe": {"ssti"},
+        "nosqli_probe": {"nosqli"},
+    }.get(tool, set())
+    if focused:
+        return bool(focused & tool_tags)
+
+    if tool == "differential_probe":
+        return True
+    if tool == "oob_probe":
+        return any(token in lowered for token in ("url", "uri", "host", "domain", "ip", "callback", "webhook", "xml", "file", "cmd", "command", "ping"))
+    if tool == "misconfig_probe":
+        return any(token in lowered for token in ("url", "uri", "next", "redirect", "return", "callback", "host", "origin", "header"))
+    if tool == "ssti_probe":
+        return any(token in lowered for token in ("name", "template", "view", "render", "content", "message", "title"))
+    if tool == "nosqli_probe":
+        return any(token in lowered for token in ("user", "name", "filter", "query", "where", "search", "email", "account"))
+    return True
+
 
 def field_names(form: dict[str, Any]) -> list[str]:
     return [str(field) for field in form.get("fields", []) if isinstance(field, str) and str(field).strip()]
@@ -124,29 +162,45 @@ def query_payload_variants(
     return form_payload_variants(pseudo_form, tags=tags, instruction=instruction)
 
 
+def browser_actions_for_form(form: dict[str, Any]) -> list[dict[str, str]]:
+    """Build a structured payload+submit sequence for a discovered text-like form field."""
+    fields = field_names(form)
+    if not fields:
+        return []
+    preferred = [
+        field
+        for field in fields
+        if any(token in field.lower() for token in ("q", "query", "search", "keyword", "name", "title", "message", "comment"))
+    ]
+    safe_fallback = [
+        field
+        for field in fields
+        if not any(token in field.lower() for token in ("pass", "token", "csrf", "secret", "file"))
+    ]
+    field = (preferred or safe_fallback or fields)[0]
+    escaped = field.replace("\\", "\\\\").replace('"', '\\"')
+    selector = f'[name="{escaped}"]'
+    return [
+        {"action": "fill", "selector": selector, "value": "{{payload}}"},
+        {"action": "press", "selector": selector, "key": "Enter"},
+    ]
+
+
 # Unique benign token used to detect input reflection in differential probes.
 DIFF_MARKER = "SAGE_DIFF_MARK7"
 
 
-def differential_probe_params(endpoint: str) -> dict[str, Any] | None:
-    """Build ``differential_probe`` step params for the first query parameter of ``endpoint``.
-
-    Produces a baseline value plus crafted payloads (SQLi quote/tautology, reflection marker)
-    and a boolean oracle pair, so the diff engine can score access-control, SQLi, boolean
-    injection and reflection differences. Returns ``None`` if the endpoint has no query
-    parameters to target.
-    """
-    parsed = urlparse(endpoint)
-    params = parse_qsl(parsed.query, keep_blank_values=True)
-    if not params:
-        return None
-    name, value = params[0]
-    base_value = value or "1"
+def differential_probe_params_at(
+    url: str, param: str, location: str, baseline_value: str, method: str = "GET"
+) -> dict[str, Any]:
+    """Build ``differential_probe`` params for a specific injection point (any param, in the
+    query or a POST/JSON body)."""
+    base_value = baseline_value or "1"
     return {
-        "method": "GET",
-        "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}",
-        "param": name,
-        "location": "query",
+        "method": method,
+        "url": url,
+        "param": param,
+        "location": location,
         "baseline_value": base_value,
         "payloads": [
             f"{base_value}'",
@@ -155,5 +209,73 @@ def differential_probe_params(endpoint: str) -> dict[str, Any] | None:
             DIFF_MARKER,
         ],
         "boolean": {"true": f"{base_value} AND 1=1", "false": f"{base_value} AND 1=2"},
+        "boolean_variants": [
+            pair for pair in generate_boolean_pairs(base_value, limit=6) if pair.get("mode") == "paired"
+        ][:5],
+        "adaptive_sql": True,
+        "max_sql_variants": 6,
         "marker": DIFF_MARKER,
     }
+
+
+def differential_probe_params(endpoint: str) -> dict[str, Any] | None:
+    """Build ``differential_probe`` step params for the first query parameter of ``endpoint``
+    (convenience wrapper). Returns ``None`` if the endpoint has no query parameters."""
+    parsed = urlparse(endpoint)
+    params = parse_qsl(parsed.query, keep_blank_values=True)
+    if not params:
+        return None
+    name, value = params[0]
+    return differential_probe_params_at(
+        f"{parsed.scheme}://{parsed.netloc}{parsed.path}", name, "query", value or "1"
+    )
+
+
+def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *, max_points: int = 10) -> list[dict[str, Any]]:
+    """Enumerate injectable input points from discovered endpoints and forms.
+
+    Returns ``{url, param, location, method, baseline_value}`` for *every* query parameter of
+    each endpoint plus *every* field of each discovered form (POST bodies use ``location=data``,
+    JSON forms use ``location=json``). This is the recall multiplier: the deterministic probers
+    target all these points, not just the first query parameter of one endpoint.
+    """
+    points: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add(url: str, param: str, location: str, method: str, baseline: str) -> None:
+        param = str(param or "").strip()
+        if not param or not url:
+            return
+        key = (url, param, location)
+        if key in seen:
+            return
+        seen.add(key)
+        points.append({"url": url, "param": param, "location": location, "method": method, "baseline_value": baseline or "1"})
+
+    for endpoint in endpoints:
+        parsed = urlparse(endpoint)
+        if not parsed.query:
+            continue
+        for name, value in parse_qsl(parsed.query, keep_blank_values=True):
+            # Keep the complete endpoint here. The runner replaces only the field under
+            # test, preserving companion inputs (for example a required submit button or
+            # category selector) that may be necessary for the server-side branch to run.
+            add(endpoint, name, "query", "GET", value or baseline_value_for_field(name))
+
+    for observation in observations:
+        if str(observation.get("type", "")) != "form":
+            continue
+        try:
+            form = json.loads(str(observation.get("value", "") or "{}"))
+        except Exception:
+            continue
+        action = str(form.get("action", "") or "")
+        method = str(form.get("method", "GET")).upper()
+        enctype = str(form.get("enctype", "") or "").lower()
+        location = "json" if "json" in enctype else ("data" if method != "GET" else "query")
+        fields = [field for field in (form.get("fields", []) or []) if isinstance(field, str) and field.strip()]
+        for field in fields:
+            if isinstance(field, str) and field.strip():
+                add(action, field, location, method, baseline_value_for_field(field))
+
+    return points[:max_points]

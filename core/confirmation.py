@@ -71,6 +71,8 @@ _SEVERITY_BY_CLASS = {
     "SQLi": "high",
     "SSRF": "high",
     "XXE": "high",
+    "SSTI": "high",
+    "NoSQLi": "high",
     "CRLFInjection": "high",
     "IDOR": "high",
     "BrokenAccessControl": "high",
@@ -389,7 +391,7 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
     misconfig = [
         v
         for v in idx.values("vuln")
-        if v.startswith("missing_security_header:") or v.startswith("cookie_missing_")
+        if v.startswith("missing_security_header:") or v.startswith("cookie_missing_") or v.startswith("csp_weak:")
     ]
     if misconfig:
         add(

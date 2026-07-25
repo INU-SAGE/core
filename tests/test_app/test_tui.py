@@ -17,6 +17,7 @@ from sage.app.tui import _effective_runtime_artifacts
 from sage.app.tui import _live_summary_title
 from sage.app.tui import _merge_artifacts
 from sage.app.tui import _finding_lines
+from sage.app.tui import _get_chat_client
 from sage.app.tui import _load_artifacts
 from sage.app.tui import _looks_like_mcp_target
 from sage.app.tui import _normalize_context_target
@@ -559,6 +560,7 @@ def test_run_scan_with_context_repo_runs_both_targets(monkeypatch, tmp_path: Pat
 
     assert len(captured) == 2
     assert captured[0]["target"] == str(repo.resolve())
+    assert captured[0]["verification_enabled"] is False
     assert captured[1]["target"] == "http://example.com"
     assert "Use any local context already collected" in captured[1]["instruction"]
 
@@ -615,6 +617,49 @@ def test_run_scan_with_context_repo_still_runs_when_instruction_is_empty(monkeyp
     assert len(captured) == 2
     assert captured[0]["target"] == str(repo.resolve())
     assert captured[1]["target"] == "http://example.com"
+
+
+def test_run_scan_reuses_orchestrator_verification(monkeypatch, tmp_path: Path):
+    judge_calls = []
+
+    class _FakeOrchestrator:
+        def __init__(self, profile="safe"):
+            self.evidence = EvidenceStore()
+            self.kg = KnowledgeGraph()
+
+        @staticmethod
+        def _sync_latest_dir(**kwargs):
+            return None
+
+        def run(self, **kwargs):
+            return {
+                "report_md": "# report",
+                "report_html": "<html></html>",
+                "output_dir": str(tmp_path),
+                "target_root": str(tmp_path),
+                "report_md_path": str(tmp_path / "report.md"),
+                "report_html_path": str(tmp_path / "report.html"),
+                "runlog_path": str(tmp_path / "runlog.json"),
+                "snapshot_path": str(tmp_path / "snapshot.json"),
+                "verification": {"verdict": "pass", "final_score": 88, "reason": "cached"},
+            }
+
+    class _FakeJudge:
+        def evaluate(self, **kwargs):
+            judge_calls.append(kwargs)
+            raise AssertionError("verification should be reused")
+
+        @staticmethod
+        def write_outputs_to_dir(**kwargs):
+            assert kwargs["result"]["final_score"] == 88
+            return {"json": "", "markdown": ""}
+
+    monkeypatch.setattr("sage.app.tui.SAGECoreOrchestrator", _FakeOrchestrator)
+    monkeypatch.setattr("sage.app.tui.VerificationJudge", _FakeJudge)
+
+    _run_scan("http://example.com", target_kind="web", instruction="scan")
+
+    assert judge_calls == []
 
 
 def test_profile_for_scan_uses_exploit_for_repo_with_instruction():
@@ -674,6 +719,41 @@ def test_chat_lines_preserve_hangul_within_display_width():
 
     assert lines
     assert all(_display_width(_truncate_display_width(line, 14)) <= 14 for line in lines)
+
+
+def test_get_chat_client_reuses_client_within_tui_state(monkeypatch):
+    calls = []
+
+    def _fake_from_env(prefix: str):
+        client = object()
+        calls.append((prefix, client))
+        return client
+
+    monkeypatch.setattr("sage.app.tui.LLMClient.from_env", _fake_from_env)
+    state = {"chat_client": None}
+
+    first = _get_chat_client(state)
+    second = _get_chat_client(state)
+
+    assert first is second
+    assert calls == [("SAGE_CHAT_LLM", first)]
+
+
+def test_get_chat_client_isolated_between_tui_states(monkeypatch):
+    created = []
+
+    def _fake_from_env(prefix: str):
+        client = object()
+        created.append(client)
+        return client
+
+    monkeypatch.setattr("sage.app.tui.LLMClient.from_env", _fake_from_env)
+
+    first = _get_chat_client({})
+    second = _get_chat_client({})
+
+    assert first is not second
+    assert created == [first, second]
 
 
 def test_verification_lines_prefer_verification_over_runlog_summary():

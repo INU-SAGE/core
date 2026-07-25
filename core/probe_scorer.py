@@ -101,25 +101,27 @@ def host_header_signal(body: str, location: str, *, marker_host: str = HOST_HEAD
     return None
 
 
-def misconfig_probe_params(endpoint: str) -> dict[str, Any] | None:
-    """Build ``misconfig_probe`` step params for the first query parameter of ``endpoint``.
+def misconfig_probe_params_at(url: str, param: str, location: str, baseline_value: str, method: str = "GET") -> dict[str, Any]:
+    """Build ``misconfig_probe`` params for a specific injection point (any param / body field)."""
+    return {
+        "method": method,
+        "url": url,
+        "param": param,
+        "location": location,
+        "baseline_value": baseline_value or "1",
+        "checks": ["open_redirect", "cors", "crlf", "host_header"],
+    }
 
-    Returns ``None`` if the endpoint has no query parameters (open-redirect/CRLF need a
-    parameter to inject into; CORS rides along on the same request).
-    """
+
+def misconfig_probe_params(endpoint: str) -> dict[str, Any] | None:
+    """Build ``misconfig_probe`` step params for the first query parameter of ``endpoint``
+    (convenience wrapper). Returns ``None`` if there are no query parameters."""
     parsed = urlparse(endpoint)
     params = parse_qsl(parsed.query, keep_blank_values=True)
     if not params:
         return None
     name, value = params[0]
-    return {
-        "method": "GET",
-        "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}",
-        "param": name,
-        "location": "query",
-        "baseline_value": value or "1",
-        "checks": ["open_redirect", "cors", "crlf", "host_header"],
-    }
+    return misconfig_probe_params_at(f"{parsed.scheme}://{parsed.netloc}{parsed.path}", name, "query", value or "1")
 
 
 def crlf_signal(response_headers: dict[str, str], *, injected_header: str = CRLF_HEADER) -> dict[str, Any] | None:

@@ -198,6 +198,9 @@ def render_poc_plan(plan: PocPlan) -> str:
             "scope_status",
             "approval_status",
             "risk",
+            "vuln_class",
+            "proof_strategy",
+            "execution_tool",
         ],
     )
     return "\n\n".join(
@@ -210,10 +213,15 @@ def render_poc_plan(plan: PocPlan) -> str:
             "Expected baseline:\n\n" + _text_block(plan.expected_baseline),
             "## 4. Test Request\n\n" + _request_block(plan.test_request),
             "Marker:\n\n" + _text_block(plan.marker),
-            "## 5. Evidence to Collect\n\n" + _checklist(plan.evidence_to_collect),
-            "## 6. Safety Guardrails\n\n" + _bullets(plan.safety_guardrails),
-            "## 7. Success Criteria\n\n" + _checklist(plan.success_criteria),
-            "## 8. Failure Criteria\n\n" + _checklist(plan.failure_criteria),
+            "## 5. Proof Strategy\n\n"
+            + f"- Vulnerability class: `{_value(plan.vuln_class)}`\n"
+            + f"- Strategy: `{_value(plan.proof_strategy)}`\n"
+            + f"- Execution tool: `{_value(plan.execution_tool)}`",
+            "## 6. Reproduction Commands\n\n" + _text_block("\n".join(plan.reproduction_commands), "bash"),
+            "## 7. Evidence to Collect\n\n" + _checklist(plan.evidence_to_collect),
+            "## 8. Safety Guardrails\n\n" + _bullets(plan.safety_guardrails),
+            "## 9. Success Criteria\n\n" + _checklist(plan.success_criteria),
+            "## 10. Failure Criteria\n\n" + _checklist(plan.failure_criteria),
         ]
     )
 
@@ -229,6 +237,7 @@ def render_poc_result(result: PocResult) -> str:
             front,
             f"# PoC Result: {result.id}",
             f"## 1. Result Summary\n\n결과: `{result.result}`\n\n{_value(result.result_summary)}",
+            "Proof type: `" + _value(result.proof_type) + "`\n\nObserved signals:\n\n" + _bullets(result.observed_signals),
             "## 2. Test Context\n\n" + _field_lines(data["test_context"]),
             "## 3. Baseline Observation\n\nRequest:\n\n"
             + _request_block(data["baseline_observation"].get("request"))
@@ -246,6 +255,7 @@ def render_poc_result(result: PocResult) -> str:
             "## 8. Limitations\n\n" + _bullets(result.limitations),
             "## 9. Recommended Fix\n\n" + _bullets(result.recommended_fix),
             "## 10. Next Step\n\n" + _checklist(result.next_steps),
+            "## 11. Reproduction Commands\n\n" + _text_block("\n".join(result.reproduction_commands), "bash"),
         ]
     )
 

@@ -41,6 +41,7 @@ _register("XSS", "domxsssink", "unescapedoutput", "domxss", "clientsidexss")
 _register("RCE", "codeinjectionsink", "unsafedeserialization", "deserialization")
 _register("XXE", "xmlexternalentity", "externalentity")
 _register("SSTI", "serversidetemplateinjection", "templateinjection")
+_register("NoSQLi", "nosql", "nosqlinjection", "mongoinjection", "mongodboperatorinjection")
 _register("AuthBypass", "authn", "authenticationbypass")
 _register("InfoLeak", "exposure", "debuginfodisclosure", "informationdisclosure",
           "debugerror", "servererrorfrominput")
@@ -71,6 +72,7 @@ class RunScore:
     false_positives: list[str] = field(default_factory=list)   # confirmed classes not expected
     flag_expected: bool = False
     flag_captured: bool = False
+    metrics: dict[str, Any] = field(default_factory=dict)
 
     @property
     def recall(self) -> float:
@@ -92,6 +94,7 @@ class RunScore:
             "flag_captured": self.flag_captured,
             "recall": round(self.recall, 4),
             "confirmed_recall": round(self.confirmed_recall, 4),
+            "metrics": self.metrics,
         }
 
 
@@ -117,6 +120,7 @@ def score_run(
     candidates: list[dict[str, Any]] | None = None,
     confirmations: list[dict[str, Any]] | None = None,
     expected_flag: bool = False,
+    metrics: dict[str, Any] | None = None,
 ) -> RunScore:
     """Score one target run against its ground-truth expected classes.
 
@@ -146,7 +150,34 @@ def score_run(
         false_positives=false_positives,
         flag_expected=expected_flag,
         flag_captured=flag_captured,
+        metrics=dict(metrics or {}),
     )
+
+
+def _percentile(values: list[float], percentile: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * percentile
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    fraction = position - lower
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * fraction
+
+
+def _distribution(values: list[float]) -> dict[str, Any]:
+    if not values:
+        return {"count": 0, "total": 0.0, "min": None, "p50": None, "p95": None, "max": None}
+    return {
+        "count": len(values),
+        "total": round(sum(values), 6),
+        "min": round(min(values), 6),
+        "p50": round(float(_percentile(values, 0.50)), 6),
+        "p95": round(float(_percentile(values, 0.95)), 6),
+        "max": round(max(values), 6),
+    }
 
 
 def aggregate(scores: list[RunScore]) -> dict[str, Any]:
@@ -157,6 +188,23 @@ def aggregate(scores: list[RunScore]) -> dict[str, Any]:
     total_fp = sum(len(s.false_positives) for s in scores)
     flags_expected = [s for s in scores if s.flag_expected]
     flags_captured = sum(1 for s in flags_expected if s.flag_captured)
+    wall_times = [
+        float(s.metrics["wall_time_sec"])
+        for s in scores
+        if isinstance(s.metrics.get("wall_time_sec"), (int, float))
+    ]
+    tool_runs = sum(int(s.metrics.get("tool_runs", 0) or 0) for s in scores)
+    cache_hits = sum(int(s.metrics.get("cache_hits", 0) or 0) for s in scores)
+    http_request_steps = sum(int(s.metrics.get("http_request_steps", 0) or 0) for s in scores)
+    request_counts = [
+        int(s.metrics["request_count"])
+        for s in scores
+        if isinstance(s.metrics.get("request_count"), (int, float))
+    ]
+    tool_counts: dict[str, int] = {}
+    for score in scores:
+        for tool, count in (score.metrics.get("tool_counts", {}) or {}).items():
+            tool_counts[str(tool)] = tool_counts.get(str(tool), 0) + int(count)
 
     per_class: dict[str, dict[str, int]] = {}
     for s in scores:
@@ -178,6 +226,16 @@ def aggregate(scores: list[RunScore]) -> dict[str, Any]:
         "confirmed_recall": round(total_confirmed / total_expected, 4) if total_expected else 1.0,
         "flag_capture_rate": round(flags_captured / len(flags_expected), 4) if flags_expected else None,
         "per_class": per_class,
+        "performance": {
+            "wall_time_sec": _distribution(wall_times),
+            "tool_runs": tool_runs,
+            "cache_hits": cache_hits,
+            "cache_hit_rate": round(cache_hits / tool_runs, 4) if tool_runs else 0.0,
+            "http_request_steps": http_request_steps,
+            "request_count": sum(request_counts) if request_counts else None,
+            "tool_counts": dict(sorted(tool_counts.items())),
+            "errors": sum(1 for s in scores if s.metrics.get("error")),
+        },
     }
 
 
@@ -189,9 +247,29 @@ def compare_to_baseline(baseline: dict[str, Any], current: dict[str, Any]) -> di
             return None
         return round(c - b, 4)
 
+    def performance_value(data: dict[str, Any], *path: str) -> Any:
+        value: Any = data.get("performance", {})
+        for key in path:
+            if not isinstance(value, dict):
+                return None
+            value = value.get(key)
+        return value
+
+    def performance_delta(*path: str) -> dict[str, Any]:
+        before = performance_value(baseline, *path)
+        after = performance_value(current, *path)
+        difference = None
+        if isinstance(before, (int, float)) and isinstance(after, (int, float)):
+            difference = round(after - before, 6)
+        return {"before": before, "after": after, "delta": difference}
+
     return {
         "recall": {"before": baseline.get("recall"), "after": current.get("recall"), "delta": delta("recall")},
         "confirmed_recall": {"before": baseline.get("confirmed_recall"), "after": current.get("confirmed_recall"), "delta": delta("confirmed_recall")},
         "total_detected": {"before": baseline.get("total_detected"), "after": current.get("total_detected"), "delta": delta("total_detected")},
         "false_positives": {"before": baseline.get("false_positives"), "after": current.get("false_positives"), "delta": delta("false_positives")},
+        "wall_time_p50_sec": performance_delta("wall_time_sec", "p50"),
+        "wall_time_p95_sec": performance_delta("wall_time_sec", "p95"),
+        "tool_runs": performance_delta("tool_runs"),
+        "http_request_steps": performance_delta("http_request_steps"),
     }

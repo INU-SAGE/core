@@ -1,0 +1,99 @@
+name: external-benchmark
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  edge-https-traffic-controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -e ".[dev,browser]"
+      - run: python -m playwright install --with-deps chromium
+      - name: Run HTTPS CDN/WAF and strict-egress benchmark
+        run: >-
+          python -m sage.evalkit.run_eval
+          --edge-suite
+          --cache-mode cold
+          --save-baseline artifacts/edge-https-waf.json
+
+  juice-shop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -e ".[dev,browser]"
+      - run: python -m playwright install --with-deps chromium
+      - name: Start OWASP Juice Shop locally
+        run: docker run -d --name sage-juice-shop -p 127.0.0.1:3000:3000 bkimminich/juice-shop
+      - name: Wait for health
+        run: |
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:3000/ >/dev/null && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Run app-separated external benchmark
+        run: >-
+          python -m sage.evalkit.run_eval
+          --external-suite
+          --external-targets evalkit/external_targets.yaml
+          --require-available
+          --external-min-confirmed-recall 1.0
+          --cache-mode cold
+          --json
+
+  dvwa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -e ".[dev,browser]"
+      - run: python -m playwright install --with-deps chromium
+      - name: Start DVWA locally
+        run: |
+          git clone --depth 1 https://github.com/digininja/DVWA.git /tmp/sage-dvwa
+          docker compose -f /tmp/sage-dvwa/compose.yml up -d
+      - name: Initialize DVWA database
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl -fsS -c /tmp/dvwa-cookie.txt -b /tmp/dvwa-cookie.txt \
+              http://127.0.0.1:4280/setup.php > /tmp/dvwa-setup.html; then
+              break
+            fi
+            sleep 2
+          done
+          TOKEN=$(sed -n "s/.*name='user_token' value='\([^']*\)'.*/\1/p" /tmp/dvwa-setup.html | head -1)
+          test -n "$TOKEN"
+          curl -fsS -c /tmp/dvwa-cookie.txt -b /tmp/dvwa-cookie.txt \
+            --data-urlencode "user_token=$TOKEN" \
+            --data-urlencode "create_db=Create / Reset Database" \
+            http://127.0.0.1:4280/setup.php >/dev/null
+          curl -fsS http://127.0.0.1:4280/login.php >/dev/null
+      - name: Run DVWA SQLi and XSS benchmarks
+        run: >-
+          python -m sage.evalkit.run_eval
+          --external-suite
+          --external-targets evalkit/external_targets.yaml
+          --require-available
+          --external-min-confirmed-recall 1.0
+          --cache-mode cold
+          --json

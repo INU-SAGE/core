@@ -68,6 +68,70 @@ def _make_spa_search_server():
     return server, f"http://{host}:{port}"
 
 
+_CUSTOM_WIDGET_PAGE = (
+    b"<html><body><div id=editor contenteditable=true></div><button id=render>Render</button><div id=out></div>"
+    b'<script>document.getElementById("render").onclick=function(){'
+    b'document.getElementById("out").innerHTML=document.getElementById("editor").innerText;};</script>'
+    b"</body></html>"
+)
+
+
+def _make_custom_widget_server():
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(_CUSTOM_WIDGET_PAGE)))
+            self.end_headers()
+            self.wfile.write(_CUSTOM_WIDGET_PAGE)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}"
+
+
+def _make_stored_xss_server():
+    stored = {"comment": ""}
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if urlparse(self.path).path == "/comments":
+                body = f"<html><body><div id=comments>{stored['comment']}</div></body></html>".encode()
+            else:
+                body = (
+                    b"<html><body><form method=post action=/save>"
+                    b"<textarea id=comment name=comment></textarea><button id=save>Save</button>"
+                    b"</form></body></html>"
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            body = self.rfile.read(length).decode()
+            stored["comment"] = (parse_qs(body).get("comment") or [""])[0]
+            self.send_response(302)
+            self.send_header("Location", "/comments")
+            self.end_headers()
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}"
+
+
 def _tool():
     return {"runners": {"builtin_browser": {"kind": "dom_xss_probe"}}}
 
@@ -83,6 +147,41 @@ def test_dom_xss_probe_confirms_reflected_xss():
         result = BrowserRunner().run({"tool": "dom_xss_probe", "target": url, "params": {"url": url, "param": "q"}}, _tool())
         assert result["exit_code"] == 0
         assert ("ReflectedXSS", "confirmed") in _findings(result)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_dom_xss_probe_captures_submission_evidence(tmp_path):
+    server, base = _make_server(escape=False)
+    try:
+        url = f"{base}/search?q=hello"
+        screenshot = tmp_path / "browser_execution.png"
+        marker = "SAGE_XSS_SUBMISSION_SAFE"
+        payload = f'<svg onload="console.log(\'{marker}\');window.__SAGE_XSS=\'{marker}\'">'
+
+        result = BrowserRunner().run(
+            {
+                "tool": "dom_xss_probe",
+                "target": url,
+                "params": {
+                    "url": url,
+                    "param": "q",
+                    "marker": marker,
+                    "payloads": [payload],
+                    "include_default_payloads": False,
+                    "interaction_fallback": False,
+                    "screenshot_path": str(screenshot),
+                },
+            },
+            _tool(),
+        )
+
+        assert ("ReflectedXSS", "confirmed") in _findings(result)
+        assert screenshot.is_file()
+        assert result["poc_evidence"]["marker"] == marker
+        assert marker in result["poc_evidence"]["console"]
+        assert marker in result["poc_evidence"]["dom"]
     finally:
         server.shutdown()
         server.server_close()
@@ -110,6 +209,59 @@ def test_dom_xss_probe_confirms_interaction_driven_xss():
         assert result["exit_code"] == 0
         assert ("ReflectedXSS", "confirmed") in _findings(result)
         assert "form_input" in result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_dom_xss_probe_confirms_custom_widget_via_structured_actions():
+    # The generic input selector cannot see a contenteditable div. A bounded fill+click DSL
+    # reaches the custom widget without allowing arbitrary JavaScript evaluation.
+    server, base = _make_custom_widget_server()
+    try:
+        result = BrowserRunner().run(
+            {
+                "tool": "dom_xss_probe",
+                "target": base,
+                "params": {
+                    "url": base,
+                    "actions": [
+                        {"action": "fill", "selector": "#editor", "value": "{{payload}}"},
+                        {"action": "click", "selector": "#render"},
+                    ],
+                },
+            },
+            _tool(),
+        )
+        assert ("ReflectedXSS", "confirmed") in _findings(result)
+        assert "structured_actions" in result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_dom_xss_probe_confirms_stored_xss_with_submit_and_view_sequence():
+    server, base = _make_stored_xss_server()
+    try:
+        result = BrowserRunner().run(
+            {
+                "tool": "dom_xss_probe",
+                "target": f"{base}/editor",
+                "params": {
+                    "url": f"{base}/editor",
+                    "xss_mode": "stored",
+                    "interaction_fallback": False,
+                    "actions": [
+                        {"action": "fill", "selector": "#comment", "value": "{{payload}}"},
+                        {"action": "click", "selector": "#save"},
+                        {"action": "navigate", "value": "/comments"},
+                    ],
+                },
+            },
+            _tool(),
+        )
+        assert ("StoredXSS", "confirmed") in _findings(result)
+        assert "structured_actions" in result["stdout"]
     finally:
         server.shutdown()
         server.server_close()

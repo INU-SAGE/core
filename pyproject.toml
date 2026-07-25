@@ -16,6 +16,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+browser = [
+  "playwright>=1.40,<2",
+]
+evidence = [
+  "Pillow>=10",
+  "pytesseract>=0.3.10",
+]
 dev = [
   "pytest>=8.0",
 ]
@@ -36,6 +43,8 @@ include = [
   "core.*",
   "execution",
   "execution.*",
+  "evalkit",
+  "evalkit.*",
   "registry",
   "registry.*",
   "reporting",
@@ -54,4 +63,12 @@ include = [
   "parsers.*",
   "ui",
   "ui.*",
+]
+
+[tool.setuptools.package-data]
+evalkit = ["*.yaml", "*.yml"]
+registry = ["*.yaml"]
+"sage.handoff" = [
+  "examples/*.md",
+  "templates/*.md",
 ]

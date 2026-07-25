@@ -8,6 +8,9 @@ based_on_validation: {{ based_on_validation }}
 scope_status: {{ scope_status }}
 approval_status: {{ approval_status }}
 risk: {{ risk }}
+vuln_class: {{ vuln_class }}
+proof_strategy: {{ proof_strategy }}
+execution_tool: {{ execution_tool }}
 ---
 
 # PoC Plan: {{ title }}
@@ -50,18 +53,30 @@ Marker:
 {{ marker }}
 ```
 
-## 5. Evidence to Collect
+## 5. Proof Strategy
+
+- Vulnerability class: {{ vuln_class }}
+- Strategy: {{ proof_strategy }}
+- Execution tool: {{ execution_tool }}
+
+## 6. Reproduction Commands
+
+```bash
+{{ reproduction_commands }}
+```
+
+## 7. Evidence to Collect
 
 {{ evidence_to_collect }}
 
-## 6. Safety Guardrails
+## 8. Safety Guardrails
 
 {{ safety_guardrails }}
 
-## 7. Success Criteria
+## 9. Success Criteria
 
 {{ success_criteria }}
 
-## 8. Failure Criteria
+## 10. Failure Criteria
 
 {{ failure_criteria }}

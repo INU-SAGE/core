@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 
 class SymbolSearcher:
     _RISK_TOKENS: dict[str, int] = {
@@ -36,12 +38,11 @@ class SymbolSearcher:
             name = str(symbol.get("name", "")).lower()
             if not name:
                 continue
-            enriched = {**symbol, "risk_score": self._risk_score(name), "match_score": 0}
             if name == needle:
-                enriched["match_score"] = 3
+                enriched = {**symbol, "risk_score": self._risk_score(name), "match_score": 3}
                 exact.append(enriched)
             elif needle in name:
-                enriched["match_score"] = 2
+                enriched = {**symbol, "risk_score": self._risk_score(name), "match_score": 2}
                 partial.append(enriched)
 
         ranked = exact + partial
@@ -74,10 +75,12 @@ class SymbolSearcher:
         )
         return ranked[:limit]
 
-    def _risk_score(self, name: str) -> int:
+    @staticmethod
+    @lru_cache(maxsize=8192)
+    def _risk_score(name: str) -> int:
         lowered = (name or "").lower()
         score = 0
-        for token, weight in self._RISK_TOKENS.items():
+        for token, weight in SymbolSearcher._RISK_TOKENS.items():
             if token in lowered:
                 score += weight
         return score

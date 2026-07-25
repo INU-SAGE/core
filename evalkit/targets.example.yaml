@@ -20,7 +20,7 @@ targets:
     max_candidates: 25
 
   - name: dvwa-sqli-local
-    target: http://127.0.0.1:8080/vulnerabilities/sqli/
+    target: http://127.0.0.1:4280/vulnerabilities/sqli/
     profile: exploit
     scope: ["127.0.0.1"]
     instruction: "validate the id parameter for sql injection"

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sage.llm.client import LLMClient, LLMClientError
+from sage.core.budget import LLMCallBudget
 from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
 from sage.core.offline import build_offline_focus_bundle
 from sage.memory.evidence_store import EvidenceStore
@@ -18,6 +19,12 @@ from sage.utils.io import write_text
 @dataclass
 class VerificationJudge:
     llm: LLMClient | None = None
+    budget: LLMCallBudget | None = None
+
+    def _acquire_llm_call(self, purpose: str) -> bool:
+        if self.budget is None:
+            return True
+        return self.budget.try_acquire(purpose)
 
     @staticmethod
     def _looks_like_static_repo_command(command: str) -> bool:
@@ -337,8 +344,20 @@ class VerificationJudge:
             "Do not use markdown, bullets, or JSON."
         )
 
-    def _recover_text_verification(self, client: Any, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any] | None:
+    def _recover_text_verification(
+        self,
+        client: Any,
+        target: str,
+        profile: str,
+        report_md: str,
+        evidence: EvidenceStore,
+        kg: KnowledgeGraph,
+        *,
+        purpose: str = "verification_recovery",
+    ) -> dict[str, Any] | None:
         if not hasattr(client, "generate_text"):
+            return None
+        if not self._acquire_llm_call(purpose):
             return None
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
@@ -483,6 +502,8 @@ class VerificationJudge:
         summary_client: Any | None = LLMClient.from_env("SAGE_LLM") if self._summary_llm_configured() else None
         if summary_client is not None:
             try:
+                if not self._acquire_llm_call("verification_summary"):
+                    raise LLMClientError("LLM call budget exhausted before evidence summary")
                 system_prompt, user_prompt = self._build_summarizer_prompts(
                     target=target,
                     profile=profile,
@@ -497,6 +518,9 @@ class VerificationJudge:
                 baseline["llm_error"] = f"evidence summarizer failed: {exc}"
 
         if self.llm is not None:
+            if not self._acquire_llm_call("verification"):
+                baseline["llm_budget_exhausted"] = True
+                return self._enforce_execution_requirement(baseline, profile=profile, evidence=evidence)
             try:
                 system_prompt, user_prompt = self._build_prompts(
                     target=target,
@@ -515,6 +539,7 @@ class VerificationJudge:
                         report_md=report_md,
                         evidence=evidence,
                         kg=kg,
+                        purpose="verification_recovery",
                     )
                     if recovered is not None:
                         llm_result = recovered
@@ -530,6 +555,20 @@ class VerificationJudge:
         last_success: dict[str, Any] | None = None
         for stage_name, env_prefix, stage_goal in self._verification_stages():
             client = LLMClient.from_env(env_prefix)
+            if not self._acquire_llm_call(f"verification_{stage_name}"):
+                result = dict(last_success or baseline)
+                stages.append(
+                    {
+                        "stage": stage_name,
+                        "role": env_prefix,
+                        "status": "skipped",
+                        "error": "LLM call budget exhausted",
+                    }
+                )
+                result["judge_mode"] = "llm_pipeline" if last_success else result.get("judge_mode", "heuristic")
+                result["verification_stages"] = stages
+                result["llm_budget_exhausted"] = True
+                return self._enforce_execution_requirement(result, profile=profile, evidence=evidence)
             try:
                 if stage_name == "verification":
                     system_prompt, user_prompt = self._build_prompts(
@@ -561,6 +600,7 @@ class VerificationJudge:
                         report_md=report_md,
                         evidence=evidence,
                         kg=kg,
+                        purpose=f"verification_{stage_name}_recovery",
                     )
                     if recovered is not None:
                         llm_result = recovered

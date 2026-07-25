@@ -17,6 +17,9 @@ risk: {{ risk }}
 
 {{ result_summary }}
 
+- Proof type: {{ proof_type }}
+- Observed signals: {{ observed_signals }}
+
 ## 2. Test Context
 
 - Target: {{ target }}
@@ -91,3 +94,9 @@ Marker location:
 ## 10. Next Step
 
 {{ next_steps }}
+
+## 11. Reproduction Commands
+
+```bash
+{{ reproduction_commands }}
+```

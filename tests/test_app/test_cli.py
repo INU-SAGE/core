@@ -1,6 +1,306 @@
 import json
 
+import pytest
+
 from sage.app import cli
+from sage.execution.interactive_login import captured_session_from_state
+
+
+def test_run_parser_accepts_http_budget_and_early_stop_options():
+    args = cli._build_parser().parse_args(
+        [
+            "run",
+            "http://example.com",
+            "--max-requests",
+            "80",
+            "--max-rps",
+            "4.5",
+            "--max-wall-time",
+            "30",
+            "--max-network-concurrency",
+            "2",
+            "--max-retries",
+            "1",
+            "--retry-backoff",
+            "0.25",
+            "--insecure-tls",
+            "--no-stop-on-confirmed",
+        ]
+    )
+
+    assert args.max_requests == 80
+    assert args.max_rps == 4.5
+    assert args.max_wall_time == 30
+    assert args.max_network_concurrency == 2
+    assert args.max_retries == 1
+    assert args.retry_backoff == 0.25
+    assert args.insecure_tls is True
+    assert args.stop_on_confirmed is False
+
+
+def test_run_parser_accepts_two_interactive_browser_identities_without_legacy_flag():
+    args = cli._build_parser().parse_args(
+        [
+            "run",
+            "https://example.test/orders/17",
+            "--interactive-identity",
+            "attacker=https://example.test/login",
+            "--interactive-identity",
+            "victim=https://example.test/sign-in",
+        ]
+    )
+
+    assert cli._interactive_login_specs(args) == [
+        ("attacker", "https://example.test/login"),
+        ("victim", "https://example.test/sign-in"),
+    ]
+
+
+def test_interactive_identity_validation_rejects_duplicates_and_more_than_two():
+    duplicate = cli._build_parser().parse_args(
+        ["run", "https://example.test", "--interactive-identity", "attacker", "--interactive-identity", "attacker"]
+    )
+    with pytest.raises(ValueError, match="duplicate interactive identity"):
+        cli._interactive_login_specs(duplicate)
+
+    excessive = cli._build_parser().parse_args(
+        [
+            "run",
+            "https://example.test",
+            "--interactive-identity",
+            "one",
+            "--interactive-identity",
+            "two",
+            "--interactive-identity",
+            "three",
+        ]
+    )
+    with pytest.raises(ValueError, match="at most 2"):
+        cli._interactive_login_specs(excessive)
+
+    invalid = cli._build_parser().parse_args(
+        ["run", "https://example.test", "--interactive-identity", "victim account"]
+    )
+    with pytest.raises(ValueError, match="letters, numbers"):
+        cli._interactive_login_specs(invalid)
+
+
+def test_multi_identity_login_is_sequential_isolated_and_safe_in_output(monkeypatch, capsys):
+    captures: list[dict] = []
+    configured: list[dict] = []
+
+    def capture(**kwargs):
+        captures.append(kwargs)
+        name = kwargs["identity_name"]
+        return captured_session_from_state(
+            target="https://example.test/orders/17",
+            identity_name=name,
+            storage_state={
+                "cookies": [
+                    {
+                        "name": "sid",
+                        "value": f"{name}-cookie-secret",
+                        "domain": "example.test",
+                        "path": "/",
+                    }
+                ],
+                "origins": [],
+            },
+            session_storage={"https://example.test": {"temporary": f"{name}-storage-secret"}},
+        )
+
+    class _Runtime:
+        def configure_browser_session(self, **kwargs):
+            configured.append(kwargs)
+
+        def clear_sensitive_state(self):
+            configured.append({"cleared": True})
+
+    class _Orchestrator:
+        runtime = _Runtime()
+
+    monkeypatch.setattr(cli, "capture_interactive_login", capture)
+    args = cli._build_parser().parse_args(
+        [
+            "run",
+            "https://example.test/orders/17",
+            "--interactive-identity",
+            "attacker=https://example.test/login",
+            "--interactive-identity",
+            "victim=https://example.test/login",
+        ]
+    )
+
+    identities, _ = cli._capture_login_for_run(
+        orchestrator=_Orchestrator(),
+        args=args,
+        target=args.target,
+        identities=[{"name": "victim", "cookies": {"sid": "stale"}, "headers": {}}],
+    )
+
+    assert [call["identity_name"] for call in captures] == ["attacker", "victim"]
+    assert [call["login_url"] for call in captures] == [
+        "https://example.test/login",
+        "https://example.test/login",
+    ]
+    assert [call["make_default"] for call in configured] == [True, False]
+    assert [identity["name"] for identity in identities] == ["attacker", "victim"]
+    assert identities[0]["cookies"]["sid"] == "attacker-cookie-secret"
+    assert identities[1]["cookies"]["sid"] == "victim-cookie-secret"
+    output = capsys.readouterr().err
+    assert "attacker-cookie-secret" not in output
+    assert "victim-cookie-secret" not in output
+    assert "storage-secret" not in output
+
+
+def test_second_interactive_login_failure_clears_first_captured_session(monkeypatch):
+    configured: list[dict] = []
+    capture_count = 0
+
+    def capture(**kwargs):
+        nonlocal capture_count
+        capture_count += 1
+        if capture_count == 2:
+            raise RuntimeError("second browser closed")
+        return captured_session_from_state(
+            target="https://example.test/account",
+            identity_name=kwargs["identity_name"],
+            storage_state={
+                "cookies": [{"name": "sid", "value": "first-secret", "domain": "example.test", "path": "/"}],
+                "origins": [],
+            },
+        )
+
+    class _Runtime:
+        def configure_browser_session(self, **kwargs):
+            configured.append(kwargs)
+
+        def clear_sensitive_state(self):
+            configured.append({"cleared": True})
+
+    class _Orchestrator:
+        runtime = _Runtime()
+
+    monkeypatch.setattr(cli, "capture_interactive_login", capture)
+    args = cli._build_parser().parse_args(
+        [
+            "run",
+            "https://example.test/account",
+            "--interactive-identity",
+            "attacker",
+            "--interactive-identity",
+            "victim",
+        ]
+    )
+
+    with pytest.raises(SystemExit, match="second browser closed"):
+        cli._capture_login_for_run(
+            orchestrator=_Orchestrator(),
+            args=args,
+            target=args.target,
+            identities=[],
+        )
+
+    assert configured[0]["identity_name"] == "attacker"
+    assert configured[-1] == {"cleared": True}
+
+
+def test_run_request_imports_raw_request_without_passing_secrets_in_target_or_instruction(tmp_path, monkeypatch, capsys):
+    request = tmp_path / "request.txt"
+    request.write_text(
+        "POST /api/orders HTTP/1.1\n"
+        "Host: example.test\n"
+        "Authorization: Bearer private-token\n"
+        "Content-Type: application/json\n\n"
+        '{"id":"17","password":"hidden"}',
+        encoding="utf-8",
+    )
+    calls = []
+
+    class _StubOrchestrator:
+        def __init__(self, profile):
+            assert profile == "exploit"
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"output_dir": str(tmp_path), "handoff_artifacts": []}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    assert cli.main(["run-request", str(request), "--scope", "example.test", "--poc"]) == 0
+
+    assert calls[0]["target"] == "http://example.test/api/orders"
+    assert calls[0]["imported_request"]["headers"]["Authorization"] == "Bearer private-token"
+    printed = capsys.readouterr().out
+    assert "private-token" not in printed
+    assert "hidden" not in printed
+    assert '"body_kind": "json"' in printed
+
+
+def test_run_request_interactive_login_replaces_stale_auth_and_clears_runtime(tmp_path, monkeypatch, capsys):
+    request = tmp_path / "request.txt"
+    request.write_text(
+        "GET /account HTTP/1.1\nHost: example.test\n"
+        "Authorization: Bearer stale-token\nCookie: sid=stale-cookie\n\n",
+        encoding="utf-8",
+    )
+    captured = captured_session_from_state(
+        target="http://example.test/account",
+        identity_name="attacker",
+        storage_state={
+            "cookies": [{"name": "sid", "value": "fresh-cookie-secret", "domain": "example.test", "path": "/"}],
+            "origins": [
+                {
+                    "origin": "http://example.test",
+                    "localStorage": [{"name": "token", "value": "fresh-token-secret"}],
+                }
+            ],
+        },
+        token_key="token",
+    )
+    monkeypatch.setattr(cli, "capture_interactive_login", lambda **kwargs: captured)
+    calls: list[dict] = []
+    runtime_calls: list[dict] = []
+
+    class _Runtime:
+        def configure_browser_session(self, **kwargs):
+            runtime_calls.append(kwargs)
+
+        def clear_sensitive_state(self):
+            runtime_calls.append({"cleared": True})
+
+    class _StubOrchestrator:
+        def __init__(self, profile):
+            self.runtime = _Runtime()
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"output_dir": str(tmp_path), "handoff_artifacts": []}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    assert cli.main(
+        [
+            "run-request",
+            str(request),
+            "--interactive-login",
+            "--login-token-key",
+            "token",
+            "--scope",
+            "example.test",
+        ]
+    ) == 0
+
+    assert calls[0]["imported_request"]["headers"] == {}
+    assert calls[0]["identities"][0]["name"] == "attacker"
+    assert calls[0]["identities"][0]["cookies"]["sid"] == "fresh-cookie-secret"
+    assert runtime_calls[-1] == {"cleared": True}
+    captured_output = capsys.readouterr()
+    output = captured_output.out + captured_output.err
+    assert "stale-token" not in output
+    assert "stale-cookie" not in output
+    assert "fresh-token-secret" not in output
+    assert "fresh-cookie-secret" not in output
 
 
 def test_main_loads_local_env_file(tmp_path, monkeypatch):

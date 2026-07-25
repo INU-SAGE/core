@@ -12,8 +12,11 @@ from urllib.parse import urljoin
 
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
+from sage.core.budget import LLMCallBudget
 from sage.core import oob_payloads
+from sage.core import nosqli_scorer
 from sage.core import probe_scorer
+from sage.core import ssti_scorer
 from sage.core import planner_commands
 from sage.core import planner_text
 from sage.core import planner_normalize
@@ -21,6 +24,7 @@ from sage.core import planner_payloads
 from sage.core import planner_steps
 from sage.core.deterministic import validation_requests_for_endpoint
 from sage.core import wargame
+from sage.core import xss_chain
 from sage.registry.loader import load_tools_manifest
 from sage.registry.loader import load_scenarios_manifest
 from sage.targets import detect_target_spec
@@ -33,9 +37,12 @@ class AdaptivePlannerSelfCorrection:
     max_llm_steps: int = 7
     llm: LLMClient | None = None
     secondary_llm: LLMClient | None = None
+    llm_budget: LLMCallBudget | None = None
     _retry_count: dict[str, int] = field(default_factory=dict)
     _llm_usable: bool | None = None
     _secondary_llm_usable: bool | None = None
+    _primary_llm_client: LLMClient | None = field(default=None, init=False, repr=False)
+    _secondary_llm_client: LLMClient | None = field(default=None, init=False, repr=False)
 
     _fallback_tools: dict[str, list[str]] = field(
         default_factory=lambda: {
@@ -166,15 +173,32 @@ class AdaptivePlannerSelfCorrection:
         return os.environ.get("SAGE_OFFLINE_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
 
     def _planner_clients(self) -> list[tuple[str, LLMClient]]:
-        primary = self.llm or LLMClient.from_env("SAGE_PLANNER_LLM")
+        primary = self.llm
+        if primary is None:
+            if self._primary_llm_client is None:
+                self._primary_llm_client = LLMClient.from_env("SAGE_PLANNER_LLM")
+            primary = self._primary_llm_client
         clients: list[tuple[str, LLMClient]] = [("planner_primary", primary)]
         if not self._secondary_planner_enabled():
             return clients
         if self.secondary_llm is not None:
             clients.append(("planner_secondary", self.secondary_llm))
         elif self._role_configured("SAGE_PLANNER_SECONDARY_LLM"):
-            clients.append(("planner_secondary", LLMClient.from_env("SAGE_PLANNER_SECONDARY_LLM", fallback_prefix="SAGE_LLM")))
+            if self._secondary_llm_client is None:
+                self._secondary_llm_client = LLMClient.from_env(
+                    "SAGE_PLANNER_SECONDARY_LLM",
+                    fallback_prefix="SAGE_LLM",
+                )
+            clients.append(("planner_secondary", self._secondary_llm_client))
         return clients
+
+    def _acquire_llm_call(self, purpose: str) -> bool:
+        if self.llm_budget is None:
+            return True
+        return self.llm_budget.try_acquire(
+            purpose,
+            preserve_verification_reserve=True,
+        )
 
     def _review_llm_result(
         self,
@@ -239,6 +263,20 @@ class AdaptivePlannerSelfCorrection:
             "pending_tools": sorted(list(pending_tools)),
             "first_planner_output": primary_result,
         }
+        if not self._acquire_llm_call("planner_secondary"):
+            return planner_normalize.normalize_llm_steps(
+                llm_result=primary_result,
+                host_target=host_target,
+                web_target=web_target,
+                completed_tools=completed_tools,
+                pending_tools=pending_tools,
+                profile=profile,
+                force=force,
+                tools_manifest=tools_manifest,
+                max_llm_steps=self.max_llm_steps,
+                planner_source="agentic_primary",
+                planner_rationale=str(primary_result.get("rationale", "") or ""),
+            )
         try:
             reviewed = review_client.generate_json(
                 system_prompt=review_prompt,
@@ -320,7 +358,11 @@ class AdaptivePlannerSelfCorrection:
             "command items use keys: command, target. "
             "http_request items use keys: action, target, request. "
             "form_submit items use keys: action, target, request, where request can contain source_url, action, form_index, method, and fields. "
-            "browser_visit items use keys: action, target, request, where request can contain url or path and optional fill/click selectors. "
+            "browser_visit items use keys: action, target, request, where request can contain url or path, optional fill/click selectors, "
+            "or a bounded actions list. Structured browser actions are fill(selector,value), click(selector), press(selector,key), "
+            "select(selector,value), check(selector), wait_for(selector), wait(ms), navigate(value), and reload; never propose JavaScript/evaluate. "
+            "For custom SPA XSS validation you may also propose tool=dom_xss_probe with params.url and params.actions, using {{payload}} "
+            "as the value placeholder that SAGE replaces with marker-bearing payloads. "
             "mcp_call items use keys: action=mcp_call, target, request where request must contain method and optional params. "
             "request may contain method, path or url, params, data, json, headers. "
             "target must be one of: host, web, same, target. "
@@ -385,6 +427,8 @@ class AdaptivePlannerSelfCorrection:
             },
         }
 
+        if not self._acquire_llm_call("planner_primary"):
+            return []
         try:
             llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=json.dumps(user_prompt, ensure_ascii=True))
             self._llm_usable = True
@@ -468,6 +512,8 @@ class AdaptivePlannerSelfCorrection:
             "pending_tools": sorted(list(pending_tools)),
             "available_tools": available_tools,
         }
+        if not self._acquire_llm_call("planner_primary"):
+            return []
         try:
             llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=json.dumps(user_prompt, ensure_ascii=True))
             self._llm_usable = True
@@ -985,6 +1031,8 @@ class AdaptivePlannerSelfCorrection:
         if parsed_web_target.scheme and parsed_web_target.netloc:
             web_target = f"{parsed_web_target.scheme}://{parsed_web_target.netloc}/"
         scan_mode = (scan_mode or "balanced").strip().lower()
+        focus_url = planner_text.step_url(step) or str(step.get("target", ""))
+        focus_path = urlparse(focus_url).path.rstrip("/") or "/"
         tags = planner_text.instruction_tags(instruction)
         obs_types = {str(item.get("type", "")) for item in observations}
         obs_values = {str(item.get("value", "")) for item in observations}
@@ -1007,12 +1055,21 @@ class AdaptivePlannerSelfCorrection:
             endpoint_host, _, _ = planner_text.normalize_targets(value)
             return endpoint_host == host
 
+        def _quick_focus(value: str) -> bool:
+            if scan_mode != "quick" or focus_path == "/":
+                return True
+            candidate_path = urlparse(value).path.rstrip("/") or "/"
+            return candidate_path == focus_path or candidate_path.startswith(focus_path + "/")
+
         def _interesting_rank(endpoint: str) -> tuple[int, str]:
             priority, _, raw = self._endpoint_priority(endpoint)
             return (priority, raw)
 
         def _endpoint_followups(next_steps: list[dict], endpoints: list[str], limit: int = 2) -> None:
-            same_origin = [endpoint for endpoint in endpoints if endpoint and _same_origin(endpoint)]
+            same_origin = [
+                endpoint for endpoint in endpoints
+                if endpoint and _same_origin(endpoint) and _quick_focus(endpoint)
+            ]
             deduped: list[str] = []
             seen: set[str] = set()
             for endpoint in sorted(same_origin, key=_interesting_rank):
@@ -1036,6 +1093,8 @@ class AdaptivePlannerSelfCorrection:
             for endpoint in sorted(endpoints, key=_interesting_rank):
                 if scheduled >= limit:
                     break
+                if not _same_origin(endpoint) or not _quick_focus(endpoint):
+                    continue
                 lowered = endpoint.lower()
                 if "graphql" in lowered:
                     _push_http(
@@ -1208,6 +1267,21 @@ class AdaptivePlannerSelfCorrection:
                     parsed = urlparse(url)
                     canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
                     return f"{tool_name}|{canonical_url}"
+            if tool_name in {"differential_probe", "oob_probe", "misconfig_probe", "ssti_probe", "nosqli_probe", "authz_probe"} and isinstance(params_value, dict):
+                url = str(params_value.get("url", "") or target_name).strip()
+                parsed = urlparse(url)
+                canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}" if parsed.netloc else url.split("?", 1)[0]
+                return f"{tool_name}|{canonical_url}|{str(params_value.get('param', '') or '')}|{str(params_value.get('location', '') or '')}"
+            if tool_name == "dom_xss_probe" and isinstance(params_value, dict):
+                url = str(params_value.get("url", "") or target_name).strip()
+                parsed = urlparse(url)
+                canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+                actions = params_value.get("actions", [])
+                try:
+                    action_signature = json.dumps(actions, sort_keys=True, ensure_ascii=True) if actions else ""
+                except TypeError:
+                    action_signature = str(actions)
+                return f"{tool_name}|{canonical_url}|{str(params_value.get('param', '') or '')}|{action_signature}"
             try:
                 params_text = json.dumps(params_value, sort_keys=True, ensure_ascii=True)
             except TypeError:
@@ -1242,6 +1316,13 @@ class AdaptivePlannerSelfCorrection:
 
         def _push_http(next_steps: list[dict], target: str, request_payload: dict) -> None:
             if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                return
+            request_url = str(request_payload.get("url", "") or "")
+            request_path = str(request_payload.get("path", "") or "")
+            if not request_url and request_path:
+                request_url = urljoin(target.rstrip("/") + "/", request_path.lstrip("/"))
+            request_url = request_url or target
+            if not _quick_focus(request_url):
                 return
             signature_payload = dict(request_payload)
             if str(signature_payload.get("method", "GET")).upper() == "GET" and signature_payload.get("url"):
@@ -1298,6 +1379,9 @@ class AdaptivePlannerSelfCorrection:
         def _push_form(next_steps: list[dict], target: str, request_payload: dict) -> None:
             if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
                 return
+            action_url = str(request_payload.get("action", "") or target)
+            if not _quick_focus(action_url):
+                return
             signature = json.dumps({"tool": "form_submit", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
             pending_signature = f"form_submit:{signature}"
             if pending_signature in pending:
@@ -1321,6 +1405,8 @@ class AdaptivePlannerSelfCorrection:
             if not _heuristic_budget_remaining(next_steps, {"browser_visit"}, limit=1):
                 return
             browser_url = str(request_payload.get("url", "") or target)
+            if not _quick_focus(browser_url):
+                return
             signature_payload = {"url": planner_text.canonical_endpoint(browser_url)}
             signature = json.dumps({"tool": "browser_visit", "target": planner_text.canonical_endpoint(target), "request": signature_payload}, sort_keys=True, ensure_ascii=True)
             pending_signature = f"browser_visit:{signature}"
@@ -1357,70 +1443,80 @@ class AdaptivePlannerSelfCorrection:
             kg=kg,
         )
 
-        # Deterministic active differential probes, generated regardless of whether the LLM
-        # planner produced steps — otherwise a working LLM planner silently bypasses the diff
-        # engine (its steps are returned and the heuristic block is discarded). These are
-        # merged into the returned plan below.
-        diff_probe_steps: list[dict] = []
-        if exit_code == 0 and profile in {"normal", "exploit"}:
-            for endpoint in planner_text.extract_endpoints(observations)[:6]:
-                if len(diff_probe_steps) >= 3:
-                    break
-                if not _same_origin(endpoint):
-                    continue
-                probe_params = planner_payloads.differential_probe_params(endpoint)
-                if probe_params is None:
-                    continue
-                diff_step = planner_steps.render_step("differential_probe", probe_params["url"], probe_params)
-                diff_step["planner_source"] = "heuristic"
-                diff_step["planner_rationale"] = f"deterministic differential validation probe on '{probe_params['param']}'"
-                diff_signature = _step_signature(diff_step)
-                if diff_signature in completed or diff_signature in pending:
-                    continue
-                diff_probe_steps.append(diff_step)
-                pending.add(diff_signature)
+        # SAGE_PASSIVE_ONLY disables all active probe channels (differential/OOB/misconfig/
+        # authz/browser), leaving only passive signal-pack detection. Used by the eval harness
+        # to measure the passive baseline vs the full multi-channel system.
+        passive_only = os.environ.get("SAGE_PASSIVE_ONLY", "").strip().lower() in {"1", "true", "yes", "on"}
 
-        # Deterministic out-of-band probes (SSRF/RCE/SQLi/XXE), exploit-only since active OOB
-        # injection is high-risk. Like the diff probes, generated regardless of the LLM path.
-        oob_probe_steps: list[dict] = []
-        if exit_code == 0 and profile == "exploit":
-            for endpoint in planner_text.extract_endpoints(observations)[:6]:
-                if len(oob_probe_steps) >= 3:
-                    break
-                if not _same_origin(endpoint):
-                    continue
-                oob_params = oob_payloads.oob_probe_params(endpoint)
-                if oob_params is None:
-                    continue
-                oob_step = planner_steps.render_step("oob_probe", oob_params["url"], oob_params)
-                oob_step["planner_source"] = "heuristic"
-                oob_step["planner_rationale"] = f"out-of-band probe ({'/'.join(oob_params['families'])}) on '{oob_params['param']}'"
-                oob_signature = _step_signature(oob_step)
-                if oob_signature in completed or oob_signature in pending:
-                    continue
-                oob_probe_steps.append(oob_step)
-                pending.add(oob_signature)
+        # Every injectable input point — all query parameters AND all discovered form fields
+        # (POST/JSON bodies), not just the first query param of one endpoint. This is the recall
+        # multiplier: the deterministic probers below target each of these points.
+        inj_points = [
+            point
+            for point in planner_payloads.injection_points(planner_text.extract_endpoints(observations), observations)
+            if _same_origin(point["url"]) and _quick_focus(point["url"])
+        ] if (exit_code == 0 and not passive_only) else []
 
-        # Deterministic misconfiguration probes (open redirect / CORS / CRLF), benign reads so
-        # normal+exploit like the differential probes. Generated regardless of the LLM path.
-        misconfig_probe_steps: list[dict] = []
-        if exit_code == 0 and profile in {"normal", "exploit"}:
-            for endpoint in planner_text.extract_endpoints(observations)[:6]:
-                if len(misconfig_probe_steps) >= 3:
+        def _probe_steps(tool: str, build, rationale, *, limit: int) -> list[dict]:
+            steps: list[dict] = []
+            for point in inj_points:
+                if len(steps) >= limit:
                     break
-                if not _same_origin(endpoint):
+                if not planner_payloads.probe_compatible(tool, point["param"], tags):
                     continue
-                misconfig_params = probe_scorer.misconfig_probe_params(endpoint)
-                if misconfig_params is None:
+                params = build(point["url"], point["param"], point["location"], point["baseline_value"], point["method"])
+                if params is None:
                     continue
-                misconfig_step = planner_steps.render_step("misconfig_probe", misconfig_params["url"], misconfig_params)
-                misconfig_step["planner_source"] = "heuristic"
-                misconfig_step["planner_rationale"] = f"misconfiguration probe (redirect/CORS/CRLF) on '{misconfig_params['param']}'"
-                misconfig_signature = _step_signature(misconfig_step)
-                if misconfig_signature in completed or misconfig_signature in pending:
+                step_dict = planner_steps.render_step(tool, params["url"], params)
+                step_dict["planner_source"] = "heuristic"
+                step_dict["planner_rationale"] = rationale(point)
+                signature = _step_signature(step_dict)
+                if signature in completed or signature in pending:
                     continue
-                misconfig_probe_steps.append(misconfig_step)
-                pending.add(misconfig_signature)
+                steps.append(step_dict)
+                pending.add(signature)
+            return steps
+
+        # Differential probes (SQLi/boolean/reflection/traversal) — normal+exploit.
+        def _diff_build(url, param, location, baseline, method):
+            params = planner_payloads.differential_probe_params_at(url, param, location, baseline, method)
+            params["waf_escalate"] = True  # retry blocked payloads with filter-evasion variants
+            return params
+
+        diff_probe_steps = (
+            _probe_steps("differential_probe", _diff_build,
+                         lambda p: f"differential validation probe on '{p['param']}' ({p['location']})", limit=6)
+            if profile in {"normal", "exploit"} else []
+        )
+
+        # Out-of-band probes (SSRF/RCE/SQLi/XXE) — exploit-only (high-risk active injection).
+        oob_probe_steps = (
+            _probe_steps("oob_probe", oob_payloads.oob_probe_params_at,
+                         lambda p: f"out-of-band probe on '{p['param']}' ({p['location']})", limit=6)
+            if profile == "exploit" else []
+        )
+
+        # Misconfiguration probes (open redirect / CORS / CRLF / host header) — normal+exploit.
+        misconfig_probe_steps = (
+            _probe_steps("misconfig_probe", probe_scorer.misconfig_probe_params_at,
+                         lambda p: f"misconfiguration probe (redirect/CORS/CRLF) on '{p['param']}'", limit=6)
+            if profile in {"normal", "exploit"} else []
+        )
+
+        # Server-Side Template Injection probes — exploit-only (active injection).
+        ssti_probe_steps = (
+            _probe_steps("ssti_probe", ssti_scorer.ssti_probe_params_at,
+                         lambda p: f"server-side template injection probe on '{p['param']}' ({p['location']})", limit=6)
+            if profile == "exploit" else []
+        )
+
+        # Mongo-style NoSQL operator injection — exploit-only. The runner confirms only a
+        # literal/$eq/$ne three-way oracle, so reflected bracket names cannot create a hit.
+        nosqli_probe_steps = (
+            _probe_steps("nosqli_probe", nosqli_scorer.nosqli_probe_params_at,
+                         lambda p: f"NoSQL operator injection probe on '{p['param']}' ({p['location']})", limit=6)
+            if profile == "exploit" else []
+        )
 
         # Deterministic access-control probes — only when the operator configured identities
         # (SAGE_AUTHZ_ENABLED). The runner replays across identities + anonymous; credentials
@@ -1428,13 +1524,14 @@ class AdaptivePlannerSelfCorrection:
         authz_probe_steps: list[dict] = []
         if (
             exit_code == 0
+            and not passive_only
             and profile in {"normal", "exploit"}
             and os.environ.get("SAGE_AUTHZ_ENABLED", "").strip() == "1"
         ):
             for endpoint in planner_text.extract_endpoints(observations)[:6]:
                 if len(authz_probe_steps) >= 3:
                     break
-                if not _same_origin(endpoint):
+                if not _same_origin(endpoint) or not _quick_focus(endpoint):
                     continue
                 authz_step = planner_steps.render_step("authz_probe", endpoint, {"method": "GET", "url": endpoint})
                 authz_step["planner_source"] = "heuristic"
@@ -1449,37 +1546,115 @@ class AdaptivePlannerSelfCorrection:
         # executing backend is available (SAGE_BROWSER_ENABLED). Executes payloads in a real
         # browser, so it proves the class SAST/dynamic can only suspect.
         dom_xss_probe_steps: list[dict] = []
+        lowered_obs_values = {value.lower() for value in obs_values}
+        html_observed = any("html" in value for value in lowered_obs_values)
+        reflected_input = "reflection" in obs_types
+        strong_csp = "csp_strong" in lowered_obs_values
+        explicit_browser_xss = bool(tags & {"xss", "browser"})
+        dom_sink_observed = any(
+            any(marker in value for marker in ("innerhtml", "outerhtml", "document.write", "dom_sink", "javascript_sink"))
+            for value in lowered_obs_values
+        )
+        sast_xss_hints = [
+            value
+            for value in kg_values_by_type.get("source_hint", [])
+            if value.startswith(("sink:dom_xss:", "sink:template_unescaped:"))
+        ]
+        focused_vuln_intent = tags & {"sqli", "xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig", "idor"}
+        browser_xss_signal = (not focused_vuln_intent or "xss" in focused_vuln_intent) and (
+            explicit_browser_xss
+            or "form" in obs_types
+            or dom_sink_observed
+            or bool(sast_xss_hints)
+            or (reflected_input and html_observed and not strong_csp)
+        )
         if (
             exit_code == 0
+            and not passive_only
             and profile == "exploit"
+            and browser_xss_signal
             and os.environ.get("SAGE_BROWSER_ENABLED", "").strip() == "1"
         ):
-            # Candidate (endpoint, param) pairs: query-param endpoints run URL + form modes;
-            # the target root runs form mode only (covers SPA search boxes with no URL param).
-            candidates: list[tuple[str, str]] = [(web_target, "")]
+            # Query probes are keyed by route + parameter, not the current payload value.
+            # Form mode is only useful after a form/DOM sink was observed, or when there is no
+            # query candidate at all (for SPAs whose input is not represented in the URL).
+            candidates: list[tuple[str, str, list[dict[str, str]]]] = []
             for endpoint in planner_text.extract_endpoints(observations)[:6]:
-                if not _same_origin(endpoint):
+                if not _same_origin(endpoint) or not _quick_focus(endpoint):
                     continue
                 query_params = parse_qsl(urlparse(endpoint).query, keep_blank_values=True)
-                candidates.append((endpoint, query_params[0][0] if query_params else ""))
-            for endpoint, xss_param in candidates:
+                if query_params:
+                    candidates.append((endpoint, query_params[0][0], []))
+
+            form_values = [
+                item.get("value", "")
+                for item in observations
+                if str(item.get("type", "")) == "form"
+            ] + kg_values_by_type.get("form", [])
+            discovered_forms = xss_chain.parse_forms(form_values)
+            for form in discovered_forms[:6]:
+                actions = planner_payloads.browser_actions_for_form(form)
+                source_url = str(form.get("source_url", "") or web_target)
+                if actions and _same_origin(source_url) and _quick_focus(source_url):
+                    candidates.append((source_url, "", actions))
+
+            if dom_sink_observed or sast_xss_hints or not candidates:
+                candidates.append((web_target, "", []))
+            for endpoint, xss_param, actions in candidates:
                 if len(dom_xss_probe_steps) >= 3:
                     break
                 probe_params: dict = {"url": endpoint}
                 if xss_param:
                     probe_params["param"] = xss_param
                     probe_params["escalate"] = True  # reflection-context payload escalation
+                if actions:
+                    probe_params["actions"] = actions
                 dom_step = planner_steps.render_step("dom_xss_probe", endpoint, probe_params)
                 dom_step["planner_source"] = "heuristic"
                 dom_step["planner_rationale"] = (
                     f"browser DOM/reflected XSS confirmation on '{xss_param}'" if xss_param
-                    else "browser DOM XSS confirmation via on-page form inputs"
+                    else (
+                        "SAST sink to structured browser XSS validation"
+                        if sast_xss_hints
+                        else "browser DOM XSS confirmation via structured on-page form actions"
+                    )
                 )
                 dom_signature = _step_signature(dom_step)
                 if dom_signature in completed or dom_signature in pending:
                     continue
                 dom_xss_probe_steps.append(dom_step)
                 pending.add(dom_signature)
+
+        # A browser-confirmed XSS can be chained into a discovered report/visit form that
+        # triggers a victim bot. Form classification and field mapping are deterministic;
+        # the OOB callback remains the only confirmation of cookie/flag exfiltration.
+        xss_exfil_steps: list[dict] = []
+        confirmed_browser_xss = any(
+            str(item.get("type", "")) == "diff_finding"
+            and str(item.get("value", "")) == "ReflectedXSS"
+            and str(item.get("status", "")) == "confirmed"
+            for item in observations
+        )
+        if (
+            exit_code == 0
+            and not passive_only
+            and profile == "exploit"
+            and tool == "dom_xss_probe"
+            and confirmed_browser_xss
+        ):
+            step_params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+            vuln_url = str(step_params.get("url", "") or step.get("target", "") or web_target)
+            vuln_param = str(step_params.get("param", "") or "")
+            all_forms = xss_chain.parse_forms(kg_values_by_type.get("form", []))
+            chain_params = xss_chain.build_xss_exfil_params(vuln_url, vuln_param, all_forms)
+            if chain_params:
+                chain_step = planner_steps.render_step("xss_exfil_probe", vuln_url, chain_params)
+                chain_step["planner_source"] = "heuristic_chain"
+                chain_step["planner_rationale"] = "browser-confirmed XSS + auto-discovered victim-bot report form"
+                chain_signature = _step_signature(chain_step)
+                if chain_signature not in completed and chain_signature not in pending:
+                    xss_exfil_steps.append(chain_step)
+                    pending.add(chain_signature)
 
         if exit_code == 0:
             next_steps: list[dict] = []
@@ -1517,7 +1692,7 @@ class AdaptivePlannerSelfCorrection:
                 _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
                 if active_validation:
                     for endpoint in endpoints[:5]:
-                        if not _same_origin(endpoint):
+                        if not _same_origin(endpoint) or not _quick_focus(endpoint):
                             continue
                         for rationale, payload in planner_payloads.query_payload_variants(endpoint, tags=tags, instruction=instruction)[:2]:
                             _push_http(
@@ -1712,7 +1887,16 @@ class AdaptivePlannerSelfCorrection:
 
             if tool in {"httpx", "whatweb", "katana", "ffuf"}:
                 _push(next_steps, "testssl", host)
-            deterministic_probes = diff_probe_steps + oob_probe_steps + misconfig_probe_steps + authz_probe_steps + dom_xss_probe_steps
+            deterministic_probes = (
+                diff_probe_steps
+                + oob_probe_steps
+                + misconfig_probe_steps
+                + ssti_probe_steps
+                + nosqli_probe_steps
+                + authz_probe_steps
+                + dom_xss_probe_steps
+                + xss_exfil_steps
+            )
             merge_limit = 8 + len(deterministic_probes)
             if llm_suggested:
                 return _merge_steps(llm_suggested, deterministic_probes, limit=merge_limit)

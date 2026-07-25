@@ -858,6 +858,7 @@ def _write_local_file_artifacts(target: str) -> dict[str, str]:
         kg=kg,
         evidence=evidence,
         candidates=candidate_queue.to_dict().get("candidates", []),
+        report_md=report_md,
     )
     run_logs = [
         {
@@ -940,7 +941,9 @@ def _run_scan(
     if target_kind == "web" and use_mcp_audit:
         runner = MCPAuditRunner(profile=_profile_for_scan(target_kind, instruction, context_root))
         audit_result = runner.run(target=target, instruction=instruction or "mcp audit from tui")
-        verification = VerificationJudge().evaluate(
+        judge = VerificationJudge()
+        judge.budget = getattr(runner, "llm_usage_budget", None)
+        verification = judge.evaluate(
             target=target,
             profile=_profile_for_scan(target_kind, instruction, context_root),
             report_md=audit_result.get("report_md", ""),
@@ -958,6 +961,7 @@ def _run_scan(
             "runlog.json",
             "runlog.summary.md",
             "snapshot.json",
+            "metrics.json",
         ]
         for path_str in verification_paths.values():
             src = Path(path_str)
@@ -996,6 +1000,7 @@ def _run_scan(
             scan_mode="balanced",
             instruction=context_instruction,
             dynamic_instruction_provider=dynamic_instruction_provider,
+            verification_enabled=False,
         )
         for item in context_orchestrator.evidence.to_list():
             orchestrator.evidence.items.append(item)
@@ -1047,6 +1052,7 @@ def _run_scan(
             kg=orchestrator.kg,
             evidence=orchestrator.evidence,
             candidates=candidate_queue.to_dict().get("candidates", []),
+            report_md=report_md,
         )
         out_dir = Path(run_result.get("output_dir", ""))
         target_root = Path(run_result.get("target_root", ""))
@@ -1074,29 +1080,45 @@ def _run_scan(
         run_result["report_md"] = report_md
         run_result["report_html"] = report_html
 
-    verification = VerificationJudge().evaluate(
-        target=target,
-        profile=profile,
-        report_md=run_result.get("report_md", ""),
-        evidence=orchestrator.evidence,
-        kg=orchestrator.kg,
-    )
+    verification = run_result.get("verification", {}) or {}
+    if not verification:
+        verification = VerificationJudge().evaluate(
+            target=target,
+            profile=profile,
+            report_md=run_result.get("report_md", ""),
+            evidence=orchestrator.evidence,
+            kg=orchestrator.kg,
+        )
     verification_paths = VerificationJudge.write_outputs_to_dir(
         target=target,
         result=verification,
         out_dir=Path(run_result.get("output_dir", "")),
     )
-    latest_dir = Path(run_result.get("target_root", "")) / "latest"
-    for path_str in verification_paths.values():
-        src = Path(path_str)
-        if src.exists():
-            write_text(str(latest_dir / src.name), read_text(str(src)))
+    verification_files = [
+        Path(path_str).name
+        for path_str in verification_paths.values()
+        if path_str and Path(path_str).is_file()
+    ]
+    if verification_files:
+        SAGECoreOrchestrator._sync_latest_dir(
+            target_root=Path(run_result.get("target_root", "")),
+            out_dir=Path(run_result.get("output_dir", "")),
+            file_names=verification_files,
+        )
     return {
         "report_md": run_result.get("report_md_path", ""),
         "report_html": run_result.get("report_html_path", ""),
         "runlog": run_result.get("runlog_path", ""),
         "snapshot": run_result.get("snapshot_path", ""),
     }
+
+
+def _get_chat_client(state: dict) -> LLMClient:
+    client = state.get("chat_client")
+    if client is None:
+        client = LLMClient.from_env("SAGE_CHAT_LLM")
+        state["chat_client"] = client
+    return client
 
 
 def run_tui(target: str = "") -> None:
@@ -1126,6 +1148,7 @@ def run_tui(target: str = "") -> None:
             "running": False,
             "run_started_at": None,
             "chat_running": False,
+            "chat_client": None,
             "worker": None,
         }
 
@@ -1241,7 +1264,7 @@ def run_tui(target: str = "") -> None:
 
             def _worker():
                 try:
-                    client = LLMClient.from_env("SAGE_CHAT_LLM")
+                    client = _get_chat_client(state)
                     reply = client.generate_text(
                         system_prompt=(
                             "You are the interactive assistant inside the SAGE TUI. "

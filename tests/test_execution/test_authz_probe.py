@@ -103,6 +103,11 @@ def test_authz_probe_detects_idor(multiuser_server):
     result = runner.run(step, _tool())
     assert result["exit_code"] == 0
     assert "IDOR" in _classes(result)
+    assert set(result["poc_evidence"]["identities"]) == {"alice", "bob", "anonymous"}
+    assert all(
+        len(item["body_sha256"]) == 64
+        for item in result["poc_evidence"]["identities"].values()
+    )
 
     ev = EvidenceStore()
     ev.add(step=step, result=result, observations=result["observations"])

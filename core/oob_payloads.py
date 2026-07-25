@@ -22,6 +22,7 @@ FAMILY_TO_CLASS = {
     "rce": "RCE",
     "sqli": "SQLi",
     "xxe": "XXE",
+    "xss_exfil": "ReflectedXSS",  # a bot executed our XSS and beaconed its cookie back
 }
 
 CONFIRMED = "confirmed"
@@ -36,6 +37,11 @@ _CONFIDENCE = {
 # Param-name hints that make a family worth probing on a given query parameter.
 _URLISH = ("url", "uri", "link", "next", "redirect", "return", "callback", "webhook", "host", "domain", "site", "feed", "target", "dest", "proxy", "fetch", "image", "img", "load")
 _IDISH = ("id", "uid", "idx", "no", "num", "pid", "cat", "page", "order", "sort")
+
+
+def is_urlish_parameter(name: str) -> bool:
+    lowered = str(name or "").lower()
+    return any(token in lowered for token in _URLISH)
 
 
 def family_payload(family: str, base_value: str, callback_url: str) -> str | None:
@@ -68,7 +74,7 @@ def family_payload(family: str, base_value: str, callback_url: str) -> str | Non
 def _families_for_param(name: str) -> list[str]:
     lowered = name.lower()
     families: list[str] = []
-    if any(tok in lowered for tok in _URLISH):
+    if is_urlish_parameter(lowered):
         families.append("ssrf")
     families.append("rce")  # command injection can hide behind almost any parameter
     if lowered in {"id", "uid", "idx", "no", "num"} or lowered.endswith("_id") or any(tok in lowered for tok in _IDISH):
@@ -83,29 +89,30 @@ def _families_for_param(name: str) -> list[str]:
     return ordered
 
 
-def oob_probe_params(endpoint: str) -> dict[str, Any] | None:
-    """Build ``oob_probe`` step params for the first query parameter of ``endpoint``.
+def oob_probe_params_at(url: str, param: str, location: str, baseline_value: str, method: str = "GET") -> dict[str, Any] | None:
+    """Build ``oob_probe`` params for a specific injection point (any param / body field)."""
+    families = _families_for_param(param)
+    if not families:
+        return None
+    return {
+        "method": method,
+        "url": url,
+        "param": param,
+        "location": location,
+        "baseline_value": baseline_value or "1",
+        "families": families,
+    }
 
-    Returns ``None`` if the endpoint has no query parameters. The listener base URL and
-    per-family tokens are injected/minted at execution time (the planner does not know the
-    listener address), so this only fixes the *where* (param/location) and *which families*.
-    """
+
+def oob_probe_params(endpoint: str) -> dict[str, Any] | None:
+    """Build ``oob_probe`` step params for the first query parameter of ``endpoint``
+    (convenience wrapper). Returns ``None`` if there are no query parameters."""
     parsed = urlparse(endpoint)
     params = parse_qsl(parsed.query, keep_blank_values=True)
     if not params:
         return None
     name, value = params[0]
-    families = _families_for_param(name)
-    if not families:
-        return None
-    return {
-        "method": "GET",
-        "url": f"{parsed.scheme}://{parsed.netloc}{parsed.path}",
-        "param": name,
-        "location": "query",
-        "baseline_value": value or "1",
-        "families": families,
-    }
+    return oob_probe_params_at(f"{parsed.scheme}://{parsed.netloc}{parsed.path}", name, "query", value or "1")
 
 
 def build_oob_findings(probes: list[dict[str, Any]], received_tokens: set[str]) -> list[dict[str, Any]]:

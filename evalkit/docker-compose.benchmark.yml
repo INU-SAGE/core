@@ -1,0 +1,57 @@
+name: sage-security-labs
+
+# Deliberately vulnerable applications for loopback-only, authorized evaluation.
+# Start only the profiles you need, for example:
+#   docker compose -f evalkit/docker-compose.benchmark.yml --profile juice-shop up -d
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    profiles: ["juice-shop"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: "no"
+
+  dvwa:
+    image: ghcr.io/digininja/dvwa:latest
+    profiles: ["dvwa"]
+    environment:
+      DB_SERVER: dvwa-db
+      DEFAULT_SECURITY_LEVEL: low
+    depends_on:
+      dvwa-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4280:80"
+    restart: "no"
+
+  dvwa-db:
+    image: mariadb:10
+    profiles: ["dvwa"]
+    environment:
+      MYSQL_ROOT_PASSWORD: dvwa
+      MYSQL_DATABASE: dvwa
+      MYSQL_USER: dvwa
+      MYSQL_PASSWORD: p@ssw0rd
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    tmpfs:
+      - /var/lib/mysql
+    restart: "no"
+
+  webgoat:
+    image: webgoat/webgoat:latest
+    profiles: ["webgoat"]
+    environment:
+      TZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
+    restart: "no"
+
+networks:
+  default:
+    name: sage-security-labs

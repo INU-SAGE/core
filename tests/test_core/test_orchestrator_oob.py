@@ -102,3 +102,30 @@ def test_orchestrator_confirms_blind_ssrf_end_to_end(blind_ssrf_server, tmp_path
     assert "SSRF" in findings, "orchestrator should confirm blind SSRF from the OOB callback"
     assert findings["SSRF"]["status"] == "confirmed"
     assert findings["SSRF"]["source"] == "oob"
+
+
+def test_correlate_oob_extracts_exfiltrated_flag():
+    """The XSS-exfil correlation lifts the bot's beaconed cookie out of the callback as a
+    captured secret (-> FlagCapture) and also confirms the XSS itself."""
+    orch = SAGECoreOrchestrator(profile="exploit")
+    orch.evidence.add(
+        step={"tool": "xss_exfil_probe", "target": "http://t/"},
+        result={"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{
+            "type": "oob_probe", "value": "xss_exfil:param",
+            "token": "tok123", "family": "xss_exfil", "param": "param",
+        }],
+    )
+
+    class _FakeListener:
+        def received_tokens(self, tokens):
+            return {t for t in tokens if t == "tok123"}
+
+        def exfil_for_token(self, token):
+            return ["flag=DH{captured_via_bot}"] if token == "tok123" else []
+
+    orch._correlate_oob(listener=_FakeListener(), target="http://t/")
+
+    findings = {f["vuln_class"]: f for f in confirm_findings(orch.evidence)}
+    assert findings["FlagCapture"]["status"] == "confirmed"
+    assert "ReflectedXSS" in findings  # the callback also proved the XSS is weaponizable

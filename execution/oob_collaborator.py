@@ -24,6 +24,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import time
 from typing import Any
+from urllib.parse import parse_qsl, quote, urlparse
+
+import requests
 
 
 @dataclass
@@ -152,8 +155,142 @@ class OOBListener:
         interactions = self.interactions()
         return {tok for tok in candidate_tokens if any(hit.mentions(tok) for hit in interactions)}
 
+    def exfil_for_token(self, token: str) -> list[str]:
+        """Return data exfiltrated to callbacks carrying ``token`` (values of query params in
+        the callback path, e.g. the ``c=`` cookie an XSS payload beaconed back)."""
+        from urllib.parse import parse_qsl, urlparse
+
+        out: list[str] = []
+        for hit in self.interactions():
+            if not hit.mentions(token):
+                continue
+            for _key, value in parse_qsl(urlparse(hit.path).query, keep_blank_values=True):
+                value = value.strip()
+                if value and value not in out:
+                    out.append(value)
+        return out
+
     def __enter__(self) -> "OOBListener":
         return self.start()
 
     def __exit__(self, *exc: Any) -> None:
         self.stop()
+
+
+class OOBPollClient:
+    """Generic external collaborator poll adapter.
+
+    ``poll_url`` may contain ``{token}``; otherwise the token is sent as a query parameter.
+    Responses may expose an event list under ``interactions``, ``events``, or ``data``.
+    Only bounded callback metadata is retained.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        poll_url: str,
+        api_key: str = "",
+        timeout: float = 5.0,
+        wait_sec: float = 5.0,
+        poll_interval: float = 0.5,
+        session: requests.Session | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self.poll_url = poll_url
+        self.api_key = api_key
+        self.timeout = max(0.2, min(float(timeout), 30.0))
+        self.wait_sec = max(0.0, min(float(wait_sec), 60.0))
+        self.poll_interval = max(0.1, min(float(poll_interval), 5.0))
+        self.session = session or requests.Session()
+        self._interactions: list[OOBInteraction] = []
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    def start(self) -> "OOBPollClient":
+        return self
+
+    def stop(self) -> None:
+        self.session.close()
+
+    @staticmethod
+    def _event_list(payload: Any) -> list[dict[str, Any]]:
+        if isinstance(payload, list):
+            return [item for item in payload if isinstance(item, dict)]
+        if not isinstance(payload, dict):
+            return []
+        for key in ("interactions", "events", "data", "results"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return [item for item in value if isinstance(item, dict)]
+            if isinstance(value, dict):
+                nested = OOBPollClient._event_list(value)
+                if nested:
+                    return nested
+        return []
+
+    @staticmethod
+    def _interaction(item: dict[str, Any]) -> OOBInteraction:
+        try:
+            timestamp = float(item.get("ts", item.get("timestamp", time.time())) or time.time())
+        except (TypeError, ValueError):
+            timestamp = time.time()
+        headers = item.get("headers", {}) if isinstance(item.get("headers"), dict) else {}
+        return OOBInteraction(
+            ts=timestamp,
+            method=str(item.get("method", "GET") or "GET"),
+            path=str(item.get("path", item.get("url", "")) or "")[:4096],
+            host=str(item.get("host", headers.get("Host", "")) or "")[:512],
+            remote=str(item.get("remote", item.get("remote_addr", "")) or "")[:128],
+            user_agent=str(item.get("user_agent", headers.get("User-Agent", "")) or "")[:512],
+            headers={str(key): str(value)[:1000] for key, value in list(headers.items())[:50]},
+        )
+
+    def _poll_token(self, token: str) -> list[OOBInteraction]:
+        headers = {"Accept": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        if "{token}" in self.poll_url:
+            url = self.poll_url.replace("{token}", quote(token, safe=""))
+            params = None
+        else:
+            url = self.poll_url
+            params = {"token": token}
+        response = self.session.get(url, params=params, headers=headers, timeout=self.timeout)
+        response.raise_for_status()
+        return [self._interaction(item) for item in self._event_list(response.json())]
+
+    def received_tokens(self, candidate_tokens: list[str]) -> set[str]:
+        tokens = list(dict.fromkeys(str(token) for token in candidate_tokens if str(token)))[:32]
+        received: set[str] = set()
+        deadline = time.monotonic() + self.wait_sec
+        while True:
+            for token in tokens:
+                if token in received:
+                    continue
+                try:
+                    interactions = self._poll_token(token)
+                except (requests.RequestException, TypeError, ValueError):
+                    continue
+                self._interactions.extend(interactions)
+                if any(interaction.mentions(token) for interaction in interactions):
+                    received.add(token)
+            if len(received) == len(tokens) or time.monotonic() >= deadline:
+                return received
+            time.sleep(self.poll_interval)
+
+    def interactions(self) -> list[OOBInteraction]:
+        return list(self._interactions)
+
+    def exfil_for_token(self, token: str) -> list[str]:
+        output: list[str] = []
+        for interaction in self._interactions:
+            if not interaction.mentions(token):
+                continue
+            for _key, value in parse_qsl(urlparse(interaction.path).query, keep_blank_values=True):
+                value = value.strip()
+                if value and value not in output:
+                    output.append(value)
+        return output

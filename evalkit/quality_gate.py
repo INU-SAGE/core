@@ -1,0 +1,90 @@
+"""Executable CI quality gate for deterministic detection and performance regression."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from sage.evalkit.run_eval import run_negative_suite, run_suite_comparison
+
+
+def evaluate_quality(
+    positive: dict[str, Any],
+    negative: dict[str, Any],
+    *,
+    min_recall: float = 1.0,
+    min_confirmed_recall: float = 1.0,
+    max_false_positives: int = 0,
+    max_wall_p95_sec: float = 10.0,
+) -> dict[str, Any]:
+    """Evaluate explicit, machine-readable release thresholds."""
+    full = positive.get("full", {}) if isinstance(positive, dict) else {}
+    performance = full.get("performance", {}) if isinstance(full, dict) else {}
+    wall = performance.get("wall_time_sec", {}) if isinstance(performance, dict) else {}
+    p95 = wall.get("p95") if isinstance(wall, dict) else None
+    checks = {
+        "recall": float(full.get("recall", 0.0) or 0.0) >= min_recall,
+        "confirmed_recall": float(full.get("confirmed_recall", 0.0) or 0.0) >= min_confirmed_recall,
+        "positive_false_positives": int(full.get("false_positives", 0) or 0) <= max_false_positives,
+        "positive_errors": int(performance.get("errors", 0) or 0) == 0,
+        "negative_false_positives": int(negative.get("false_positives", 0) or 0) <= max_false_positives,
+        "negative_errors": int((negative.get("performance", {}) or {}).get("errors", 0) or 0) == 0,
+        "wall_p95": isinstance(p95, (int, float)) and float(p95) <= max_wall_p95_sec,
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "thresholds": {
+            "min_recall": min_recall,
+            "min_confirmed_recall": min_confirmed_recall,
+            "max_false_positives": max_false_positives,
+            "max_wall_p95_sec": max_wall_p95_sec,
+        },
+        "observed": {
+            "recall": full.get("recall"),
+            "confirmed_recall": full.get("confirmed_recall"),
+            "positive_false_positives": full.get("false_positives"),
+            "negative_false_positives": negative.get("false_positives"),
+            "positive_errors": performance.get("errors"),
+            "negative_errors": (negative.get("performance", {}) or {}).get("errors"),
+            "wall_p95_sec": p95,
+        },
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run SAGE deterministic release quality gates")
+    parser.add_argument("--min-recall", type=float, default=1.0)
+    parser.add_argument("--min-confirmed-recall", type=float, default=1.0)
+    parser.add_argument("--max-false-positives", type=int, default=0)
+    parser.add_argument("--max-wall-p95-sec", type=float, default=10.0)
+    parser.add_argument("--cache-mode", choices=("cold", "warm", "off"), default="cold")
+    parser.add_argument("--output", default="", help="optional JSON result path")
+    args = parser.parse_args(argv)
+
+    positive = run_suite_comparison(cache_mode=args.cache_mode)
+    negative = run_negative_suite(cache_mode=args.cache_mode)
+    result = evaluate_quality(
+        positive,
+        negative,
+        min_recall=args.min_recall,
+        min_confirmed_recall=args.min_confirmed_recall,
+        max_false_positives=args.max_false_positives,
+        max_wall_p95_sec=args.max_wall_p95_sec,
+    )
+    payload = {"quality_gate": result, "positive": positive, "negative": negative}
+    if args.output:
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(payload, indent=2, ensure_ascii=True), encoding="utf-8")
+    print("\n== Quality Gate ==")
+    for name, passed in result["checks"].items():
+        print(f"{name:28} {'PASS' if passed else 'FAIL'}")
+    print(f"quality_gate={'PASS' if result['passed'] else 'FAIL'}")
+    return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

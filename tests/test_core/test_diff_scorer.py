@@ -8,6 +8,7 @@ from sage.core.diff_scorer import (
     body_similarity,
     boolean_oracle,
     diff_signals,
+    paired_boolean_oracle,
 )
 
 
@@ -72,6 +73,13 @@ def test_sql_error_present_in_baseline_is_not_flagged():
     assert not any(f["vuln_class"] == "SQLi" for f in diff_signals(base, test))
 
 
+def test_sqlite_underscore_error_is_recognized():
+    base = ResponseSnapshot(status=200, body='{"data":[]}')
+    test = ResponseSnapshot(status=500, body="Error: SQLITE_ERROR: near quote: syntax error")
+    findings = _by_class(diff_signals(base, test))
+    assert findings["SQLi"]["status"] == LIKELY
+
+
 def test_time_based_injection_detected():
     base = ResponseSnapshot(status=200, body="ok", elapsed_ms=120.0)
     test = ResponseSnapshot(status=200, body="ok", elapsed_ms=5200.0)
@@ -131,6 +139,41 @@ def test_boolean_oracle_no_signal_when_true_false_identical():
     base = ResponseSnapshot(status=200, body="listing")
     same = ResponseSnapshot(status=200, body="listing")
     assert boolean_oracle(base, same, same) == []
+
+
+def test_paired_boolean_oracle_confirms_stable_true_false_split():
+    true_body = '{"data":[' + ','.join('{"id":%d}' % value for value in range(200)) + ']}'
+    false_body = '{"data":[]}'
+    findings = _by_class(paired_boolean_oracle(
+        ResponseSnapshot(status=200, body=true_body),
+        ResponseSnapshot(status=200, body=false_body),
+        ResponseSnapshot(status=200, body=true_body),
+        ResponseSnapshot(status=200, body=false_body),
+    ))
+    assert findings["BooleanInjection"]["status"] == CONFIRMED
+
+
+def test_paired_boolean_oracle_detects_small_stable_result_inside_large_template():
+    shell = "header navigation " * 200
+    true_body = shell + "First name: admin" + shell
+    false_body = shell + shell
+    findings = paired_boolean_oracle(
+        ResponseSnapshot(status=200, body=true_body),
+        ResponseSnapshot(status=200, body=false_body),
+        ResponseSnapshot(status=200, body=true_body),
+        ResponseSnapshot(status=200, body=false_body),
+        min_length_delta=10,
+    )
+    assert findings and findings[0]["status"] == CONFIRMED
+
+
+def test_paired_boolean_oracle_rejects_unstable_dynamic_responses():
+    assert paired_boolean_oracle(
+        ResponseSnapshot(status=200, body="A" * 500),
+        ResponseSnapshot(status=200, body="B" * 20),
+        ResponseSnapshot(status=200, body="C" * 500),
+        ResponseSnapshot(status=200, body="D" * 20),
+    ) == []
 
 
 def test_findings_are_tagged_differential_source():

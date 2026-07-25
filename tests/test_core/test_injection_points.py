@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import json
+
+from sage.core.planner_payloads import injection_points, probe_compatible
+from sage.core.planner_text import instruction_tags
+
+
+def _form(action, method, fields, enctype=""):
+    return {"type": "form", "value": json.dumps({"action": action, "method": method, "fields": fields, "enctype": enctype})}
+
+
+def test_all_query_params_become_injection_points():
+    pts = injection_points(["http://t/item?id=5&cat=books"], [])
+    got = {(p["param"], p["location"]) for p in pts}
+    assert got == {("id", "query"), ("cat", "query")}  # not just the first param
+    assert all(p["url"] == "http://t/item?id=5&cat=books" for p in pts)
+
+
+def test_get_form_preserves_companion_query_fields():
+    action = "http://t/item?id=5&Submit=Submit"
+    pts = injection_points([], [_form(action, "GET", ["id", "Submit"])])
+    assert {p["url"] for p in pts} == {action}
+
+
+def test_post_form_fields_are_data_injection_points():
+    pts = injection_points([], [_form("http://t/login", "POST", ["username", "password"])])
+    by_param = {p["param"]: p for p in pts}
+    assert set(by_param) == {"username", "password"}
+    assert by_param["username"]["location"] == "data"
+    assert by_param["username"]["method"] == "POST"
+
+
+def test_json_form_uses_json_location():
+    pts = injection_points([], [_form("http://t/api", "POST", ["q"], enctype="application/json")])
+    assert pts[0]["location"] == "json"
+
+
+def test_query_and_form_points_combine_and_dedupe():
+    pts = injection_points(
+        ["http://t/s?q=1", "http://t/s?q=1"],  # duplicate endpoint
+        [_form("http://t/s", "GET", ["q"])],   # GET form field -> query
+    )
+    keys = [(p["url"], p["param"], p["location"]) for p in pts]
+    assert len(keys) == len(set(keys))  # deduped
+
+
+def test_max_points_caps_output():
+    endpoints = [f"http://t/p?a{i}=1" for i in range(50)]
+    assert len(injection_points(endpoints, [], max_points=5)) == 5
+
+
+def test_probe_routing_honors_explicit_vulnerability_family():
+    assert probe_compatible("differential_probe", "id", {"sqli"}) is True
+    assert probe_compatible("oob_probe", "id", {"sqli"}) is False
+    assert probe_compatible("ssti_probe", "name", {"xss"}) is False
+    assert probe_compatible("nosqli_probe", "username", {"nosqli"}) is True
+
+
+def test_probe_routing_uses_parameter_shape_for_broad_scan():
+    assert probe_compatible("oob_probe", "callback_url", set()) is True
+    assert probe_compatible("oob_probe", "product_id", set()) is False
+    assert probe_compatible("misconfig_probe", "next", set()) is True
+    assert probe_compatible("ssti_probe", "template_name", set()) is True
+    assert probe_compatible("nosqli_probe", "username", set()) is True
+
+
+def test_instruction_tags_do_not_treat_named_non_sql_injection_as_sqli():
+    assert instruction_tags("confirm XSS injection") == {"xss"}
+    assert instruction_tags("confirm SSTI template injection") == {"ssti"}
+    assert instruction_tags("validate injection behavior") == {"sqli"}

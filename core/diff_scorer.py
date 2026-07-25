@@ -37,6 +37,8 @@ _SQL_ERROR_TOKENS = (
     "mysql_fetch",
     "ora-01756",
     "sqlite error",
+    "sqlite_error",
+    "sqlite3.operationalerror",
     "postgresql query failed",
     "sqlstate[",
     "syntax error at or near",
@@ -200,3 +202,50 @@ def boolean_oracle(
             [f"true_similarity:{sim_true:.2f}", f"false_similarity:{sim_false:.2f}"],
         )]
     return []
+
+
+def paired_boolean_oracle(
+    true_test: ResponseSnapshot,
+    false_test: ResponseSnapshot,
+    true_repeat: ResponseSnapshot,
+    false_repeat: ResponseSnapshot,
+    *,
+    max_pair_similarity: float = 0.995,
+    min_repeat_similarity: float = 0.9,
+    min_length_delta: int = 64,
+) -> list[dict[str, Any]]:
+    """Confirm a stable tautology/contradiction response split.
+
+    Some SQL contexts cannot preserve the benign baseline when closing quotes or nested
+    parentheses. For those, two otherwise identical payloads that differ only by ``1=1`` vs
+    ``1=2`` are sent twice each. A verdict requires stable repeats, matching non-error status,
+    a material body-size delta, and a repeatable true/false content divergence. This avoids
+    treating ordinary dynamic pages or one-off response noise as an injection oracle.
+    """
+    snapshots = (true_test, false_test, true_repeat, false_repeat)
+    if len({snapshot.status for snapshot in snapshots}) != 1 or true_test.status >= 500:
+        return []
+    true_stability = body_similarity(true_test.body, true_repeat.body)
+    false_stability = body_similarity(false_test.body, false_repeat.body)
+    pair_similarity = body_similarity(true_test.body, false_test.body)
+    true_length = (true_test.length + true_repeat.length) / 2
+    false_length = (false_test.length + false_repeat.length) / 2
+    length_delta = abs(true_length - false_length)
+    if (
+        true_stability < min_repeat_similarity
+        or false_stability < min_repeat_similarity
+        or pair_similarity > max_pair_similarity
+        or length_delta < min_length_delta
+    ):
+        return []
+    return [_finding(
+        "BooleanInjection", CONFIRMED, 0.92,
+        "Repeated tautology and contradiction payloads produced stable but materially "
+        "different responses, proving input-controlled query logic.",
+        [
+            f"pair_similarity:{pair_similarity:.2f}",
+            f"true_repeat_similarity:{true_stability:.2f}",
+            f"false_repeat_similarity:{false_stability:.2f}",
+            f"length_delta:{int(length_delta)}",
+        ],
+    )]

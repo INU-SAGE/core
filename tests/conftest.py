@@ -12,6 +12,10 @@ PROJECT_PARENT = PACKAGE_ROOT.parent
 
 if str(PROJECT_PARENT) not in sys.path:
     sys.path.insert(0, str(PROJECT_PARENT))
+if str(PACKAGE_ROOT) not in sys.path:
+    # The console-script form (`pytest`) starts with .venv/bin on sys.path, unlike
+    # `python -m pytest`. Keep test helper imports stable for both entrypoints.
+    sys.path.insert(0, str(PACKAGE_ROOT))
 
 
 @pytest.fixture(autouse=True)

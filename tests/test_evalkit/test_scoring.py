@@ -78,13 +78,69 @@ def test_aggregate_micro_metrics_and_per_class():
     assert agg["per_class"]["IDOR"]["detected"] == 0
 
 
+def test_aggregate_includes_runtime_percentiles_and_tool_metrics():
+    scores = [
+        score_run(
+            target=f"t{index}",
+            expected_classes=["SQLi"],
+            metrics={
+                "wall_time_sec": wall,
+                "tool_runs": index,
+                "cache_hits": index - 1,
+                "http_request_steps": 1,
+                "request_count": 3,
+                "tool_counts": {"http_request": 1, "dom_xss_probe": index - 1},
+            },
+        )
+        for index, wall in enumerate((1.0, 2.0, 3.0, 4.0), start=1)
+    ]
+    perf = aggregate(scores)["performance"]
+    assert perf["wall_time_sec"] == {
+        "count": 4,
+        "total": 10.0,
+        "min": 1.0,
+        "p50": 2.5,
+        "p95": 3.85,
+        "max": 4.0,
+    }
+    assert perf["tool_runs"] == 10
+    assert perf["cache_hits"] == 6
+    assert perf["cache_hit_rate"] == 0.6
+    assert perf["http_request_steps"] == 4
+    assert perf["request_count"] == 12
+    assert perf["tool_counts"] == {"dom_xss_probe": 6, "http_request": 4}
+
+
 def test_compare_to_baseline_deltas():
-    before = {"recall": 0.5, "confirmed_recall": 0.25, "total_detected": 2, "false_positives": 1}
-    after = {"recall": 0.75, "confirmed_recall": 0.5, "total_detected": 3, "false_positives": 0}
+    before = {
+        "recall": 0.5,
+        "confirmed_recall": 0.25,
+        "total_detected": 2,
+        "false_positives": 1,
+        "performance": {
+            "wall_time_sec": {"p50": 4.0, "p95": 8.0},
+            "tool_runs": 12,
+            "http_request_steps": 5,
+        },
+    }
+    after = {
+        "recall": 0.75,
+        "confirmed_recall": 0.5,
+        "total_detected": 3,
+        "false_positives": 0,
+        "performance": {
+            "wall_time_sec": {"p50": 3.0, "p95": 6.5},
+            "tool_runs": 10,
+            "http_request_steps": 4,
+        },
+    }
     diff = compare_to_baseline(before, after)
     assert diff["recall"]["delta"] == 0.25
     assert diff["total_detected"]["delta"] == 1
     assert diff["false_positives"]["delta"] == -1
+    assert diff["wall_time_p50_sec"]["delta"] == -1.0
+    assert diff["wall_time_p95_sec"]["delta"] == -1.5
+    assert diff["tool_runs"]["delta"] == -2
 
 
 def test_score_target_bridges_harness_and_scoring():
@@ -92,10 +148,12 @@ def test_score_target_bridges_harness_and_scoring():
     output = RunOutput(
         candidates=[],
         confirmations=[{"vuln_class": "sql_error_disclosure", "status": "likely"}],
+        metrics={"wall_time_sec": 1.25},
     )
     score = score_target(spec, output)
     assert score.detected == ["SQLi"]
     assert score.confirmed == []  # only 'likely', not confirmed
+    assert score.metrics == {"wall_time_sec": 1.25}
 
 
 def test_target_spec_from_dict_defaults():
@@ -103,3 +161,19 @@ def test_target_spec_from_dict_defaults():
     assert spec.name == "http://x"
     assert spec.profile == "normal"
     assert spec.expected_flag is True
+
+
+def test_score_target_allows_explicit_out_of_case_findings():
+    spec = TargetSpec(
+        name="demo",
+        target="http://x",
+        expected_classes=["SQLi"],
+        allowed_classes=["SecurityMisconfiguration"],
+    )
+    output = RunOutput(confirmations=[
+        {"vuln_class": "SQLi", "status": "confirmed"},
+        {"vuln_class": "SecurityMisconfiguration", "status": "confirmed"},
+    ])
+    score = score_target(spec, output)
+    assert score.confirmed == ["SQLi"]
+    assert score.false_positives == []

@@ -2,7 +2,9 @@
 
 ## 1. 프로젝트 한줄 요약
 
-SAGE는 웹 타깃, 로컬 저장소, MCP 서버를 대상으로 하는 local-first 보안 탐색 오케스트레이터다.
+SAGE는 허가된 버그바운티/워게임 웹 타깃, 로컬 저장소, MCP 서버를 대상으로 하는
+scope-controlled 보안 탐색 오케스트레이터다. evidence와 민감한 분석 상태는 local-first로
+보관하지만, 실행 목표를 로컬 성능에 한정하지 않는다.
 
 단순히 여러 보안 도구를 순서대로 실행하는 스캐너가 아니라, 실행 결과를 evidence로 저장하고, 그 evidence를 지식 그래프와 후보 취약점 큐로 바꾼 뒤, 필요하면 LLM 검증과 PoC handoff까지 이어가는 구조를 가진다.
 
@@ -271,17 +273,104 @@ artifacts/handoff/SAGE-FINDING-0001/
 ├── 02_validation.md
 ├── 03_poc_plan.md
 ├── 04_poc_result.md
+├── 05_bug_bounty_report.md
+├── poc_bundle.json
+├── reproduce.sh
 └── evidence/
     ├── request_baseline.http
     ├── response_baseline.txt
     ├── request_test.http
     ├── response_test.txt
-    └── diff.txt
+    ├── diff.txt
+    ├── tool_observations.json
+    ├── class_proof.json
+    ├── source_evidence.json
+    ├── browser_console.txt       # XSS 실행 성공 시
+    ├── browser_dom.html          # XSS 실행 성공 시
+    ├── session.sanitized.har     # 응답 body 없이 request/status/hash 보존
+    ├── browser_execution.png     # XSS 실행 성공 시
+    ├── browser_execution.redacted.png  # OCR 마스킹이 수행된 경우
+    └── screenshot_redaction.json
+
+artifacts/handoff/submission/
+├── index.md                      # confirmed + 중복 제거된 제출 목록
+├── index.json                    # 전체 triage 상태
+└── confirmed/                    # 확정 finding 바로가기
 ```
 
 이 흐름은 “Codex가 후보를 만들고, Claude가 검증하고, Codex가 PoC 계획/결과를 정리한다”는 모델 간 역할 분리를 염두에 둔 구조다.
 
-PoC는 바로 위험한 exploit을 실행하는 것이 아니라, 기본적으로 harmless marker 기반 baseline/test/diff 비교로 제한되어 있다.
+PoC는 바로 위험한 exploit을 실행하는 것이 아니라, 취약점 종류별 비파괴 증명 방식으로 제한되어 있다.
+
+| 취약점 | 증명 방식 | 요청 상한/데이터 제한 |
+|---|---|---|
+| SQLi | response-informed baseline/true/false boolean oracle | 최대 8개 안전 문맥 후보, 첫 안정 증명에서 중단, 레코드 추출 없음 |
+| XSS | 실제 브라우저에서 unique window marker 실행 | reflected/DOM 및 submit-then-view stored action, 쿠키 탈취 없음 |
+| SSRF | authorized collaborator의 unique token callback | 단일 SSRF family, 내부 데이터 접근 없음 |
+| IDOR/AuthZ | 사용자 A/B와 anonymous 응답 비교 | 최대 두 test identity, credential 저장 없음 |
+| SSTI | 임의 산술식의 계산 결과 확인 | 최대 두 payload, 명령 실행 없음 |
+| NoSQLi | literal/$eq/$ne 3-way oracle | 3회, 데이터 덤프 없음 |
+| 기타 | harmless marker baseline/test diff | 2회 |
+
+`05_bug_bounty_report.md`는 제출용 설명과 재현 절차를, `poc_bundle.json`은 같은 내용을
+기계 판독 가능한 형태로, `reproduce.sh`는 credential placeholder를 사용한 curl 명령으로 남긴다.
+보고서에는 취약점 유형별 CWE와 CVSS v3.1 vector 초안도 포함되지만, 실제 프로그램의 인증 조건,
+scope change, 업무 영향을 반영해 제출자가 다시 계산해야 한다.
+텍스트 산출물은 Authorization/Cookie/token/password/flag/query secret을 마스킹한다. sanitized HAR는
+응답 body를 생략하고 raw/canonical fingerprint만 보존한다. 브라우저 스크린샷은 Pillow/pytesseract와
+Tesseract가 있으면 이메일, flag, JWT, token/password 표현, 카드번호 후보를 OCR 마스킹한다. OCR을 사용할
+수 없거나 화면 문맥상 민감정보가 남을 수 있으므로 제출 전 사람 검토는 여전히 필요하다.
+
+### 4.8 캡처 요청 재현과 실전 랩
+
+`sage run-request`는 Burp/브라우저에서 가져온 raw HTTP, curl, HAR를 읽는다. 전체 인증값과 body는
+메모리에만 두고 planner/evidence에는 opaque template ID와 injection point만 전달한다. query/form/JSON,
+GraphQL variable, 숫자 path segment, 제한된 `X-*` header를 변이하며 HTML CSRF token을 실행 직전에
+새로 받을 수 있다.
+
+`evalkit/labctl.py`와 `evalkit/docker-compose.benchmark.yml`은 Juice Shop, DVWA, WebGoat, crAPI를
+loopback-only로 관리한다. deterministic positive/negative suite는 release gate로 유지하고, 이 외부 앱
+matrix는 실제 앱 변화와 세션/CSRF/WAF 조건에서 confirmed recall을 따로 측정하는 용도다.
+
+### 4.9 Interactive Chromium 로그인
+
+`--interactive-login`을 사용하면 scan 전에 Playwright Chromium을 `headless=False`로 열고 사용자가
+직접 로그인, MFA, CAPTCHA, SSO를 완료할 수 있다. 로그인 단계에서는 password field, DOM, screenshot,
+network body를 수집하지 않는다. 완료 후 Playwright `storage_state()`를 파일 경로 없이 메모리에서 받고,
+같은 run의 browser context에 localStorage/cookie를 복원한다. 대상 도메인 cookie와 사용자가 명시한
+storage token만 built-in HTTP runner에 전달한다.
+
+인증 세션이 활성화된 run은 response cache를 끈다. 서로 다른 origin으로 redirect될 때 explicit
+Authorization/Cookie를 제거하고, 명령 종료 시 cookie jar, token header, identity, imported request
+template, browser storage state를 모두 비운다. 외부 scanner command line에는 인증정보를 전달하지 않는다.
+
+```text
+visible Chromium login
+  -> memory-only storage state
+  -> browser probe context
+  -> target-only HTTP cookie/header
+  -> run
+  -> sensitive runtime cleanup
+```
+
+Windows/macOS/GUI Linux에서 같은 구조를 사용한다. Docker/CI/headless 환경은 기존 raw request 또는
+수동 token import 경로를 사용한다.
+
+`--interactive-identity NAME[=LOGIN_URL]`을 최대 두 번 반복하면 attacker/victim 로그인을 순차적으로
+각각 새로운 visible Chromium browser/context에서 받는다. 첫 번째 identity만 일반 HTTP/browser scan의
+기본 session이 되고, 두 storage state와 sessionStorage는 이름별로 분리된다. HTTP로 변환 가능한 target
+cookie 또는 `--login-token-key` token이 있는 identity는 기존 AuthZ/IDOR probe에 우선순위대로 전달되어
+동일 request를 attacker, victim, anonymous로 재생한다. planner/evidence에는 identity label과 response
+status/length/hash만 남으며 credential 값은 남지 않는다. browser step의 `params.identity`로 특정 named
+storage state를 선택할 수 있고, 존재하지 않는 identity 이름은 기본 계정으로 fallback하지 않고 실패한다.
+
+```bash
+sage run https://app.example.com/api/orders/42 \
+  --interactive-identity attacker=https://app.example.com/login \
+  --interactive-identity victim=https://app.example.com/login \
+  --login-token-key access_token \
+  --scope app.example.com
+```
 
 ## 5. 차별적인 부분
 
@@ -445,7 +534,7 @@ SAGE의 handoff 구조는 단순히 LLM을 한 번 호출하는 것이 아니라
 - LLM이 없더라도 heuristic mode로 동작한다.
 - 로컬 코드 분석과 웹 타깃 검증을 연결할 수 있다.
 - MCP audit가 별도 기능으로 들어가 있어 최신 LLM tooling 보안 주제와 연결된다.
-- 테스트가 222개 있고 현재 전체 통과한다.
+- 테스트가 549개 있고 현재 전체 통과한다(2026-07-20 네트워크 하드닝 기준).
 
 ## 8. 현재 구조상 약점 또는 개선 포인트
 
@@ -519,7 +608,9 @@ symbol_search
 
 SAGE의 차별점은 “LLM 보안 에이전트”라는 말보다 다음 문장으로 설명하는 것이 더 정확하다.
 
-> SAGE는 보안 도구 실행 결과를 evidence로 구조화하고, 그 evidence를 후보 취약점 큐와 검증 루프로 연결하는 local-first 보안 오케스트레이터다.
+> SAGE는 허가된 버그바운티/워게임 표적에서 보안 도구 실행 결과를 evidence로 구조화하고,
+> scope와 네트워크 예산을 강제한 채 그 evidence를 후보 취약점 큐와 검증 루프로 연결하는
+> 보안 오케스트레이터다.
 
 발표에서 강조하기 좋은 키워드는 다음이다.
 

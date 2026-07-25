@@ -96,6 +96,7 @@ tools:
       local:
         command: "sh"
         args: ["-lc", "{command}"]
+        network_access: unrestricted
     policy:
       destructive: false
       high_risk: true
@@ -143,6 +144,40 @@ tools:
         field: "value"
         confidence: 0.8
 
+  ssti_probe:
+    category: agent
+    summary: "Server-Side Template Injection probe: inject template arithmetic and confirm evaluation of the product"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "ssti_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.9
+
+  nosqli_probe:
+    category: agent
+    summary: "NoSQL operator-injection probe: compare literal, $eq, and $ne query behavior"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "nosqli_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.9
+
   oob_probe:
     category: agent
     summary: "Out-of-band probe: inject token-bearing callback URLs (SSRF/RCE/SQLi/XXE) and correlate collaborator callbacks"
@@ -176,6 +211,23 @@ tools:
       - type: "diff_finding"
         field: "value"
         confidence: 0.85
+
+  xss_exfil_probe:
+    category: agent
+    summary: "Weaponize a confirmed XSS: submit a cookie-exfiltration payload to a victim-bot endpoint and capture the beaconed secret/flag via OOB"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "xss_exfil_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "oob_probe"
+        field: "value"
+        confidence: 0.9
 
   authz_probe:
     category: agent
@@ -270,6 +322,7 @@ tools:
       local:
         command: "subfinder"
         args: ["-d", "{target}", "-silent"]
+        network_access: raw
       container:
         image: "projectdiscovery/subfinder:latest"
         command: "subfinder"
@@ -290,10 +343,12 @@ tools:
       local:
         command: "naabu"
         args: ["-host", "{target}", "-silent", "-top-ports", "100"]
+        network_access: raw
       container:
         image: "projectdiscovery/naabu:latest"
         command: "naabu"
         args: ["-host", "{target}", "-silent", "-top-ports", "100"]
+        network_access: raw
     parser: "parsers.recon.naabu"
     outputs:
       - type: "port"
@@ -310,10 +365,17 @@ tools:
       local:
         command: "httpx"
         args: ["-u", "{target}", "-title", "-status-code", "-tech-detect", "-silent"]
+        proxy_args: ["-http-proxy", "{proxy_url}"]
+        traffic_args: ["-rl", "{network_max_rps}", "-threads", "{network_concurrency}", "-retries", "{network_retries}", "-timeout", "{network_timeout}"]
+        tls_intercept: true
       container:
         image: "projectdiscovery/httpx:latest"
         command: "httpx"
+        use_image_entrypoint: true
         args: ["-u", "{target}", "-title", "-status-code", "-tech-detect", "-silent"]
+        proxy_args: ["-http-proxy", "{proxy_url}"]
+        traffic_args: ["-rl", "{network_max_rps}", "-threads", "{network_concurrency}", "-retries", "{network_retries}", "-timeout", "{network_timeout}"]
+        tls_intercept: true
     parser: "parsers.recon.httpx"
     outputs:
       - type: "service"
@@ -330,6 +392,9 @@ tools:
       local:
         command: "katana"
         args: ["-u", "{target}", "-silent"]
+        proxy_args: ["-proxy", "{proxy_url}"]
+        traffic_args: ["-rl", "{network_max_rps}", "-c", "{network_concurrency}", "-retry", "{network_retries}", "-timeout", "{network_timeout}"]
+        tls_intercept: true
     parser: "parsers.recon.katana"
     policy:
       destructive: false
@@ -351,6 +416,9 @@ tools:
       local:
         command: "whatweb"
         args: ["{target}", "--log-brief=-", "--quiet"]
+        proxy_args: ["--proxy", "{proxy_host_port}"]
+        traffic_args: ["--max-threads", "{network_concurrency}", "--open-timeout", "{network_timeout}", "--read-timeout", "{network_timeout}"]
+        tls_intercept: true
     parser: "parsers.recon.whatweb"
     policy:
       destructive: false
@@ -382,16 +450,22 @@ tools:
     category: web
     summary: "XSS scan"
     install:
-      method: go
-      package: "github.com/hahwul/dalfox/v2@latest"
+      method: cargo
+      package: "dalfox"
     runners:
       local:
         command: "dalfox"
-        args: ["url", "{target}", "--silent"]
+        args: ["scan", "{target}", "--silence"]
+        proxy_args: ["--proxy", "{proxy_url}"]
+        traffic_args: ["--rate-limit", "{network_max_rps}", "--workers", "{network_concurrency}", "--retries", "{network_retries}", "--retry-delay", "{network_retry_backoff_ms}", "--timeout", "{network_timeout}"]
+        tls_intercept: true
       container:
         image: "hahwul/dalfox:latest"
         command: "dalfox"
-        args: ["url", "{target}", "--silent"]
+        args: ["scan", "{target}", "--silence"]
+        proxy_args: ["--proxy", "{proxy_url}"]
+        traffic_args: ["--rate-limit", "{network_max_rps}", "--workers", "{network_concurrency}", "--retries", "{network_retries}", "--retry-delay", "{network_retry_backoff_ms}", "--timeout", "{network_timeout}"]
+        tls_intercept: true
     parser: "parsers.web.dalfox"
     requires:
       - "http"
@@ -412,6 +486,8 @@ tools:
       local:
         command: "xsstrike"
         args: ["-u", "{target}"]
+        traffic_args: ["--threads", "{network_concurrency}", "--timeout", "{network_timeout}", "--delay", "{network_delay_sec}"]
+        tls_intercept: true
     parser: "parsers.web.xsstrike"
     policy:
       destructive: false
@@ -429,7 +505,10 @@ tools:
     runners:
       local:
         command: "sqlmap"
-        args: ["-u", "{target}", "--batch", "--level", "1", "--risk", "1", "--smart", "--threads", "1"]
+        args: ["-u", "{target}", "--batch", "--level", "1", "--risk", "1", "--smart"]
+        proxy_args: ["--proxy={proxy_url}"]
+        traffic_args: ["--threads={network_concurrency}", "--delay={network_delay_sec}", "--retries={network_retries}", "--timeout={network_timeout}"]
+        tls_intercept: true
     parser: "parsers.web.sqlmap"
     policy:
       destructive: false
@@ -474,6 +553,9 @@ tools:
       local:
         command: "ffuf"
         args: ["-u", "{target}/FUZZ", "-w", "{wordlist}", "-mc", "200,204,301,302,307,401,403", "-s"]
+        proxy_args: ["-x", "{proxy_url}"]
+        traffic_args: ["-rate", "{network_max_rps}", "-t", "{network_concurrency}", "-timeout", "{network_timeout}"]
+        tls_intercept: true
     parser: "parsers.web.ffuf"
     policy:
       destructive: false
@@ -492,6 +574,9 @@ tools:
       local:
         command: "dirsearch"
         args: ["-u", "{target}", "--plain-text-report=-", "--quiet-mode"]
+        proxy_args: ["--proxy={proxy_url}"]
+        traffic_args: ["--threads={network_concurrency}", "--max-rate={network_max_rps}", "--delay={network_delay_sec}", "--timeout={network_timeout}", "--retries={network_retries}"]
+        tls_intercept: true
     parser: "parsers.web.dirsearch"
     policy:
       destructive: false
@@ -569,10 +654,16 @@ tools:
       local:
         command: "testssl.sh"
         args: ["--quiet", "{target}"]
+        proxy_args: ["--proxy", "{proxy_host_port}"]
+        traffic_args: ["--mode", "serial", "--connect-timeout", "{network_timeout}", "--openssl-timeout", "{network_timeout}"]
+        tls_intercept: false
       container:
         image: "drwetter/testssl.sh:latest"
         command: "testssl.sh"
         args: ["--quiet", "{target}"]
+        proxy_args: ["--proxy", "{proxy_host_port}"]
+        traffic_args: ["--mode", "serial", "--connect-timeout", "{network_timeout}", "--openssl-timeout", "{network_timeout}"]
+        tls_intercept: false
     parser: "parsers.infra.testssl"
     outputs:
       - type: "finding"

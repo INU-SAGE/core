@@ -39,6 +39,22 @@ def test_runtime_fallbacks_to_container_after_local_not_found():
     assert len(result["attempts"]) == 2
 
 
+def test_runtime_registers_imported_request_only_on_http_runner():
+    runtime = ExecutionRuntime()
+    template_id = runtime.configure_request_template(
+        {
+            "template_id": "req-one",
+            "method": "GET",
+            "url": "https://example.test/items?id=1",
+            "headers": {"Authorization": "Bearer secret"},
+            "body_kind": "none",
+            "body": None,
+        }
+    )
+    assert template_id == "req-one"
+    assert runtime.http.request_templates["req-one"]["headers"]["Authorization"] == "Bearer secret"
+
+
 def test_local_runner_executes_agent_shell_command():
     runner = LocalRunner()
     step = {"tool": "agent_shell", "target": "http://example.com", "params": {"command": "printf 'probe-ok'"}}
@@ -92,6 +108,22 @@ def test_local_runner_decodes_non_utf8_output_with_replacement(monkeypatch):
     assert result["runner"] == "local"
     assert result["exit_code"] == 0
     assert result["stdout"] == "ok-\ufffd-end"
+
+
+def test_local_runner_caps_large_tool_output():
+    runner = LocalRunner(max_output_bytes=16_384)
+    step = {
+        "tool": "agent_shell",
+        "target": "repo",
+        "params": {"command": "printf '%020000d' 0"},
+    }
+    tool = {"runners": {"local": {"command": "sh", "args": ["-lc", "{command}"]}}}
+
+    result = runner.run(step, tool)
+
+    assert result["output_truncated"] is True
+    assert result["stdout"].endswith("[SAGE tool output truncated]")
+    assert len(result["stdout"].encode("utf-8")) < 17_000
 
 
 def test_local_runner_executes_in_requested_workdir(tmp_path):
@@ -347,6 +379,45 @@ def test_http_runner_can_submit_known_form():
     assert ("reflection", "needle") in values
 
 
+def test_http_runner_get_form_replaces_submitted_fields_and_keeps_companions():
+    runner = HTTPRunner()
+    captured = {}
+    runner.known_forms["http://example.com/search?q=old&Submit=Submit"] = [
+        {
+            "action": "http://example.com/search?q=old&Submit=Submit",
+            "method": "GET",
+            "fields": ["q"],
+            "source_url": "http://example.com/search?q=old&Submit=Submit",
+        }
+    ]
+    step = {
+        "tool": "form_submit",
+        "target": "http://example.com/search?q=old&Submit=Submit",
+        "params": {
+            "source_url": "http://example.com/search?q=old&Submit=Submit",
+            "fields": {"q": "needle"},
+        },
+    }
+
+    class _Response:
+        url = "http://example.com/search?Submit=Submit&q=needle"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = "needle"
+
+    class _Session:
+        def request(self, **kwargs):
+            captured.update(kwargs)
+            return _Response()
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(step, {"runners": {"builtin": {"kind": "form_submit"}}})
+
+    assert result["exit_code"] == 0
+    assert captured["url"] == "http://example.com/search?Submit=Submit"
+    assert captured["params"] == {"q": "needle"}
+
+
 def test_http_runner_detects_command_output_hints():
     runner = HTTPRunner()
     step = {
@@ -540,9 +611,16 @@ def test_browser_runner_form_observations_are_valid_json(monkeypatch):
         def title(self):
             return "Login"
 
-    class _Browser:
+    class _Context:
         def new_page(self):
             return _Page()
+
+        def close(self):
+            return None
+
+    class _Browser:
+        def new_context(self):
+            return _Context()
 
         def close(self):
             return None
@@ -750,3 +828,4 @@ def test_http_runner_mcp_probe_supports_sse_transport(monkeypatch):
     assert ("service", "mcp_sse") in values
     assert ("endpoint", "http://example.com/messages?sessionId=abc-123") in values
     assert ("exposure", "dangerous_tool:run_shell") in values
+    assert result["http_requests"] == 2

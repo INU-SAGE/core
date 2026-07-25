@@ -1,6 +1,9 @@
 # SAGE
 
-SAGE is a local-first security exploration tool for web targets, repositories, and MCP servers. It combines structured tool execution, adaptive planning, evidence tracking, and staged LLM review in a terminal-friendly workflow.
+SAGE is a scope-controlled security exploration tool for authorized bug-bounty targets,
+wargames, web applications, repositories, and MCP servers. Local labs are its reproducible
+test fixtures, not its operating boundary. It combines structured tool execution, adaptive
+planning, evidence tracking, and staged LLM review in a terminal-friendly workflow.
 
 ## Highlights
 
@@ -38,6 +41,60 @@ Run with explicit CRS candidate and budget limits:
 ```bash
 sage run http://localhost:5001/ --max-candidates 5 --llm-budget-usd 0.50
 ```
+
+Bound active HTTP traffic and stop targeted scans after the requested class is confirmed:
+
+```bash
+sage run https://target.example/ \
+  --scan-mode quick \
+  --max-requests 200 \
+  --max-rps 10 \
+  --max-network-concurrency 4 \
+  --max-retries 1 \
+  --retry-backoff 0.5 \
+  --max-wall-time 45
+```
+
+The production defaults are deliberately target-friendly:
+
+| scan mode | requests | RPS | HTTP wall time | in flight | retries | backoff |
+|---|---:|---:|---:|---:|---:|---:|
+| quick | 500 | 5 | 60s | 2 | 1 | 0.5s |
+| balanced | 2,000 | 10 | 300s | 4 | 2 | 0.75s |
+| deep | 10,000 | 20 | 900s | 6 | 2 | 1.0s |
+
+Every retry is charged as another request. Numeric `Retry-After` is honored; otherwise SAGE
+uses exponential backoff. `--stop-on-confirmed` defaults on for quick scans; use
+`--no-stop-on-confirmed` when a targeted scan must continue collecting additional evidence.
+The same limits can be configured with `SAGE_MAX_REQUESTS`, `SAGE_MAX_RPS`,
+`SAGE_MAX_WALL_TIME_SEC`, `SAGE_MAX_NETWORK_CONCURRENCY`, `SAGE_MAX_RETRIES`,
+`SAGE_RETRY_BACKOFF_SEC`, and `SAGE_STOP_ON_CONFIRMED`.
+
+The request budget is shared by builtin HTTP probes, Playwright browser traffic, and HTTP
+traffic from local/container tools. `metrics.json` reports the split under
+`request_count_by_channel` (`builtin_http`, `browser`, `external_tool_http`). Plain HTTP is
+counted exactly. HTTPS-capable adapters use a run-only CA and counting-proxy TLS interception,
+so each decrypted request is charged exactly. TLS analyzers and certificate-pinned clients are
+not intercepted: each `CONNECT` is conservatively charged once and `request_count_exact` is
+set to `false`. A successful external tool with no observable proxy traffic is reported as
+`unverified_zero`, never as exact.
+
+### Scope and egress enforcement
+
+- `exploit` runs require an explicit `--scope`; safe/normal web runs default to the exact target
+  hostname only.
+- Every redirect and browser subresource is rechecked. Wildcards and CIDRs are supported;
+  private/link-local results require an explicit matching CIDR (or explicit `localhost`).
+- DNS answers are pinned for the run, and the counting proxy connects to the authorized resolved
+  IP while retaining the original Host/SNI value. DNS changes are denied.
+- `SAGE_EGRESS_MODE=strict` is the default. macOS local tools are OS-sandboxed to the counting
+  proxy; containers run on an internal Docker network with only a proxy relay. A direct socket
+  bypass therefore fails at the network layer.
+- Raw DNS/SYN tools and remote runners fail closed when exact scoped enforcement is unavailable.
+  `SAGE_EGRESS_MODE=audit` opts into proxy-only local execution; remote execution additionally
+  requires `SAGE_ALLOW_UNMETERED_REMOTE=1`. These modes are intentionally approximate.
+
+Use `--insecure-tls` only for an authorized self-signed lab; normal targets verify TLS.
 
 Run a web target with local source context first:
 
@@ -123,8 +180,12 @@ Then update the actual endpoint URLs, model names, and API keys for your environ
 sage run <target>
 sage run <target> --handoff --handoff-dir artifacts/handoff
 sage run <target> --context ./app.py --description "problem or website notes"
+sage run <target> --max-requests 200 --max-rps 10 --max-wall-time 45
 sage run <target> --poc
 sage run <target> --handoff --wargame
+sage run <target> --interactive-login --scope example.com
+sage run <target> --interactive-identity attacker=<login-url> --interactive-identity victim=<login-url>
+sage run-request request.txt --format auto --scope example.com --poc
 sage verify <target> --offline
 sage verify <target>
 sage mcp-audit <target>
@@ -135,6 +196,64 @@ sage check
 sage llm-check
 sage tui [target]
 ```
+
+`run-request` accepts a raw HTTP request, a copied curl command, or a HAR file (`--har-entry N`).
+The imported Authorization/Cookie/body is kept only in the in-memory runtime template and is not
+written to planner steps or snapshots. Query, form, nested JSON/GraphQL variables, numeric path
+segments, and selected `X-*` headers become bounded injection points. For expiring HTML CSRF tokens,
+add `--csrf-url`, `--csrf-field`, and optionally `--csrf-header`; use `--identities-file` for two
+operator-owned IDOR/AuthZ sessions.
+
+### Interactive browser login
+
+For an authenticated target, SAGE can open a visible Chromium window before the run:
+
+```bash
+sage run https://app.example.com/dashboard \
+  --interactive-login \
+  --login-url https://app.example.com/login \
+  --login-identity attacker \
+  --scope app.example.com
+```
+
+Complete the login, MFA, CAPTCHA, or same-site SSO in the window, return to the target,
+then press Enter in the terminal. The browser storage state is reused by Playwright probes;
+target-domain cookies are also installed in the built-in HTTP runner. Nothing is written to
+a storage-state file. Authenticated runs disable the response cache and erase cookies, tokens,
+request templates, and identity material from the runtime when the command finishes.
+
+Useful options:
+
+- `--login-complete-url '**/dashboard*'`: detect completion automatically instead of waiting for Enter
+- `--auth-scope login.example-idp.com`: explicitly permit an SSO/CDN host needed during login
+- `--login-token-key access_token`: map that target local/sessionStorage key to an in-memory Bearer header for HTTP probes
+- `--login-browser chromium|chrome|msedge`: choose the visible channel; Chromium is the default
+- `--insecure-tls`: allow a self-signed authorized lab during login and scanning
+
+The same command works in native Windows, macOS, and graphical Linux environments. Docker,
+headless servers, and most CI jobs should continue to use imported cookies/tokens. Login capture
+does not inspect password fields, save page HTML, take screenshots, or record network bodies.
+Every login/SSO resource host must be explicitly covered by the target host or `--auth-scope`.
+
+For an IDOR/AuthZ comparison, capture two operator-owned accounts in separate browser contexts:
+
+```bash
+sage run https://app.example.com/api/orders/42 \
+  --interactive-identity attacker=https://app.example.com/login \
+  --interactive-identity victim=https://app.example.com/login \
+  --login-token-key access_token \
+  --scope app.example.com
+```
+
+SAGE opens the two visible Chromium logins sequentially. The first identity becomes the default
+session for ordinary authenticated HTTP/browser probes; both identities are kept isolated and
+are replayed by the AuthZ/IDOR probe alongside an anonymous request. A named browser step can set
+`params.identity` to either captured label. `--interactive-identity` implies interactive login,
+may be repeated at most twice, and rejects duplicate labels before opening a browser. If the app
+uses a cookie session, no token option is needed; if it uses target local/sessionStorage, specify
+the storage key with `--login-token-key` so HTTP replay can use it.
+Only the built-in HTTP/browser channels inherit the interactive session; credentials are never
+placed on external-tool command lines.
 
 ## Handoff Packets
 
@@ -149,12 +268,28 @@ Each handoff directory contains Markdown packets with YAML frontmatter:
 
 - `01_candidate.md`: Codex recon candidate for Claude validation
 - `02_validation.md`: validation decision and safety constraints
-- `03_poc_plan.md`: harmless marker-based PoC plan, only after validator approval
+- `03_poc_plan.md`: vulnerability-specific, bounded PoC plan, only after validator approval
 - `04_poc_result.md`: PoC result/evidence summary when auto result writing is enabled
-- `evidence/`: baseline/test/diff evidence files for future PoC execution
+- `05_bug_bounty_report.md`: submission-oriented report with reproduction steps, impact, and remediation
+- `poc_bundle.json`: redacted machine-readable candidate/validation/PoC bundle
+- `reproduce.sh`: redacted curl reproduction commands with credential placeholders
+- `evidence/`: baseline/test/diff, source evidence, deterministic observations, and browser/OOB proof files
+- `submission/index.md`: confirmed-only, deduplicated triage list; inconclusive/planned candidates are excluded
+- `submission/index.json`: complete machine-readable triage state
 
 PoC execution is gated by scope, validation decision, `poc_allowed`, human approval flags, and safety constraints.
 When allowed, SAGE writes baseline/test/diff files under `evidence/`.
+SQLi uses a bounded, non-extractive, response-informed true/false grammar and records payload lineage;
+XSS requires real browser JavaScript execution and records console/DOM/screenshot evidence, including
+stored-XSS submit-then-view actions; SSRF requires an OOB token callback; and IDOR/AuthZ replays through at most
+two operator-owned identities plus anonymous without persisting their credentials. SSTI and NoSQLi use
+arithmetic and three-way operator oracles. Unsupported classes retain the generic harmless-marker fallback.
+Text artifacts redact common authorization headers, cookies, tokens, passwords, flags, and query-string
+secrets. `session.sanitized.har` omits response bodies but retains status/length/raw and canonical hashes.
+Screenshots use optional OCR masking (`pip install -e '.[evidence]'` plus the Tesseract system binary); if
+OCR is unavailable, SAGE records that limitation and the retained local screenshot requires manual review.
+The report includes CWE and CVSS v3.1 vector suggestions as reviewer-editable starting points, not final
+program severity decisions.
 Use `--no-auto-poc` to stop after writing the approved PoC plan.
 Use `--wargame` only for explicitly authorized challenge targets; it keeps scope enforcement but allows scoped flag-capture PoC behavior.
 Use `--poc` when you want the handoff/PoC path without wargame flag-capture relaxation.
@@ -183,6 +318,86 @@ Run the local release gate:
 ```bash
 ./scripts/release_check.sh
 ```
+
+## Detection Quality Gates
+
+SAGE ships deterministic positive and benign-negative suites so recall and false positives
+can be checked without an external target or LLM calls:
+
+```bash
+python -m sage.evalkit.run_eval --suite --cache-mode cold
+python -m sage.evalkit.run_eval --negative-suite --cache-mode cold
+./scripts/quality_gate.sh
+```
+
+The release quality gate requires full detected and confirmed recall, zero confirmed false
+positives, zero execution errors, and a configurable wall-time p95 ceiling. It writes the
+machine-readable result to `artifacts/quality-gate.json`. GitHub Actions runs this gate,
+the test suite, and an isolated wheel-install check on pushes and pull requests.
+
+The negative suite covers benign operator-like parameter names, dynamic response bodies,
+safe redirects and CORS, escaped form reflection with CSP, ordinary authentication failure,
+and rate limiting. Only confirmed findings count as false positives.
+
+## External Vulnerable-App Benchmarks
+
+The packaged external manifest keeps third-party targets separate from the deterministic
+release gate. Run it only against local apps you control:
+
+```bash
+python -m sage.evalkit.run_eval \
+  --external-suite \
+  --external-targets evalkit/external_targets.yaml \
+  --require-available \
+  --external-min-confirmed-recall 1.0 \
+  --cache-mode cold
+```
+
+The manifest includes OWASP Juice Shop and DVWA, app-separated scoring, target availability
+checks, and an in-memory CSRF-aware DVWA login session. Follow the official local setup for
+[Juice Shop](https://github.com/juice-shop/juice-shop) or [DVWA](https://github.com/digininja/DVWA).
+Unavailable targets are reported as skipped; `--require-available` fails when none can be
+reached. A passing external run also requires zero execution errors and zero confirmed
+findings outside each case's `expected` or explicitly documented `allowed` classes.
+
+SAGE also includes a loopback-only lab controller. The default starts Juice Shop and DVWA;
+`extended` adds WebGoat and the upstream crAPI Compose stack:
+
+```bash
+python -m sage.evalkit.labctl up juice-shop
+python -m sage.evalkit.labctl up
+python -m sage.evalkit.labctl up extended
+python -m sage.evalkit.labctl status extended
+python -m sage.evalkit.labctl reset dvwa
+python -m sage.evalkit.labctl down extended
+```
+
+All packaged lab ports bind to `127.0.0.1`. The extended definitions track the official
+[WebGoat](https://github.com/WebGoat/WebGoat) and [crAPI](https://github.com/OWASP/crAPI) projects;
+they are deliberately vulnerable applications and must never be exposed to public interfaces.
+
+For an external OOB collaborator, set `SAGE_OOB_BASE_URL` and `SAGE_OOB_POLL_URL` (the latter may
+contain `{token}`). `SAGE_OOB_API_KEY` is accepted only in memory as a Bearer credential. SAGE polls
+for a bounded interval and confirms SSRF only when the sent token appears in returned interactions.
+
+Run the HTTPS edge benchmark to exercise self-signed TLS, CDN/WAF-like headers, 429 retries,
+exponential backoff, a scope-breaking redirect, exact TLS request accounting, and strict
+container egress:
+
+```bash
+python -m sage.evalkit.run_eval \
+  --edge-suite \
+  --cache-mode cold \
+  --save-baseline artifacts/edge-https-waf.json
+```
+
+## Browser-Guided XSS Validation
+
+Planner-generated browser interaction uses a bounded action DSL (`fill`, `click`, `press`,
+`select`, `check`, and bounded waits). It cannot execute arbitrary JavaScript. SAGE can use
+discovered form fields to drive custom DOM widgets, turn DOM/unescaped-output SAST sink hints
+into browser confirmation steps, and—only in an authorized exploit profile—chain a confirmed
+XSS parameter into a same-origin report/bot form discovered from collected form observations.
 
 ## Artifacts
 

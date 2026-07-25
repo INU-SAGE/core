@@ -5,8 +5,10 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import time
 from uuid import uuid4
 
+from sage.core.budget import BudgetedLLMClient, CandidateCRSBudget, LLMCallBudget
 from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.planner import AdaptivePlannerSelfCorrection
 from sage.execution.runner import ExecutionRuntime
@@ -27,6 +29,7 @@ class MCPAuditRunner:
     kg: KnowledgeGraph = field(default_factory=KnowledgeGraph)
     evidence: EvidenceStore = field(default_factory=EvidenceStore)
     max_steps: int = 8
+    llm_usage_budget: LLMCallBudget | None = field(default=None, init=False, repr=False)
 
     @staticmethod
     def _safe_target(target: str) -> str:
@@ -86,7 +89,18 @@ class MCPAuditRunner:
         for name in file_names:
             src = out_dir / name
             if src.exists():
-                write_text(str(latest_path / name), src.read_text(encoding="utf-8"))
+                dst = latest_path / name
+                try:
+                    if src.resolve() == dst.resolve() or (dst.exists() and src.samefile(dst)):
+                        continue
+                except OSError:
+                    pass
+                if dst.exists():
+                    dst.unlink()
+                try:
+                    os.link(src, dst)
+                except OSError:
+                    write_text(str(dst), src.read_text(encoding="utf-8"))
 
     @classmethod
     def sync_latest_artifacts(cls, target_root: Path, out_dir: Path, file_names: list[str]) -> None:
@@ -94,8 +108,8 @@ class MCPAuditRunner:
 
     @staticmethod
     def _role_configured(prefix: str) -> bool:
-        keys = ["MODEL"]
-        return any(f"{prefix}_{key}" in os.environ for key in keys)
+        keys = ["BASE_URL", "MODEL", "API_KEY", "PROVIDER"]
+        return any(os.environ.get(f"{prefix}_{key}", "").strip() for key in keys)
 
     def _initial_plan(self, target: str) -> deque:
         return deque([self.planner._render_mcp_probe_step(target)])
@@ -129,7 +143,23 @@ class MCPAuditRunner:
         write_text(str(snapshot_path), json.dumps(snapshot, indent=2, ensure_ascii=True))
 
     def run(self, target: str, instruction: str = "", max_steps: int | None = None) -> dict:
+        run_started = time.perf_counter()
         step_budget = max_steps or self.max_steps
+        budget = CandidateCRSBudget.from_env()
+        try:
+            verification_reserve = max(0, int(os.environ.get("SAGE_VERIFY_RESERVED_LLM_CALLS", "2")))
+        except ValueError:
+            verification_reserve = 2
+        self.llm_usage_budget = LLMCallBudget(
+            max_calls=budget.max_llm_calls,
+            verification_reserve=verification_reserve,
+        )
+        if hasattr(self.planner, "llm_budget"):
+            self.planner.llm_budget = self.llm_usage_budget
+        if hasattr(self.planner, "_llm_usable"):
+            self.planner._llm_usable = None if budget.max_llm_calls > 0 else False
+        if hasattr(self.planner, "_secondary_llm_usable"):
+            self.planner._secondary_llm_usable = None if budget.max_llm_calls > 0 else False
         manifest = load_tools_manifest()
         project_root = Path(__file__).resolve().parents[1]
         target_root = self._target_root_dir(project_root=project_root, target=target)
@@ -147,16 +177,31 @@ class MCPAuditRunner:
         completed_tools: set[str] = set()
         pending_tools = {str(item.get("tool", "")) for item in plan if item.get("tool")}
 
-        self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
-        write_text(str(runlog_path), json.dumps(run_logs, indent=2, ensure_ascii=True))
-        write_text(str(runlog_summary_path), SAGECoreOrchestrator._summarize_run_logs(run_logs))
-        self._sync_latest_dir(
-            target_root,
-            out_dir,
-            ["runlog.json", "runlog.summary.md", "snapshot.json"],
-        )
+        try:
+            checkpoint_every_steps = max(1, int(os.environ.get("SAGE_CHECKPOINT_EVERY_STEPS", "3")))
+        except ValueError:
+            checkpoint_every_steps = 3
+        try:
+            checkpoint_every_sec = max(0.1, float(os.environ.get("SAGE_CHECKPOINT_EVERY_SEC", "5")))
+        except ValueError:
+            checkpoint_every_sec = 5.0
+
+        def write_progress(status: str) -> None:
+            self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status=status)
+            write_text(str(runlog_path), json.dumps(run_logs, indent=2, ensure_ascii=True))
+            write_text(str(runlog_summary_path), SAGECoreOrchestrator._summarize_run_logs(run_logs))
+            self._sync_latest_dir(
+                target_root,
+                out_dir,
+                ["runlog.json", "runlog.summary.md", "snapshot.json"],
+            )
+            if hasattr(self.runtime, "flush_cache"):
+                self.runtime.flush_cache()
+
+        write_progress("running")
 
         steps_run = 0
+        last_checkpoint = time.monotonic()
         while plan and steps_run < step_budget:
             step = plan.popleft()
             signature = self._step_signature(step)
@@ -177,6 +222,9 @@ class MCPAuditRunner:
                     "exit_code": result.get("exit_code"),
                     "observations": len(observations),
                     "cached": bool(result.get("cached", False)),
+                    "duration_ms": float(result.get("duration_ms", 0.0) or 0.0),
+                    "http_requests": int(result.get("http_requests", 0) or 0),
+                    "http_response_bytes": int(result.get("http_response_bytes", 0) or 0),
                     "planner_source": step.get("planner_source", "bootstrap"),
                     "planner_rationale": step.get("planner_rationale", ""),
                     "planner_review_rationale": step.get("planner_review_rationale", ""),
@@ -213,34 +261,44 @@ class MCPAuditRunner:
                 pending_signatures.add(next_signature)
                 pending_tools.add("mcp_probe")
 
-            self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="running")
-            write_text(str(runlog_path), json.dumps(run_logs, indent=2, ensure_ascii=True))
-            write_text(str(runlog_summary_path), SAGECoreOrchestrator._summarize_run_logs(run_logs))
-            self._sync_latest_dir(
-                target_root,
-                out_dir,
-                ["runlog.json", "runlog.summary.md", "snapshot.json"],
-            )
+            if steps_run % checkpoint_every_steps == 0 or (time.monotonic() - last_checkpoint) >= checkpoint_every_sec:
+                write_progress("running")
+                last_checkpoint = time.monotonic()
 
+        report_llm = self._report_llm()
+        if report_llm is not None and self.llm_usage_budget is not None:
+            report_llm = BudgetedLLMClient(
+                client=report_llm,
+                budget=self.llm_usage_budget,
+                purpose="mcp_report",
+            )
         report_md = build_mcp_markdown_report(
             target=target,
             kg=self.kg,
             evidence=self.evidence,
             run_logs=run_logs,
             instruction=instruction,
-            llm=self._report_llm(),
+            llm=report_llm,
         )
         report_path = out_dir / "mcp_audit.md"
         evidence_path = out_dir / "mcp_evidence.json"
         write_text(str(report_path), report_md)
         write_text(str(evidence_path), json.dumps(self.evidence.to_list(), indent=2, ensure_ascii=True))
-        write_text(str(runlog_path), json.dumps(run_logs, indent=2, ensure_ascii=True))
-        write_text(str(runlog_summary_path), SAGECoreOrchestrator._summarize_run_logs(run_logs))
-        self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status="completed")
+        write_progress("completed")
+        metrics = {
+            "total_run_ms": round((time.perf_counter() - run_started) * 1000.0, 3),
+            "steps": steps_run,
+            "failed_steps": sum(1 for item in run_logs if int(item.get("exit_code", 0) or 0) != 0),
+            "cache_hits": sum(1 for item in run_logs if bool(item.get("cached", False))),
+            "http_requests": sum(int(item.get("http_requests", 0) or 0) for item in run_logs),
+            "llm": self.llm_usage_budget.to_dict() if self.llm_usage_budget is not None else {},
+        }
+        metrics_path = out_dir / "metrics.json"
+        write_text(str(metrics_path), json.dumps(metrics, indent=2, ensure_ascii=True))
         self._sync_latest_dir(
             target_root,
             out_dir,
-            ["mcp_audit.md", "mcp_evidence.json", "runlog.json", "runlog.summary.md", "snapshot.json"],
+            ["mcp_audit.md", "mcp_evidence.json", "runlog.json", "runlog.summary.md", "snapshot.json", "metrics.json"],
         )
         return {
             "target": target,
@@ -252,6 +310,8 @@ class MCPAuditRunner:
             "runlog_path": str(runlog_path),
             "runlog_summary_path": str(runlog_summary_path),
             "snapshot_path": str(snapshot_path),
+            "metrics_path": str(metrics_path),
+            "metrics": metrics,
             "steps_run": steps_run,
             "claims": self.evidence.claims_list(),
         }
@@ -264,12 +324,14 @@ class MCPAuditRunner:
             ("SAGE_VERIFY_LLM", "SAGE_LLM"),
         ]
         for prefix, fallback in role_order:
-            if prefix == "SAGE_VERIFY_LLM" or MCPAuditRunner._role_configured(prefix):
+            if MCPAuditRunner._role_configured(prefix):
                 try:
                     return LLMClient.from_env(prefix, fallback_prefix=fallback)
                 except LLMClientError:
                     continue
-        try:
-            return LLMClient.from_env("SAGE_LLM")
-        except LLMClientError:
-            return None
+        if MCPAuditRunner._role_configured("SAGE_LLM"):
+            try:
+                return LLMClient.from_env("SAGE_LLM", fallback_prefix=None)
+            except LLMClientError:
+                pass
+        return None

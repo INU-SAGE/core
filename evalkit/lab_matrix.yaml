@@ -1,0 +1,30 @@
+schema_version: sage.eval.labs.v1
+safe_binding: 127.0.0.1
+labs:
+  juice-shop:
+    kind: compose_profile
+    profile: juice-shop
+    availability_url: http://127.0.0.1:3000/
+    benchmark_group: juice-shop
+  dvwa:
+    kind: compose_profile
+    profile: dvwa
+    availability_url: http://127.0.0.1:4280/login.php
+    benchmark_group: dvwa
+  webgoat:
+    kind: compose_profile
+    profile: webgoat
+    availability_url: http://127.0.0.1:8080/WebGoat/
+    benchmark_group: webgoat
+  crapi:
+    kind: external_compose
+    repository: https://github.com/OWASP/crAPI.git
+    revision: main
+    compose_path: deploy/docker/docker-compose.yml
+    availability_url: http://127.0.0.1:8888/
+    benchmark_group: crapi
+    environment:
+      LISTEN_IP: 127.0.0.1
+
+default_labs: [juice-shop, dvwa]
+extended_labs: [juice-shop, dvwa, webgoat, crapi]

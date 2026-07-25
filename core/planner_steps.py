@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shlex
+import textwrap
 from typing import Any
 
+from sage.codeintel.indexer import SCAN_FILE_NAMES, SCAN_SUFFIXES, SKIP_DIRS
 from sage.core import planner_commands
 from sage.targets import detect_target_spec
 
@@ -155,17 +157,85 @@ def render_browser_visit_step(
     }
 
 
-def repo_recursive_dump_command(repo_root: str) -> str:
-    repo = shlex.quote(str(Path(repo_root).expanduser().resolve()))
-    return (
-        f"find {repo} "
-        "\\( -path '*/.git/*' -o -path '*/__pycache__/*' -o -name '*.pyc' \\) -prune -o "
-        "-type f -print | sort | "
-        "while read -r f; do "
-        "printf '===== FILE: %s =====\\n' \"$f\"; "
-        "cat \"$f\"; "
-        "printf '\\n'; "
-        "done"
+def repo_recursive_dump_command(
+    repo_root: str,
+    total_byte_budget: int = 256_000,
+    max_file_bytes: int = 128_000,
+) -> str:
+    """Build a deterministic, bounded repository dump command.
+
+    The helper is self-contained so it also works when the scanned repository is the
+    subprocess working directory and the SAGE source checkout is not on ``PYTHONPATH``.
+    """
+    repo = str(Path(repo_root).expanduser().resolve())
+    budget = max(1, int(total_byte_budget))
+    per_file = max(1, int(max_file_bytes))
+    script = textwrap.dedent(
+        f"""
+        import os
+        import stat
+        import sys
+
+        SKIP_DIRS = {tuple(sorted(SKIP_DIRS))!r}
+        SCAN_SUFFIXES = {tuple(sorted(SCAN_SUFFIXES))!r}
+        SCAN_FILE_NAMES = {tuple(sorted(SCAN_FILE_NAMES))!r}
+
+        def looks_binary(data):
+            if not data:
+                return False
+            if b"\\x00" in data:
+                return True
+            sample = data[:8192]
+            controls = sum(byte < 32 and byte not in {{8, 9, 10, 12, 13}} for byte in sample)
+            return controls / len(sample) > 0.30
+
+        def find_and_dump_repository(root, budget, max_file_bytes):
+            output = sys.stdout.buffer
+            written = 0
+            for dir_path, dir_names, file_names in os.walk(root, topdown=True, followlinks=False):
+                dir_names[:] = sorted(
+                    name for name in dir_names
+                    if name not in SKIP_DIRS and not os.path.islink(os.path.join(dir_path, name))
+                )
+                for file_name in sorted(file_names):
+                    path = os.path.join(dir_path, file_name)
+                    if os.path.islink(path):
+                        continue
+                    suffix = os.path.splitext(file_name)[1].lower()
+                    if suffix not in SCAN_SUFFIXES and file_name not in SCAN_FILE_NAMES:
+                        continue
+                    try:
+                        file_stat = os.stat(path)
+                        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size > max_file_bytes:
+                            continue
+                        with open(path, "rb") as handle:
+                            data = handle.read(max_file_bytes + 1)
+                    except OSError:
+                        continue
+                    if not data or len(data) > max_file_bytes or looks_binary(data):
+                        continue
+                    rel_path = os.path.relpath(path, root).replace(os.sep, "/")
+                    chunk = ("===== FILE: " + rel_path + " =====\\n").encode("utf-8") + data + b"\\n"
+                    remaining = budget - written
+                    if remaining <= 0:
+                        return
+                    output.write(chunk[:remaining])
+                    written += min(len(chunk), remaining)
+                    if written >= budget:
+                        return
+
+        find_and_dump_repository(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
+        """
+    ).strip()
+    return " ".join(
+        [
+            "python3",
+            "-c",
+            shlex.quote(script),
+            shlex.quote(repo),
+            str(budget),
+            str(per_file),
+        ]
     )
 
 

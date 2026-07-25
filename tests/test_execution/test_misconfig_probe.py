@@ -69,7 +69,7 @@ def test_misconfig_probe_detects_open_redirect_and_cors(vuln_server):
     runner = HTTPRunner()
     step = {
         "tool": "misconfig_probe",
-        "target": f"{vuln_server}/go",
+        "target": f"{vuln_server}/go?next=%2Fhome&mode=basic",
         "params": {"param": "next", "location": "query", "baseline_value": "/home", "checks": ["open_redirect", "cors"]},
     }
     result = runner.run(step, _tool())

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,7 @@ _WORDLISTS_DIR = _PROJECT_ROOT / ".tools" / "wordlists"
 _STATUS_OK = "ok"
 _STATUS_SKIP = "skip"
 _STATUS_FAIL = "fail"
-_WRAPPER_MANAGED_METHODS = {"go", "git", "download"}
+_WRAPPER_MANAGED_METHODS = {"go", "cargo", "git", "download"}
 
 
 def _has(cmd: str) -> bool:
@@ -48,6 +49,17 @@ def _go_bin_dir() -> Path | None:
     if not gopath:
         return None
     return Path(gopath) / "bin"
+
+
+def _install_cargo(package: str) -> str:
+    if not _has("cargo"):
+        return _STATUS_FAIL
+    return _STATUS_OK if _run(["cargo", "install", "--locked", package]) else _STATUS_FAIL
+
+
+def _cargo_bin_dir() -> Path:
+    cargo_home = Path.home() / ".cargo"
+    return Path(os.environ.get("CARGO_HOME", str(cargo_home))).expanduser() / "bin"
 
 
 def _write_wrapper(wrapper_name: str, target_path: Path) -> None:
@@ -157,6 +169,14 @@ def install_tool(name: str, meta: dict) -> str:
                 target = go_bin_dir / actual_bin
                 if target.exists():
                     _write_wrapper(bin_name, target)
+
+    elif method == "cargo":
+        status = _install_cargo(install["package"])
+        if status == _STATUS_OK:
+            actual_bin = install.get("actual_bin") or bin_name
+            target = _cargo_bin_dir() / actual_bin
+            if target.exists():
+                _write_wrapper(bin_name, target)
 
     elif method == "pip":
         status = _install_pip(install["package"])

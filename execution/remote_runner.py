@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import os
 import shlex
 import subprocess
 from string import Formatter
 
+from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded
+from sage.execution.egress import egress_mode
 
+
+@dataclass
 class RemoteRunner:
+    request_budget: HTTPRequestBudget | None = None
+
     @staticmethod
     def _render_args(args: list[str], context: dict) -> list[str]:
         rendered: list[str] = []
@@ -21,6 +28,12 @@ class RemoteRunner:
         return rendered
 
     def run(self, step: dict, tool: dict) -> dict:
+        target = str(step.get("target", "") or "")
+        params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+        network_target = target.startswith(("http://", "https://")) or str(
+            params.get("url", "") or ""
+        ).startswith(("http://", "https://"))
+        metered_remote = False
         remote_host = os.environ.get("SAGE_REMOTE_HOST", "").strip()
         if not remote_host:
             return {
@@ -42,8 +55,42 @@ class RemoteRunner:
                 "runner": "remote",
             }
 
+        if self.request_budget is not None and network_target:
+            allow_approximate = os.environ.get("SAGE_ALLOW_UNMETERED_REMOTE", "").strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+            if egress_mode() == "strict" or not allow_approximate:
+                return {
+                    "observations": [],
+                    "stdout": "",
+                    "stderr": (
+                        "remote web runner blocked: exact request accounting is unavailable; "
+                        "use SAGE_EGRESS_MODE=audit with SAGE_ALLOW_UNMETERED_REMOTE=1 "
+                        "to opt into approximate accounting"
+                    ),
+                    "exit_code": 75,
+                    "runner": "remote",
+                    "network_accounting": "unavailable",
+                }
+            try:
+                self.request_budget.acquire(channel="external_remote_session")
+                metered_remote = True
+            except HTTPRequestBudgetExceeded as exc:
+                return {
+                    "observations": [],
+                    "stdout": "",
+                    "stderr": str(exc),
+                    "exit_code": 75,
+                    "runner": "remote",
+                    "budget_exhausted": True,
+                    "http_requests": 0,
+                    "network_accounting": "remote_session_only",
+                }
+
         args_template = remote.get("args") or tool.get("runners", {}).get("local", {}).get("args", [])
-        params = step.get("params", {}) or {}
         context = {"target": step.get("target", ""), **params}
         args = self._render_args(args_template, context)
         timeout = int(step.get("timeout_sec", 60))
@@ -59,26 +106,53 @@ class RemoteRunner:
                 timeout=timeout,
                 check=False,
             )
-            return {
+            result = {
                 "observations": [],
                 "stdout": proc.stdout or "",
                 "stderr": proc.stderr or "",
                 "exit_code": proc.returncode,
                 "runner": "remote",
             }
+            if metered_remote:
+                result.update(
+                    {
+                        "http_requests": 1,
+                        "network_request_channels": {"external_remote_session": 1},
+                        "network_accounting": "remote_session_only",
+                    }
+                )
+            return result
         except FileNotFoundError:
-            return {
+            result = {
                 "observations": [],
                 "stdout": "",
                 "stderr": "ssh not found",
                 "exit_code": 127,
                 "runner": "remote",
             }
+            if metered_remote:
+                result.update(
+                    {
+                        "http_requests": 1,
+                        "network_request_channels": {"external_remote_session": 1},
+                        "network_accounting": "remote_session_only",
+                    }
+                )
+            return result
         except subprocess.TimeoutExpired as exc:
-            return {
+            result = {
                 "observations": [],
                 "stdout": exc.stdout or "",
                 "stderr": f"remote timeout after {timeout}s",
                 "exit_code": 124,
                 "runner": "remote",
             }
+            if metered_remote:
+                result.update(
+                    {
+                        "http_requests": 1,
+                        "network_request_channels": {"external_remote_session": 1},
+                        "network_accounting": "remote_session_only",
+                    }
+                )
+            return result

@@ -19,7 +19,7 @@ import pytest
 from sage.core.confirmation import confirm_findings
 from sage.core.oob_payloads import build_oob_findings
 from sage.execution.http_runner import HTTPRunner
-from sage.execution.oob_collaborator import OOBListener
+from sage.execution.oob_collaborator import OOBListener, OOBPollClient
 from sage.memory.evidence_store import EvidenceStore
 
 
@@ -74,7 +74,7 @@ def test_oob_probe_confirms_blind_ssrf(blind_ssrf_server):
         runner = HTTPRunner()
         step = {
             "tool": "oob_probe",
-            "target": f"{blind_ssrf_server}/fetch",
+            "target": f"{blind_ssrf_server}/fetch?url=http%3A%2F%2Fexample.com%2F&mode=preview",
             "oob_base_url": listener.base_url,
             "params": {
                 "param": "url",
@@ -101,6 +101,41 @@ def test_oob_probe_confirms_blind_ssrf(blind_ssrf_server):
 
         findings = build_oob_findings(probes, received)
         assert any(f["vuln_class"] == "SSRF" and f["status"] == "confirmed" for f in findings)
+
+
+def test_oob_probe_replays_imported_request_template(blind_ssrf_server):
+    with OOBListener() as listener:
+        runner = HTTPRunner()
+        runner.configure_request_template(
+            {
+                "template_id": "req-ssrf",
+                "method": "GET",
+                "url": f"{blind_ssrf_server}/fetch?url=http%3A%2F%2Fexample.com%2F&mode=preview",
+                "headers": {"X-Request-Context": "private-context"},
+                "body_kind": "none",
+                "body": None,
+            }
+        )
+        step = {
+            "tool": "oob_probe",
+            "target": f"{blind_ssrf_server}/fetch",
+            "oob_base_url": listener.base_url,
+            "params": {
+                "template_id": "req-ssrf",
+                "param": "url",
+                "param_path": ["url"],
+                "location": "query",
+                "families": ["ssrf"],
+            },
+        }
+        result = runner.run(step, _oob_tool())
+        tokens = [item["token"] for item in result["observations"]]
+        for _ in range(20):
+            if listener.received_tokens(tokens):
+                break
+            time.sleep(0.05)
+        assert listener.received_tokens(tokens) == set(tokens)
+        assert "private-context" not in result["stdout"]
 
 
 def test_oob_probe_no_callback_no_finding(blind_ssrf_server):
@@ -152,3 +187,38 @@ def test_oob_finding_folds_into_confirmation():
     assert findings["SSRF"]["status"] == "confirmed"
     assert findings["SSRF"]["severity"] == "high"
     assert findings["SSRF"]["source"] == "oob"
+
+
+def test_external_oob_poll_client_correlates_generic_json_api_without_leaking_key():
+    calls = []
+
+    class _Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "interactions": [
+                    {"method": "GET", "path": "/oob/ssrf/token-1?proof=yes", "host": "collab.test"}
+                ]
+            }
+
+    class _Session:
+        def get(self, url, **kwargs):
+            calls.append((url, kwargs))
+            return _Response()
+
+        def close(self):
+            return None
+
+    client = OOBPollClient(
+        base_url="https://collab.test",
+        poll_url="https://collab.test/api/interactions/{token}",
+        api_key="private-key",
+        wait_sec=0,
+        session=_Session(),
+    )
+    assert client.received_tokens(["token-1"]) == {"token-1"}
+    assert calls[0][0].endswith("/token-1")
+    assert calls[0][1]["headers"]["Authorization"] == "Bearer private-key"
+    assert client.exfil_for_token("token-1") == ["yes"]
