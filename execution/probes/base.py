@@ -60,6 +60,9 @@ class ProbeContext:
     def normalize_body(self, value: Any) -> Any:
         return self.runner._normalize_body(value)
 
+    def set_json_path(self, root: Any, path: list[Any], value: Any) -> None:
+        self.runner._set_json_path(root, path, value)
+
     def template_baseline(self, template_id: str, location: str, path: list[Any]) -> str:
         return self.runner._template_baseline(template_id, location, path)
 

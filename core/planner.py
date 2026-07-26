@@ -1782,6 +1782,34 @@ class AdaptivePlannerSelfCorrection:
                                 "json": op["request"],
                             },
                         )
+                        # Argument-level injection: mutate each scalar variable through the
+                        # differential oracle (SQLi/boolean/traversal), keeping the query intact.
+                        if active_validation and profile in {"normal", "exploit"}:
+                            variables = op["request"].get("variables", {}) if isinstance(op["request"], dict) else {}
+                            for arg_name in list(variables)[:3]:
+                                gql_step = planner_steps.render_step(
+                                    "differential_probe",
+                                    op["endpoint"],
+                                    {
+                                        "method": "POST",
+                                        "url": op["endpoint"],
+                                        "location": "json",
+                                        "param": arg_name,
+                                        "param_path": ["variables", arg_name],
+                                        "json_template": op["request"],
+                                        "baseline_value": str(variables[arg_name]),
+                                        "headers": {"Content-Type": "application/json"},
+                                        "adaptive_sql": True,
+                                        "marker": planner_payloads.DIFF_MARKER,
+                                    },
+                                )
+                                gql_step["planner_source"] = "heuristic"
+                                gql_step["planner_rationale"] = f"GraphQL variable injection on '{arg_name}'"
+                                gql_signature = _step_signature(gql_step)
+                                if gql_signature in completed or gql_signature in pending:
+                                    continue
+                                next_steps.append(gql_step)
+                                pending.add(gql_signature)
                         if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
                             break
                 if "auth_surface" in obs_types:

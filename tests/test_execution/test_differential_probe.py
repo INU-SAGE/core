@@ -275,3 +275,54 @@ def test_differential_probe_no_finding_when_responses_identical():
     }
     result = runner.run(step, _tool())
     assert [o for o in result["observations"] if o["type"] == "diff_finding"] == []
+
+
+def _json_runner_with(response_for):
+    """Runner whose session reads the injected value from a GraphQL {query, variables} body."""
+    runner = HTTPRunner()
+
+    class _Session:
+        def request(self, **kwargs):
+            body = kwargs.get("json") or {}
+            value = ""
+            if isinstance(body, dict):
+                value = str((body.get("variables") or {}).get("id", ""))
+            return response_for(value, body)
+
+    runner.sessions["http://example.com"] = _Session()
+    return runner
+
+
+def test_differential_probe_injects_into_graphql_variable_path():
+    captured = {}
+
+    def response_for(value, body):
+        captured["body"] = body  # remember the last body to assert the query survived
+        if value in ("1", "1 AND 1=1"):
+            return _Resp(200, "user: alice\n" * 20)
+        if value == "1 AND 1=2":
+            return _Resp(200, "no results")
+        return _Resp(200, "no results")
+
+    runner = _json_runner_with(response_for)
+    template = {"query": "query($id: ID!){ user(id:$id){ name } }", "variables": {"id": "1"}}
+    step = {
+        "tool": "differential_probe",
+        "target": "http://example.com/graphql",
+        "params": {
+            "param": "id",
+            "location": "json",
+            "param_path": ["variables", "id"],
+            "json_template": template,
+            "method": "POST",
+            "baseline_value": "1",
+            "boolean": {"true": "1 AND 1=1", "false": "1 AND 1=2"},
+        },
+    }
+    result = runner.run(step, _tool())
+    values = {(o["type"], o["value"]) for o in result["observations"]}
+    assert ("diff_finding", "BooleanInjection") in values
+    # the companion query field must be preserved (only the variable was mutated)
+    assert captured["body"]["query"] == template["query"]
+    # and the base template must not be mutated in place
+    assert template["variables"]["id"] == "1"

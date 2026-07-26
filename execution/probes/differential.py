@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import time
@@ -91,7 +92,19 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             json_body = materialized.get("json")
             headers = ctx.normalize_mapping(materialized.get("headers"))
         elif param:
-            if location == "data":
+            if location == "json":
+                # Inline nested-JSON injection (e.g. a GraphQL {query, variables} body): mutate a
+                # copy of the base body at param_path so companion fields (the query) are kept.
+                base = request_cfg.get("json_template")
+                if isinstance(base, (dict, list)):
+                    json_body = copy.deepcopy(base)
+                    try:
+                        ctx.set_json_path(json_body, param_path, value)
+                    except (KeyError, TypeError, IndexError):
+                        json_body = {param: value}
+                else:
+                    json_body = {param: value}
+            elif location == "data":
                 data = {param: value}
             else:
                 params = {param: value}
