@@ -598,6 +598,22 @@ class AdaptivePlannerSelfCorrection:
         return wargame.probe_paths()
 
     @staticmethod
+    def _spec_probe_paths() -> list[str]:
+        """Well-known JSON locations for OpenAPI/Swagger specs. Fetched early so a documented
+        API surface expands into injection points via ``core.openapi_ingest``. Ordered by how
+        commonly each path is used, so quick scans can take just the top few."""
+        return [
+            "/openapi.json",
+            "/swagger.json",
+            "/v3/api-docs",
+            "/v2/api-docs",
+            "/api-docs",
+            "/swagger/v1/swagger.json",
+            "/api/openapi.json",
+            "/.well-known/openapi.json",
+        ]
+
+    @staticmethod
     def _extract_first_http_url(text: str) -> str:
         return wargame.extract_first_http_url(text)
 
@@ -760,6 +776,19 @@ class AdaptivePlannerSelfCorrection:
                 plan.append({"tool": "naabu", "target": host, "params": {}, "time_based": True})
             plan.append({"tool": "httpx", "target": web_target, "params": {}, "time_based": True})
             plan.append({"tool": "http_request", "target": web_target, "params": {"method": "GET", "url": web_target}, "time_based": True})
+            if "mcp" not in tags:
+                # Probe well-known spec locations early; a hit expands the whole documented API
+                # surface into injection points. Quick scans take only the most common paths.
+                spec_paths = self._spec_probe_paths()
+                for path in (spec_paths if scan_mode in {"balanced", "deep"} else spec_paths[:4]):
+                    plan.append(
+                        {
+                            "tool": "http_request",
+                            "target": web_target,
+                            "params": {"method": "GET", "path": path},
+                            "time_based": True,
+                        }
+                    )
             if "wargame" in tags:
                 for path in self._wargame_probe_paths():
                     plan.append(
