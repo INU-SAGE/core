@@ -358,6 +358,17 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
             idx.evidence_ids(("vuln", "debug_error_disclosure")),
         )
 
+    # Unsafe deserialization: an error signature proves attacker input reaches a deserializer,
+    # but a working gadget chain is not proven, so this stays suspected (never confirmed).
+    if idx.has("vuln", "deserialization_error_disclosure"):
+        add(
+            "UnsafeDeserialization", SUSPECTED, "high", 0.6,
+            "A deserialization error signature was returned, indicating user input reaches a "
+            "deserializer; exploitability (a usable gadget chain) was not proven.",
+            ["deserialization_error_disclosure"],
+            idx.evidence_ids(("vuln", "deserialization_error_disclosure")),
+        )
+
     # Server error from crafted input
     if idx.has("vuln", "server_error_from_input"):
         add(

@@ -70,8 +70,9 @@ DETECTION_COVERAGE: dict[str, Coverage] = {
         "High severity but never dynamically confirmed; needs an OOB/oracle probe.",
     ),
     "UnsafeDeserialization": Coverage(
-        "sast_scanner deserialization-sink reachability", SUSPECTED,
-        "High severity but never dynamically confirmed; needs a gadget/OOB probe.",
+        "sast_scanner sink reachability + response deserialization-error signatures", SUSPECTED,
+        "Detected black-box via error signatures too, but never dynamically confirmed; a "
+        "proven gadget chain needs a framework-specific OOB deserialization probe.",
     ),
     "DOMXSSSink": Coverage(
         "sast_scanner / browser sink hint", SUSPECTED,
