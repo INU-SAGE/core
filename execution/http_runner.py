@@ -20,6 +20,7 @@ from sage.core.csp_analyzer import analyze_csp
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded, HTTPRequestLease
 from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
 from sage.core.openapi_ingest import ingest_openapi_text
+from sage.core.graphql_ingest import ingest_graphql_text
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
@@ -777,6 +778,9 @@ class HTTPRunner:
         # parameter becomes an injection point.
         if "json" in (content_type or "").lower() or body.lstrip()[:1] == "{":
             observations.extend(ingest_openapi_text(body, response_url))
+            # A GraphQL introspection result documents every operation and its arguments;
+            # expand it so each root operation gets exercised (see core.graphql_ingest).
+            observations.extend(ingest_graphql_text(body, response_url))
 
         parser = _ObservationHTMLParser()
         try:

@@ -14,6 +14,7 @@ from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
 from sage.core.budget import LLMCallBudget
 from sage.core import oob_payloads
+from sage.core import graphql_ingest
 from sage.core import nosqli_scorer
 from sage.core import probe_scorer
 from sage.core import ssti_scorer
@@ -1759,11 +1760,30 @@ class AdaptivePlannerSelfCorrection:
                                 "method": "POST",
                                 "url": endpoint,
                                 "headers": {"Content-Type": "application/json"},
-                                "json": {"query": "{ __schema { queryType { name } } }"},
+                                "json": {"query": graphql_ingest.INTROSPECTION_QUERY},
                             },
                         )
                     _push(next_steps, "inql", web_target)
                     _push(next_steps, "clairvoyance", web_target)
+                # A parsed introspection result yields one exercisable request per root
+                # operation; call each so its response is scored (authz/info-disclosure/errors).
+                if "graphql_operation" in obs_types:
+                    op_limit = 12 if scan_mode in {"balanced", "deep"} else 5
+                    for op in graphql_ingest.operation_requests(observations)[:op_limit]:
+                        if not _same_origin(op["endpoint"]):
+                            continue
+                        _push_http(
+                            next_steps,
+                            op["endpoint"],
+                            {
+                                "method": "POST",
+                                "url": op["endpoint"],
+                                "headers": {"Content-Type": "application/json"},
+                                "json": op["request"],
+                            },
+                        )
+                        if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                            break
                 if "auth_surface" in obs_types:
                     auth_targets = [endpoint for endpoint in endpoints if any(token in endpoint.lower() for token in ("login", "signin", "auth"))]
                     for endpoint in auth_targets[:2]:
