@@ -22,6 +22,7 @@ from sage.core.deterministic import endpoint_observations, extract_endpoints_fro
 from sage.core.openapi_ingest import ingest_openapi_text
 from sage.core.graphql_ingest import ingest_graphql_text
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
+from sage.core.access_control import anonymous_access_signal
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
@@ -789,6 +790,11 @@ class HTTPRunner:
             observations.extend(ingest_robots_text(body, response_url))
         if "sitemap" in lowered_url or looks_like_sitemap(body):
             observations.extend(ingest_sitemap_text(body, response_url))
+        # Broken access control: a privileged/management path answering anonymously with content
+        # and no login gate. Stays silent on login-gated admin panels (hidden-but-protected).
+        access_signal = anonymous_access_signal(response_url, response.status_code, body, content_type)
+        if access_signal is not None:
+            observations.append(access_signal)
 
         parser = _ObservationHTMLParser()
         try:

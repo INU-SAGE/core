@@ -358,6 +358,25 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
             idx.evidence_ids(("vuln", "debug_error_disclosure")),
         )
 
+    # Broken access control: a privileged/management surface answered an unauthenticated request
+    # with content (no login gate). A JSON/data response is a stronger signal than an HTML page.
+    if idx.has("vuln", "unauthenticated_sensitive_api"):
+        add(
+            "BrokenAccessControl", LIKELY, "high", 0.7,
+            "A sensitive/management API returned data to an unauthenticated request without a "
+            "login gate; confirm the resource is meant to be protected.",
+            ["unauthenticated_sensitive_api"],
+            idx.evidence_ids(("vuln", "unauthenticated_sensitive_api")),
+        )
+    elif idx.has("vuln", "unauthenticated_sensitive_endpoint"):
+        add(
+            "BrokenAccessControl", SUSPECTED, "high", 0.55,
+            "A management/hidden endpoint was reachable without authentication and did not present "
+            "a login gate; verify whether it should require authorization.",
+            ["unauthenticated_sensitive_endpoint"],
+            idx.evidence_ids(("vuln", "unauthenticated_sensitive_endpoint")),
+        )
+
     # Unsafe deserialization: an error signature proves attacker input reaches a deserializer,
     # but a working gadget chain is not proven, so this stays suspected (never confirmed).
     if idx.has("vuln", "deserialization_error_disclosure"):

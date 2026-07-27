@@ -28,9 +28,14 @@ def _origin(base_url: str) -> str:
     return (base_url or "").rstrip("/")
 
 
-def _is_sensitive(path: str) -> bool:
-    lowered = path.lower()
+def is_sensitive_path(path: str) -> bool:
+    """True if a URL path looks like a privileged / management surface."""
+    lowered = (path or "").lower()
     return any(hint in lowered for hint in _SENSITIVE_HINTS)
+
+
+# Backwards-compatible private alias.
+_is_sensitive = is_sensitive_path
 
 
 def looks_like_robots(body: str) -> bool:
