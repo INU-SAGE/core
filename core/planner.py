@@ -778,6 +778,17 @@ class AdaptivePlannerSelfCorrection:
             plan.append({"tool": "httpx", "target": web_target, "params": {}, "time_based": True})
             plan.append({"tool": "http_request", "target": web_target, "params": {"method": "GET", "url": web_target}, "time_based": True})
             if "mcp" not in tags:
+                # robots.txt and sitemap.xml enumerate operator-hidden paths (admin/management
+                # surfaces) that are never linked from the site — fetch them first.
+                for path in ("/robots.txt", "/sitemap.xml"):
+                    plan.append(
+                        {
+                            "tool": "http_request",
+                            "target": web_target,
+                            "params": {"method": "GET", "path": path},
+                            "time_based": True,
+                        }
+                    )
                 # Probe well-known spec locations early; a hit expands the whole documented API
                 # surface into injection points. Quick scans take only the most common paths.
                 spec_paths = self._spec_probe_paths()

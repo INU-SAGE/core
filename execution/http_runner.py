@@ -21,6 +21,7 @@ from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded, HTTPR
 from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
 from sage.core.openapi_ingest import ingest_openapi_text
 from sage.core.graphql_ingest import ingest_graphql_text
+from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
@@ -781,6 +782,13 @@ class HTTPRunner:
             # A GraphQL introspection result documents every operation and its arguments;
             # expand it so each root operation gets exercised (see core.graphql_ingest).
             observations.extend(ingest_graphql_text(body, response_url))
+        # robots.txt / sitemap.xml enumerate operator-hidden paths (admin panels, management
+        # lists) that are never linked from the site; expand them into endpoints/auth surfaces.
+        lowered_url = response_url.lower()
+        if lowered_url.endswith("/robots.txt") or (body and looks_like_robots(body) and "disallow" in body.lower()):
+            observations.extend(ingest_robots_text(body, response_url))
+        if "sitemap" in lowered_url or looks_like_sitemap(body):
+            observations.extend(ingest_sitemap_text(body, response_url))
 
         parser = _ObservationHTMLParser()
         try:
