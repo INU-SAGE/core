@@ -24,6 +24,7 @@ from sage.core.graphql_ingest import ingest_graphql_text
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.access_control import anonymous_access_signal
 from sage.core.jwt_analyzer import analyze_jwts
+from sage.core.js_routes import extract_api_routes
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
@@ -822,6 +823,11 @@ class HTTPRunner:
         for script_src in parser.scripts[:20]:
             absolute = urljoin(response_url, script_src)
             observations.append({"type": "endpoint", "value": absolute, "confidence": 0.65})
+
+        # Extract API routes from JS bundles (SPA backends) so /rest//api/ endpoints and their
+        # query parameters become injection points instead of staying hidden in the bundle.
+        if "javascript" in (content_type or "").lower() or "/rest/" in body or "/api/" in body:
+            observations.extend(extract_api_routes(body, response_url))
 
         for redirect_path in self._extract_js_redirects(body)[:10]:
             observations.append({"type": "endpoint", "value": urljoin(response_url, redirect_path), "confidence": 0.7})
