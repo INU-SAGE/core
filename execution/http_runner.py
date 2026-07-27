@@ -25,6 +25,7 @@ from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, loo
 from sage.core.access_control import anonymous_access_signal
 from sage.core.jwt_analyzer import analyze_jwts
 from sage.core.js_routes import extract_api_routes
+from sage.core.api_schema import extract_json_fields
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
@@ -801,6 +802,9 @@ class HTTPRunner:
         # a deterministic authentication-bypass signal.
         jwt_blob = " ".join(f"{name}:{value}" for name, value in response.headers.items()) + " " + body
         observations.extend(analyze_jwts(jwt_blob))
+        # A JSON API collection reveals its record schema; turn the fields into POST-body
+        # injection points (API SQLi/NoSQLi/mass-assignment surface).
+        observations.extend(extract_json_fields(body, response_url, content_type))
 
         parser = _ObservationHTMLParser()
         try:

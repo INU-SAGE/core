@@ -15,6 +15,7 @@ from sage.llm.client import LLMClientError
 from sage.core.budget import LLMCallBudget
 from sage.core import oob_payloads
 from sage.core import graphql_ingest
+from sage.core import api_schema
 from sage.core import nosqli_scorer
 from sage.core import probe_scorer
 from sage.core import ssti_scorer
@@ -1742,6 +1743,19 @@ class AdaptivePlannerSelfCorrection:
                 _privileged_document_followups(next_steps)
                 _endpoint_followups(next_steps, endpoints, limit=1)
                 _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
+                # GET discovered API collection endpoints (/api//rest/ without a query) so their
+                # JSON record schema becomes POST-body injection points (see core.api_schema).
+                api_endpoints = [
+                    endpoint for endpoint in endpoints
+                    if _same_origin(endpoint)
+                    and "?" not in endpoint
+                    and re.search(r"/(?:api|rest)/", urlparse(endpoint).path)
+                ]
+                api_get_limit = {"quick": 4, "balanced": 10, "deep": 20}.get(scan_mode, 10)
+                for endpoint in api_endpoints[:api_get_limit]:
+                    _push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
+                    if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                        break
                 if active_validation:
                     for endpoint in endpoints[:5]:
                         if not _same_origin(endpoint) or not _quick_focus(endpoint):
@@ -1834,6 +1848,39 @@ class AdaptivePlannerSelfCorrection:
                                 pending.add(gql_signature)
                         if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
                             break
+                # API request-body injection: each field of a discovered JSON collection is
+                # mutated through the differential oracle inside a full sample body (SQLi/NoSQLi).
+                if "api_form" in obs_types and active_validation and profile in {"normal", "exploit"}:
+                    for target in api_schema.api_form_targets(observations)[:4]:
+                        if not _same_origin(target["endpoint"]):
+                            continue
+                        sample = target.get("sample", {}) if isinstance(target.get("sample"), dict) else {}
+                        for field_name in list(sample)[:4]:
+                            api_step = planner_steps.render_step(
+                                "differential_probe",
+                                target["endpoint"],
+                                {
+                                    "method": str(target.get("method", "POST")).upper(),
+                                    "url": target["endpoint"],
+                                    "location": "json",
+                                    "param": field_name,
+                                    "param_path": [field_name],
+                                    "json_template": sample,
+                                    "baseline_value": str(sample[field_name]),
+                                    "headers": {"Content-Type": "application/json"},
+                                    "adaptive_sql": True,
+                                    "marker": planner_payloads.DIFF_MARKER,
+                                },
+                            )
+                            api_step["planner_source"] = "heuristic"
+                            api_step["planner_rationale"] = f"API body injection on '{field_name}'"
+                            api_signature = _step_signature(api_step)
+                            if api_signature in completed or api_signature in pending:
+                                continue
+                            next_steps.append(api_step)
+                            pending.add(api_signature)
+                            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                                break
                 if "auth_surface" in obs_types:
                     auth_targets = [endpoint for endpoint in endpoints if any(token in endpoint.lower() for token in ("login", "signin", "auth"))]
                     for endpoint in auth_targets[:2]:
