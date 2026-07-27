@@ -44,29 +44,30 @@ class CandidateQueue:
                 break
         return surface, parameter
 
-    @staticmethod
-    def _class_from_text(text: str) -> str:
+    # Ordered (class, pattern) rules. Patterns use word boundaries / specific tokens instead of
+    # naive substring tests: bare "rce" used to match "resource"/"source"/"force" and bare "auth"
+    # matched "author", so ordinary pages (e.g. links to /resources/, an <meta name=author>) were
+    # misclassified as RCE (critical) or AuthZ. Keep the intended hits: uid=/gid= and
+    # command_execution* -> RCE, AuthN/authz/authoriz -> AuthZ.
+    _CLASS_PATTERNS = (
+        ("XSS", re.compile(r"\bxss\b|reflection|cross[ _-]?site scripting")),
+        ("NoSQLi", re.compile(r"nosql|mongo")),
+        ("SQLi", re.compile(r"\bsqli\b|sql[ _]?injection|sql[ _]?(?:error|syntax)|\bsql\b")),
+        ("LFI", re.compile(r"\blfi\b|file_read|/etc/passwd|path[ _-]?traversal")),
+        ("SSRF", re.compile(r"\bssrf\b")),
+        ("IDOR", re.compile(r"\bidor\b|object identifier|insecure direct")),
+        ("CSRF", re.compile(r"\bcsrf\b|cross[ _-]?site request")),
+        ("RCE", re.compile(r"\brce\b|remote[ _]?code|command[ _]?(?:exec|inject)|command_execution|shell_exec|\buid=\d|\bgid=\d")),
+        ("InfoLeak", re.compile(r"\bsecret\b|\btoken\b|password|leak")),
+        ("AuthZ", re.compile(r"\bauth\b|oauth|authn|authz|authoriz|authenticat|permission|\brole\b|forbidden|unauthorized|access[ _-]?control")),
+    )
+
+    @classmethod
+    def _class_from_text(cls, text: str) -> str:
         lowered = text.lower()
-        if "xss" in lowered or "reflection" in lowered:
-            return "XSS"
-        if "nosql" in lowered or "mongo" in lowered:
-            return "NoSQLi"
-        if "sqli" in lowered or "sql" in lowered:
-            return "SQLi"
-        if "lfi" in lowered or "file_read" in lowered or "/etc/passwd" in lowered:
-            return "LFI"
-        if "ssrf" in lowered:
-            return "SSRF"
-        if "idor" in lowered or "object identifier" in lowered:
-            return "IDOR"
-        if "csrf" in lowered:
-            return "CSRF"
-        if "rce" in lowered or "command" in lowered or "uid=" in lowered or "gid=" in lowered:
-            return "RCE"
-        if "secret" in lowered or "token" in lowered or "password" in lowered or "leak" in lowered:
-            return "InfoLeak"
-        if "auth" in lowered or "permission" in lowered or "role" in lowered:
-            return "AuthZ"
+        for vuln_class, pattern in cls._CLASS_PATTERNS:
+            if pattern.search(lowered):
+                return vuln_class
         return "Other"
 
     @staticmethod

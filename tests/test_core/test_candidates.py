@@ -101,3 +101,37 @@ def test_candidate_crs_budget_reads_overrides(monkeypatch):
     assert budget.max_candidates == 9
     assert budget.max_llm_calls == 2
     assert budget.llm_budget_usd == 0.25
+
+
+def test_class_from_text_does_not_misclassify_benign_substrings():
+    # Regression: bare "rce"/"auth" substring matching flagged ordinary pages as RCE/AuthZ.
+    f = CandidateQueue._class_from_text
+    for benign in ("resources/vendor/bootstrap", "view-source", "enforce https",
+                   "reinforce", "outsource", "missing_security_header:csp"):
+        assert f(benign) != "RCE", benign
+    for benign in ("name=author", "authored by"):
+        assert f(benign) != "AuthZ", benign
+
+
+def test_class_from_text_keeps_intended_matches():
+    f = CandidateQueue._class_from_text
+    assert f("command_execution_output") == "RCE"
+    assert f("uid=1000 gid=1000") == "RCE"
+    assert f("AuthN:http://x/login") == "AuthZ"
+    assert f("oauth2 callback") == "AuthZ"
+    assert f("IDOR:http://x/api/users/1") == "IDOR"
+    assert f("sql injection error") == "SQLi"
+
+
+def test_missing_csp_page_is_not_an_rce_candidate():
+    # End-to-end: a page whose only signals are a missing CSP header and links to /resources/
+    # must not surface an RCE candidate (the bug found by scanning a real Java app).
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "http_request", "target": "http://example.com/main", "params": {"url": "http://example.com/main"}},
+        result={"runner": "builtin", "exit_code": 0,
+                "stdout": 'Body: <link href="/resources/vendor/bootstrap/css/bootstrap.min.css">', "stderr": ""},
+        observations=[{"type": "candidate_signal", "value": "missing_security_header:csp", "confidence": 0.8}],
+    )
+    queue = CandidateQueue.from_evidence("http://example.com", evidence)
+    assert all(c.vuln_class != "RCE" for c in queue.candidates)
