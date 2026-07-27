@@ -178,6 +178,23 @@ tools:
         field: "value"
         confidence: 0.9
 
+  dir_brute:
+    category: recon
+    summary: "Builtin content brute-force: request a curated wordlist, emit endpoints for real hits"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "dir_brute"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "endpoint"
+        field: "value"
+        confidence: 0.68
+
   oob_probe:
     category: agent
     summary: "Out-of-band probe: inject token-bearing callback URLs (SSRF/RCE/SQLi/XXE) and correlate collaborator callbacks"

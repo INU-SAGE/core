@@ -789,6 +789,17 @@ class AdaptivePlannerSelfCorrection:
                             "time_based": True,
                         }
                     )
+                # Builtin content brute-force finds unlinked paths (admin/board/upload/leaks)
+                # without requiring ffuf/dirsearch. Wordlist size scales with scan depth.
+                dir_brute_paths = {"quick": 40, "balanced": 90, "deep": 130}.get(scan_mode, 90)
+                plan.append(
+                    {
+                        "tool": "dir_brute",
+                        "target": web_target,
+                        "params": {"max_paths": dir_brute_paths},
+                        "time_based": True,
+                    }
+                )
                 # Probe well-known spec locations early; a hit expands the whole documented API
                 # surface into injection points. Quick scans take only the most common paths.
                 spec_paths = self._spec_probe_paths()

@@ -11,6 +11,7 @@ from sage.execution.probes.base import PROBE_REGISTRY, ProbeContext, register
 from sage.execution.probes import (  # noqa: E402,F401
     authz,
     differential,
+    dir_brute,
     misconfig,
     nosqli,
     oob,
