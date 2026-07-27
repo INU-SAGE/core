@@ -57,6 +57,7 @@ DETECTION_COVERAGE: dict[str, Coverage] = {
     "HostHeaderInjection": Coverage("misconfig_probe host-reflection oracle", CONFIRMED),
     # --- Passive / rule-based, confirmed by direct observation ---
     "FlagCapture": Coverage("wargame flag-marker match", CONFIRMED),
+    "JWTAlgNone": Coverage("jwt_analyzer alg:none header inspection", CONFIRMED),
     "SecretExposure": Coverage("confirmation passive secret detector", CONFIRMED),
     "SensitiveFileExposure": Coverage("confirmation exposed-file detector", CONFIRMED),
     "SensitiveObjectExposure": Coverage("confirmation exposed-object detector", CONFIRMED),

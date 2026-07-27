@@ -66,6 +66,7 @@ class _SignalIndex:
 _SEVERITY_BY_CLASS = {
     "RCE": "critical",
     "FlagCapture": "critical",
+    "JWTAlgNone": "high",
     "BooleanInjection": "high",
     "TimeBasedInjection": "high",
     "SQLi": "high",
@@ -356,6 +357,17 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
             "The application returned a stack trace / debugger page, disclosing internal details.",
             ["debug_error_disclosure"],
             idx.evidence_ids(("vuln", "debug_error_disclosure")),
+        )
+
+    # Insecure JWT: the app issued a token with alg:none (unsigned) — forged tokens are almost
+    # always accepted, i.e. authentication bypass. The unsigned header is deterministic proof.
+    if idx.has("vuln", "jwt_alg_none"):
+        add(
+            "JWTAlgNone", CONFIRMED, "high", 0.9,
+            "A JSON Web Token issued by the application uses alg:none (unsigned); such tokens can "
+            "typically be forged, allowing authentication bypass.",
+            ["jwt_alg_none"],
+            idx.evidence_ids(("vuln", "jwt_alg_none")),
         )
 
     # Broken access control: a privileged/management surface answered an unauthenticated request

@@ -23,6 +23,7 @@ from sage.core.openapi_ingest import ingest_openapi_text
 from sage.core.graphql_ingest import ingest_graphql_text
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.access_control import anonymous_access_signal
+from sage.core.jwt_analyzer import analyze_jwts
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
@@ -795,6 +796,10 @@ class HTTPRunner:
         access_signal = anonymous_access_signal(response_url, response.status_code, body, content_type)
         if access_signal is not None:
             observations.append(access_signal)
+        # Inspect any JWT the app hands out (Set-Cookie / auth headers / JSON body); alg:none is
+        # a deterministic authentication-bypass signal.
+        jwt_blob = " ".join(f"{name}:{value}" for name, value in response.headers.items()) + " " + body
+        observations.extend(analyze_jwts(jwt_blob))
 
         parser = _ObservationHTMLParser()
         try:
