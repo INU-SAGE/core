@@ -40,3 +40,9 @@ def test_sensitive_html_without_login_gate_surfaces_suspected_finding():
            result={"observations": [obs]}, observations=[obs])
     findings = {f["vuln_class"]: f for f in confirm_findings(ev)}
     assert findings["BrokenAccessControl"]["status"] == "suspected"
+
+
+def test_static_asset_named_admin_is_not_flagged():
+    # Regression: sb-admin-2.js matched "admin" and was flagged as a sensitive endpoint.
+    assert anonymous_access_signal("http://t/resources/dist/js/sb-admin-2.js", 200, "x" * 5000, "application/javascript") is None
+    assert anonymous_access_signal("http://t/css/admin.css", 200, "y" * 5000, "text/css") is None

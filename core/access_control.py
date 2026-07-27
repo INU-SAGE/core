@@ -27,12 +27,22 @@ _LOGIN_GATE_MARKERS = (
 )
 
 
+# Static assets are never "sensitive endpoints" even when their name contains a hint
+# (e.g. sb-admin-2.js matches "admin"); excluding them avoids that false positive.
+_STATIC_ASSET_SUFFIXES = (
+    ".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+    ".webp", ".woff", ".woff2", ".ttf", ".eot", ".pdf", ".mp4", ".webm",
+)
+
+
 def anonymous_access_signal(
     url: str, status: int, body: str, content_type: str = ""
 ) -> dict[str, Any] | None:
     """Return a broken-access-control observation if a sensitive path answered anonymously with
     content and no login gate; otherwise ``None`` (properly gated / not sensitive / empty)."""
     path = urlparse(url or "").path
+    if path.lower().endswith(_STATIC_ASSET_SUFFIXES):
+        return None
     if not is_sensitive_path(path):
         return None
     try:
