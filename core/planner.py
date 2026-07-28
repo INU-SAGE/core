@@ -1921,20 +1921,21 @@ class AdaptivePlannerSelfCorrection:
                 if active_validation and profile in {"normal", "exploit"} and discovered_reg:
                     origin = f"{urlparse(web_target).scheme}://{urlparse(web_target).netloc}"
                     guessed_reg = [origin + path for path in (
-                        "/api/Users", "/api/users", "/users", "/api/register", "/register",
-                        "/signup", "/rest/user", "/auth/register", "/accounts",
+                        "/api/Users", "/api/users", "/users", "/register", "/signup", "/api/register",
                     )]
 
                     def _reg_priority(endpoint: str) -> int:
+                        # Prime create collections/actions first; bases like /rest/user last so the
+                        # real create endpoint fits in a small, budget-friendly probe set.
                         segment = urlparse(endpoint).path.lower().rstrip("/").rsplit("/", 1)[-1]
-                        if segment in ("register", "signup", "sign-up", "registration", "join"):
+                        if segment in ("register", "signup", "users", "accounts"):
                             return 0
-                        if segment in ("users", "user", "accounts", "account"):
+                        if segment in ("user", "account", "join", "registration", "sign-up"):
                             return 1
                         return 2
 
                     reg_endpoints = sorted(dict.fromkeys(discovered_reg + guessed_reg), key=_reg_priority)
-                    for endpoint in reg_endpoints[:5]:
+                    for endpoint in reg_endpoints[:4]:
                         reg_step = planner_steps.render_step(
                             "mass_assignment_probe",
                             endpoint,
