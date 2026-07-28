@@ -20,8 +20,8 @@ from sage.execution.probes.base import ProbeContext, register
 WORDLIST: list[str] = [
     # generic app + auth
     "admin", "administrator", "login", "logout", "signin", "signup", "register", "auth",
-    "auth/login", "admin/login", "adminlogin", "manage", "management", "manager", "mng",
-    "mng/auth", "console", "dashboard", "user", "users", "member", "members", "account",
+    "auth/login", "admin/login", "adminlogin", "manage", "management", "manager",
+    "console", "dashboard", "user", "users", "member", "members", "account",
     "accounts", "profile", "mypage", "join", "find", "findId", "findPw", "password",
     # api / docs
     "api", "api/v1", "api/v2", "rest", "graphql", "swagger", "swagger-ui", "swagger-ui.html",
@@ -31,7 +31,7 @@ WORDLIST: list[str] = [
     "articles", "notice", "notices", "qna", "faq", "comment", "comments", "reply", "category",
     "categories", "free", "gallery", "news", "event", "search", "main", "home", "index",
     # commerce
-    "product", "products", "order", "orders", "cart", "pay", "payment", "disp",
+    "product", "products", "order", "orders", "cart", "pay", "payment",
     # files / uploads
     "upload", "uploads", "download", "downloads", "file", "files", "attach", "attachment",
     "images", "img", "static", "assets", "resources", "public", "media",

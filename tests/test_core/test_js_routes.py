@@ -21,9 +21,9 @@ this.http.get(`/rest/user/security-question?email=${e}`);
 def test_extracts_spa_routes_with_query_params():
     obs = extract_api_routes(_BUNDLE, "http://x/")
     endpoints = set(extract_endpoints(obs))
-    assert "http://x/rest/products/search?q=1" in endpoints  # the SQLi endpoint + q param
-    assert "http://x/redirect?to=1" in endpoints             # open-redirect endpoint + to param
-    assert "http://x/api/Users" in endpoints                 # bare CRUD endpoint
+    assert "http://x/rest/products/search?q=1" in endpoints  # generic /rest/ route + q param
+    assert "http://x/api/Users" in endpoints                 # bare /api/ CRUD endpoint
+    assert "http://x/rest/user/security-question?email=1" in endpoints  # + email param
 
 
 def test_path_and_template_params_are_concretized():
@@ -40,8 +40,7 @@ def test_query_params_flow_into_injection_points():
     points = injection_points(extract_endpoints(obs), obs, max_points=50)
     params = {(p["param"], p["location"]) for p in points}
     assert ("q", "query") in params       # /rest/products/search?q= -> injectable
-    assert ("to", "query") in params      # /redirect?to= -> injectable
-    assert ("email", "query") in params
+    assert ("email", "query") in params   # /rest/user/security-question?email= -> injectable
 
 
 def test_ignores_non_api_text():

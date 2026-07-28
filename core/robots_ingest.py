@@ -16,7 +16,7 @@ from urllib.parse import urljoin, urlparse
 
 # Path fragments that suggest a privileged / management surface worth an access-control look.
 _SENSITIVE_HINTS = (
-    "admin", "manage", "mng", "internal", "console", "dashboard", "backend",
+    "admin", "manage", "internal", "console", "dashboard", "backend",
     "/user/list", "/users", "/member", "actuator", "config", "setting", "sysadmin",
 )
 

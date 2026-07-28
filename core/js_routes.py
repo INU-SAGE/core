@@ -16,11 +16,12 @@ import re
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin
 
-# API path prefixes worth extracting. Quote-free on purpose: Angular builds routes with template
+# Universal API path prefixes only. Quote-free on purpose: Angular builds routes with template
 # literals (`${host}/rest/products/search?q=${q}`) and string concatenation, so requiring
-# surrounding quotes misses most of them.
+# surrounding quotes misses most of them. Kept deliberately generic — app-specific segment names
+# do not belong here (they would be memorizing a particular target rather than generalizing).
 _API_ROUTE_RE = re.compile(
-    r"/(?:rest|api|graphql|b2b|ftp|dataerasure|redirect|snippets|metrics|profile|support)"
+    r"/(?:rest|api|graphql|services?|internal|v\d+)"
     r"(?:/[A-Za-z0-9_.:$%{}-]+)*"
     r"(?:\?[A-Za-z0-9_=&%.${}\[\]-]*)?"
 )
