@@ -1855,6 +1855,22 @@ class AdaptivePlannerSelfCorrection:
                         if not _same_origin(target["endpoint"]):
                             continue
                         sample = target.get("sample", {}) if isinstance(target.get("sample"), dict) else {}
+                        # Business logic: does the create/update body accept privileged fields?
+                        ma_step = planner_steps.render_step(
+                            "mass_assignment_probe",
+                            target["endpoint"],
+                            {
+                                "method": str(target.get("method", "POST")).upper(),
+                                "url": target["endpoint"],
+                                "json_template": sample,
+                            },
+                        )
+                        ma_step["planner_source"] = "heuristic"
+                        ma_step["planner_rationale"] = "mass-assignment: inject privileged fields into create body"
+                        ma_signature = _step_signature(ma_step)
+                        if ma_signature not in completed and ma_signature not in pending:
+                            next_steps.append(ma_step)
+                            pending.add(ma_signature)
                         for field_name in list(sample)[:4]:
                             api_step = planner_steps.render_step(
                                 "differential_probe",

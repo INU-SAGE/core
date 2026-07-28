@@ -12,6 +12,7 @@ from sage.execution.probes import (  # noqa: E402,F401
     authz,
     differential,
     dir_brute,
+    mass_assignment,
     misconfig,
     nosqli,
     oob,

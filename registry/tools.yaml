@@ -195,6 +195,23 @@ tools:
         field: "value"
         confidence: 0.68
 
+  mass_assignment_probe:
+    category: agent
+    summary: "Mass-assignment probe: inject generic privileged fields into a create/update body"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "mass_assignment_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.85
+
   oob_probe:
     category: agent
     summary: "Out-of-band probe: inject token-bearing callback URLs (SSRF/RCE/SQLi/XXE) and correlate collaborator callbacks"

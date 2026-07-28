@@ -67,6 +67,7 @@ _SEVERITY_BY_CLASS = {
     "RCE": "critical",
     "FlagCapture": "critical",
     "JWTAlgNone": "high",
+    "MassAssignment": "high",
     "BooleanInjection": "high",
     "TimeBasedInjection": "high",
     "SQLi": "high",
