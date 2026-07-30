@@ -26,6 +26,14 @@ from sage.handoff.step_schema import ExecutionStepPacket
 from sage.utils.io import write_text
 from sage.utils.logger import get_logger
 
+# Finding-confirming probes: once their target is known they are far higher value than more
+# discovery, so they jump the queue (appendleft) to run before the request budget is exhausted.
+# Without this, on a large app these get scheduled but never reached (e.g. mass assignment).
+_HIGH_VALUE_TOOLS = frozenset({
+    "differential_probe", "mass_assignment_probe", "ssti_probe", "nosqli_probe",
+    "oob_probe", "authz_probe", "dom_xss_probe", "misconfig_probe", "xss_exfil_probe",
+})
+
 
 @dataclass
 class ExecState:
@@ -461,7 +469,10 @@ class PlanExecutor:
                         next_step.setdefault("planner_source", "heuristic")
                         next_step.setdefault("planner_rationale", f"follow-up after {tool_name} exit={result.get('exit_code')}")
                         log.info("self_correct_append", extra={"step": next_step})
-                        state.plan.append(next_step)
+                        if next_tool in _HIGH_VALUE_TOOLS:
+                            state.plan.appendleft(next_step)  # confirm findings before budget runs out
+                        else:
+                            state.plan.append(next_step)
                         queued_at[id(next_step)] = time.perf_counter()
                         state.pending_tools.add(next_tool)
                         state.pending_step_signatures.add(next_signature)
