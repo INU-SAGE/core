@@ -158,6 +158,45 @@ def _interactive_login_specs(args: argparse.Namespace) -> list[tuple[str, str]]:
     return specs
 
 
+def _install_auto_auth(orchestrator: SAGECoreOrchestrator, args: argparse.Namespace, target: str) -> None:
+    """Autonomously self-register + log in, then install the obtained token as the default session."""
+    if not bool(getattr(args, "auto_auth", False)):
+        return
+    from urllib.parse import urlparse
+    from sage.core.auto_auth import provision_token
+
+    runtime = getattr(orchestrator, "runtime", None)
+    http_runner = getattr(runtime, "http", None)
+    if runtime is None or http_runner is None or not hasattr(http_runner, "scoped_json_post"):
+        print("auto-auth unavailable: runtime has no HTTP runner", file=sys.stderr)
+        return
+    parsed = urlparse(target if "://" in target else f"http://{target}")
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    allowlist = [parsed.hostname or parsed.netloc]
+
+    def post(path: str, body: dict) -> "tuple[int, str] | None":
+        return http_runner.scoped_json_post(origin + path, body, allowlist)
+
+    provisioned = provision_token(post)
+    if not provisioned:
+        print("auto-auth: could not self-register/log in (no token obtained)", file=sys.stderr)
+        return
+    runtime.configure_browser_session(
+        target=target,
+        storage_state={},
+        session_storage={},
+        cookies=[],
+        headers={"Authorization": f"Bearer {provisioned['token']}"},
+        identity_name="auto",
+        make_default=True,
+    )
+    print(
+        f"auto-auth: registered+logged in as {provisioned['email']} "
+        f"(token installed, memory-only)",
+        file=sys.stderr,
+    )
+
+
 def _install_operator_auth(orchestrator: SAGECoreOrchestrator, args: argparse.Namespace, target: str) -> None:
     """Install operator-pasted session cookies/headers as the default authenticated session for
     the whole scan (headless authenticated scanning without a browser). Held in memory only."""
@@ -493,6 +532,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--identities-file", default=None, help="JSON file of access-control identities [{name, cookies, headers}] for IDOR/authz probing")
     run_p.add_argument("--auth-cookie", action="append", default=[], metavar="NAME=VALUE", help="session cookie applied to every request, e.g. 'JSESSIONID=...' (repeatable; headless authenticated scan)")
     run_p.add_argument("--auth-header", action="append", default=[], metavar="'Name: Value'", help="auth header applied to every request, e.g. 'Authorization: Bearer ...' (repeatable)")
+    run_p.add_argument("--auto-auth", action="store_true", help="autonomously self-register a throwaway account, log in, and scan authenticated (authorized targets only)")
     _add_interactive_login_args(run_p)
 
     request_p = sub.add_parser("run-request", help="replay and test an operator-captured raw HTTP, curl, or HAR request")
@@ -646,6 +686,7 @@ def _main_impl(args: argparse.Namespace) -> int:
             identities=_load_identities(getattr(args, "identities_file", None)),
         )
         _install_operator_auth(orch, args, args.target)
+        _install_auto_auth(orch, args, args.target)
         try:
             orch.run(
                 target=args.target,
@@ -760,6 +801,7 @@ def _main_impl(args: argparse.Namespace) -> int:
             identities=_load_identities(getattr(args, "identities_file", None)),
         )
         _install_operator_auth(orch, args, args.target)
+        _install_auto_auth(orch, args, args.target)
         try:
             run_result = orch.run(
                 target=args.target,

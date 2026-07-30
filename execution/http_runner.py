@@ -340,6 +340,20 @@ class HTTPRunner:
         if allowed_headers:
             self.session_headers[self._session_key(authenticated_origin or target)] = allowed_headers
 
+    def scoped_json_post(self, url: str, json_body: dict, allowlist: list[str]) -> tuple[int, str] | None:
+        """Scoped JSON POST used by autonomous auth provisioning; returns (status, text)."""
+        session = self._session(url)
+        try:
+            response, denial = self._request_with_scope(
+                session, method="POST", url=url, params={}, data=None, json_body=json_body,
+                headers={"Content-Type": "application/json"}, timeout=20, allow_redirects=False, allowlist=allowlist,
+            )
+        except (requests.Timeout, requests.RequestException):
+            return None
+        if denial is not None or response is None:
+            return None
+        return int(response.status_code), self._response_text(response)
+
     def clear_sensitive_state(self) -> None:
         self.identities = []
         self.request_templates.clear()
