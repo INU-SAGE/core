@@ -197,10 +197,11 @@ def _install_auto_auth(orchestrator: SAGECoreOrchestrator, args: argparse.Namesp
     )
 
 
-def _run_auto_idor(orchestrator: SAGECoreOrchestrator, args: argparse.Namespace, target: str) -> None:
-    """Autonomously provision two accounts and test broken object-level authorization (IDOR)."""
+def _run_auto_idor(orchestrator: SAGECoreOrchestrator, args: argparse.Namespace, target: str) -> dict | None:
+    """Autonomously provision two accounts and test broken object-level authorization (IDOR).
+    Returns a finding dict (to seed into the report) or None."""
     if not bool(getattr(args, "auto_idor", False)):
-        return
+        return None
     from urllib.parse import urlparse
     from sage.core.bola import find_bola
 
@@ -208,7 +209,7 @@ def _run_auto_idor(orchestrator: SAGECoreOrchestrator, args: argparse.Namespace,
     http_runner = getattr(runtime, "http", None)
     if http_runner is None or not hasattr(http_runner, "scoped_get"):
         print("auto-idor unavailable: runtime has no HTTP runner", file=sys.stderr)
-        return
+        return None
     parsed = urlparse(target if "://" in target else f"http://{target}")
     origin = f"{parsed.scheme}://{parsed.netloc}"
     allowlist = [parsed.hostname or parsed.netloc]
@@ -221,14 +222,17 @@ def _run_auto_idor(orchestrator: SAGECoreOrchestrator, args: argparse.Namespace,
 
     finding = find_bola(post, get)
     if finding:
+        finding["source_tool"] = "auto_idor"
+        finding["endpoint"] = origin + str(finding.get("endpoint", ""))
         print(
             "auto-idor: BROKEN OBJECT-LEVEL AUTHORIZATION (IDOR) CONFIRMED — "
             f"user {finding['attacker_id']} read user {finding['victim_id']}'s object at "
             f"{finding['endpoint']}",
             file=sys.stderr,
         )
-    else:
-        print("auto-idor: no cross-user object access confirmed", file=sys.stderr)
+        return finding
+    print("auto-idor: no cross-user object access confirmed", file=sys.stderr)
+    return None
 
 
 def _install_operator_auth(orchestrator: SAGECoreOrchestrator, args: argparse.Namespace, target: str) -> None:
@@ -722,7 +726,7 @@ def _main_impl(args: argparse.Namespace) -> int:
         )
         _install_operator_auth(orch, args, args.target)
         _install_auto_auth(orch, args, args.target)
-        _run_auto_idor(orch, args, args.target)
+        _preseeded_findings = [f for f in [_run_auto_idor(orch, args, args.target)] if f]
         try:
             orch.run(
                 target=args.target,
@@ -730,6 +734,7 @@ def _main_impl(args: argparse.Namespace) -> int:
                 resume=args.resume,
                 scenario=args.scenario,
                 scope_allowlist=args.scope,
+                preseeded_findings=_preseeded_findings,
                 scan_mode=args.scan_mode,
                 instruction=composed_instruction,
                 handoff_enabled=args.handoff or args.poc or args.wargame,
@@ -838,7 +843,7 @@ def _main_impl(args: argparse.Namespace) -> int:
         )
         _install_operator_auth(orch, args, args.target)
         _install_auto_auth(orch, args, args.target)
-        _run_auto_idor(orch, args, args.target)
+        _preseeded_findings = [f for f in [_run_auto_idor(orch, args, args.target)] if f]
         try:
             run_result = orch.run(
                 target=args.target,
@@ -846,6 +851,7 @@ def _main_impl(args: argparse.Namespace) -> int:
                 resume=args.resume,
                 scenario=args.scenario,
                 scope_allowlist=args.scope,
+                preseeded_findings=_preseeded_findings,
                 scan_mode=args.scan_mode,
                 instruction=composed_instruction,
                 handoff_enabled=args.handoff or args.poc or args.wargame,

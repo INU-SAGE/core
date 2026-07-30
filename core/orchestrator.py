@@ -271,6 +271,33 @@ class SAGECoreOrchestrator:
     def _is_multi_instance_tool(tool_name: str) -> bool:
         return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "mass_assignment_probe"}
 
+    def _seed_finding(self, finding: dict, target: str) -> None:
+        """Inject an externally-obtained confirmed finding (e.g. autonomous IDOR/mass assignment)
+        into the evidence store as a diff_finding so it flows into candidates and the report."""
+        vuln_class = str(finding.get("vuln_class", "") or "")
+        if not vuln_class:
+            return
+        surface = str(finding.get("endpoint", "") or target)
+        observation = {
+            "type": "diff_finding",
+            "value": vuln_class,
+            "status": str(finding.get("status", "confirmed")),
+            "confidence": float(finding.get("confidence", 0.85)),
+            "rationale": str(finding.get("rationale", "")),
+            "signals": list(finding.get("signals", []) or []),
+        }
+        if isinstance(finding.get("proof"), dict):
+            observation["proof"] = dict(finding["proof"])
+        step = {
+            "tool": str(finding.get("source_tool", "autonomous_probe")),
+            "target": surface,
+            "params": {"url": surface},
+            "planner_source": "autonomous",
+            "planner_rationale": observation["rationale"] or f"autonomous {vuln_class} finding",
+        }
+        result = {"observations": [observation], "stdout": observation["rationale"], "stderr": "", "exit_code": 0, "runner": "builtin"}
+        self.evidence.add(step, result, [observation])
+
     def _configure_identities(self, identities: list[dict]) -> None:
         """Load operator-provided identities onto the HTTP runner for the access-control probe.
 
@@ -1426,6 +1453,7 @@ class SAGECoreOrchestrator:
         dynamic_instruction_provider: Callable[[], str] | None = None,
         verification_enabled: bool = True,
         tls_verify: bool = True,
+        preseeded_findings: list[dict] | None = None,
     ) -> dict:
         run_started = time.perf_counter()
         if stop_on_confirmed is None:
@@ -1461,6 +1489,8 @@ class SAGECoreOrchestrator:
             verification_enabled=verification_enabled,
             tls_verify=bool(tls_verify),
         )
+        for finding in preseeded_findings or []:
+            self._seed_finding(finding, target)
         budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
         http_budget = HTTPRequestBudget.from_env(
             scan_mode=scan_mode,
