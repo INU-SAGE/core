@@ -77,12 +77,14 @@ def provision_token(post: PostFn, *, credential: dict[str, str] | None = None) -
         password = credential.get("password", password)
 
     registered = False
+    user_id: Any = None
     if not credential:
         for path in _REGISTER_PATHS:
             for body in _register_bodies(email, username, password):
                 result = post(path, body)
                 if result and 200 <= result[0] < 300:
                     registered = True
+                    user_id = _extract_user_id(result[1])
                     break
             if registered:
                 break
@@ -94,5 +96,19 @@ def provision_token(post: PostFn, *, credential: dict[str, str] | None = None) -
                 continue
             token = extract_token(result[1])
             if token:
-                return {"token": token, "email": email, "password": password, "registered": registered}
+                return {"token": token, "email": email, "password": password,
+                        "registered": registered, "user_id": user_id}
+    return None
+
+
+def _extract_user_id(text: str) -> Any:
+    """Pull the created object's id from a registration response ({data:{id}} or {id})."""
+    try:
+        obj = json.loads(text or "")
+    except (ValueError, TypeError):
+        return None
+    if isinstance(obj, dict):
+        data = obj.get("data", obj)
+        if isinstance(data, dict) and "id" in data:
+            return data["id"]
     return None

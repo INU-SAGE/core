@@ -354,6 +354,20 @@ class HTTPRunner:
             return None
         return int(response.status_code), self._response_text(response)
 
+    def scoped_get(self, url: str, headers: dict, allowlist: list[str]) -> tuple[int, str] | None:
+        """Scoped GET with explicit headers (e.g. a per-identity bearer token); (status, text)."""
+        session = self._session(url)
+        try:
+            response, denial = self._request_with_scope(
+                session, method="GET", url=url, params={}, data=None, json_body=None,
+                headers=dict(headers or {}), timeout=20, allow_redirects=False, allowlist=allowlist,
+            )
+        except (requests.Timeout, requests.RequestException):
+            return None
+        if denial is not None or response is None:
+            return None
+        return int(response.status_code), self._response_text(response)
+
     def clear_sensitive_state(self) -> None:
         self.identities = []
         self.request_templates.clear()
