@@ -14,3 +14,11 @@ dist
 *.egg-info
 .tools
 .sage_cache
+
+# Secrets: never bake credentials into image layers (COPY . /app would include them).
+# Inject at runtime instead, e.g. `docker run --env-file .env sage:local`.
+.env
+.env.*
+!.env.example
+!.env.codex-claude.example
+!.env.huggingface.example

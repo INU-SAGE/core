@@ -271,6 +271,40 @@ class SAGECoreOrchestrator:
     def _is_multi_instance_tool(tool_name: str) -> bool:
         return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "mass_assignment_probe"}
 
+    def _run_autonomous_auth(self, target: str, scope_allowlist: list[str], *, auto_auth: bool, auto_idor: bool) -> None:
+        """Self-register/log in (and optionally two-identity IDOR) through the scoped, budgeted
+        runner so provisioning requests are metered like the scan. Memory-only credentials."""
+        from sage.core.auto_auth import provision_token
+        from sage.core.bola import find_bola
+
+        http_runner = getattr(self.runtime, "http", None)
+        if http_runner is None or not hasattr(http_runner, "scoped_json_post"):
+            return
+        parsed = urlparse(target if "://" in target else f"http://{target}")
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        allowlist = list(scope_allowlist) or [parsed.hostname or parsed.netloc]
+
+        def post(path, body):
+            return http_runner.scoped_json_post(origin + path, body, allowlist)
+
+        def get(path, headers):
+            return http_runner.scoped_get(origin + path, headers, allowlist)
+
+        if auto_auth:
+            provisioned = provision_token(post)
+            if provisioned and hasattr(self.runtime, "configure_browser_session"):
+                self.runtime.configure_browser_session(
+                    target=target, storage_state={}, session_storage={}, cookies=[],
+                    headers={"Authorization": f"Bearer {provisioned['token']}"},
+                    identity_name="auto", make_default=True,
+                )
+        if auto_idor:
+            finding = find_bola(post, get)
+            if finding:
+                finding["source_tool"] = "auto_idor"
+                finding["endpoint"] = origin + str(finding.get("endpoint", ""))
+                self._seed_finding(finding, target)
+
     def _seed_finding(self, finding: dict, target: str) -> None:
         """Inject an externally-obtained confirmed finding (e.g. autonomous IDOR/mass assignment)
         into the evidence store as a diff_finding so it flows into candidates and the report."""
@@ -1171,7 +1205,9 @@ class SAGECoreOrchestrator:
                 ensure_ascii=True,
             ),
         )
-        offline_focus = build_offline_focus_bundle(target=target, evidence=self.evidence)
+        offline_focus = build_offline_focus_bundle(
+            target=target, evidence=self.evidence, max_candidates=budget.max_candidates
+        )
         write_text(str(out_dir / "offline_focus.json"), json.dumps(offline_focus, ensure_ascii=True))
         write_candidate_files(offline_focus, out_dir)
         if verification_enabled:
@@ -1454,6 +1490,8 @@ class SAGECoreOrchestrator:
         verification_enabled: bool = True,
         tls_verify: bool = True,
         preseeded_findings: list[dict] | None = None,
+        auto_auth: bool = False,
+        auto_idor: bool = False,
     ) -> dict:
         run_started = time.perf_counter()
         if stop_on_confirmed is None:
@@ -1507,6 +1545,11 @@ class SAGECoreOrchestrator:
             self.runtime.http.request_budget = http_budget
         if hasattr(self.runtime, "configure_tls"):
             self.runtime.configure_tls(cfg.tls_verify)
+        # Autonomous auth/IDOR provisioning runs here — AFTER the network budget, scope guard and
+        # DNS pin are configured — so its register/login/compare requests are metered and scoped
+        # exactly like the scan (they previously ran pre-run and bypassed the hard limits).
+        if auto_auth or auto_idor:
+            self._run_autonomous_auth(target, cfg.scope_allowlist, auto_auth=auto_auth, auto_idor=auto_idor)
         try:
             verification_reserve = max(0, int(os.environ.get("SAGE_VERIFY_RESERVED_LLM_CALLS", "2")))
         except ValueError:

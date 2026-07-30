@@ -51,3 +51,13 @@ def test_built_wheel_contains_runtime_packages_and_data(tmp_path):
     assert "evalkit/docker-compose.benchmark.yml" in names
     assert "sage/handoff/templates/codex_to_claude_finding.md" in names
     assert "sage/handoff/examples/xss_candidate.example.md" in names
+
+
+def test_dockerignore_excludes_env_secrets():
+    """.env holds real API keys and the Dockerfile does `COPY . /app`; the build context must
+    exclude it so credentials never land in image layers."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    dockerignore = (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert ".env" in dockerignore
+    assert ".env.*" in dockerignore
