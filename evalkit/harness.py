@@ -22,6 +22,18 @@ from urllib.parse import urlparse
 from sage.evalkit.scoring import RunScore, canonical_class, score_run
 
 
+_ACTIVE_PROBE_TOOLS = {
+    "authz_probe",
+    "differential_probe",
+    "dom_xss_probe",
+    "misconfig_probe",
+    "nosqli_probe",
+    "oob_probe",
+    "ssti_probe",
+    "xss_exfil_probe",
+}
+
+
 @contextlib.contextmanager
 def _passive_only(enabled: bool):
     """Temporarily force SAGE into passive-only detection (no active probe channels)."""
@@ -124,7 +136,72 @@ def _read_runlog(path_value: Any) -> list[dict[str, Any]]:
     return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
 
 
-def _run_metrics(result: dict[str, Any], *, wall_time_sec: float) -> dict[str, Any]:
+def _surface_metrics(evidence_items: list[dict[str, Any]] | None) -> dict[str, int]:
+    """Count the discovery funnel before active probes mutate request values."""
+    from sage.core.planner_payloads import injection_points
+
+    observations: list[dict[str, Any]] = []
+    for item in evidence_items or []:
+        if not isinstance(item, dict):
+            continue
+        step = item.get("step", {}) if isinstance(item.get("step", {}), dict) else {}
+        tool = str(step.get("tool", "") or "")
+        params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
+        if tool in _ACTIVE_PROBE_TOOLS or tool == "form_submit":
+            continue
+        if tool == "http_request" and any(params.get(key) for key in ("params", "data", "json")):
+            continue
+        observations.extend(
+            observation
+            for observation in (item.get("observations", []) or [])
+            if isinstance(observation, dict)
+        )
+
+    endpoint_values = {
+        str(item.get("value", "") or "").strip()
+        for item in observations
+        if str(item.get("type", "") or "") == "endpoint"
+        and str(item.get("value", "") or "").strip()
+    }
+    endpoint_paths = {
+        (
+            urlparse(value).scheme,
+            urlparse(value).netloc,
+            urlparse(value).path or "/",
+        )
+        for value in endpoint_values
+    }
+    parameters = {
+        str(item.get("value", "") or "").strip()
+        for item in observations
+        if str(item.get("type", "") or "") == "parameter"
+        and str(item.get("value", "") or "").strip()
+    }
+    points = injection_points(list(endpoint_values), observations, max_points=10_000)
+    distinct_points = {
+        (
+            urlparse(str(point.get("url", "") or "")).scheme,
+            urlparse(str(point.get("url", "") or "")).netloc,
+            urlparse(str(point.get("url", "") or "")).path or "/",
+            str(point.get("param", "") or ""),
+            str(point.get("location", "") or ""),
+            str(point.get("method", "") or ""),
+        )
+        for point in points
+    }
+    return {
+        "discovered_endpoints": len(endpoint_paths),
+        "discovered_parameters": len(parameters),
+        "injection_points": len(distinct_points),
+    }
+
+
+def _run_metrics(
+    result: dict[str, Any],
+    *,
+    wall_time_sec: float,
+    evidence_items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Collect metrics available without changing the production execution path.
 
     Probe implementations can issue multiple requests internally, so ``http_request_steps``
@@ -145,6 +222,13 @@ def _run_metrics(result: dict[str, Any], *, wall_time_sec: float) -> dict[str, A
             "http_request_steps": tool_counts.get("http_request", 0),
             "tool_counts": dict(sorted(tool_counts.items())),
             "runner_counts": dict(sorted(runner_counts.items())),
+            "active_probe_steps": sum(tool_counts.get(tool, 0) for tool in _ACTIVE_PROBE_TOOLS),
+            "failed_steps": sum(
+                1
+                for item in runlog
+                if isinstance(item.get("exit_code"), int) and int(item["exit_code"]) != 0
+            ),
+            "surface_funnel": _surface_metrics(evidence_items),
         }
     )
     return metrics
@@ -298,7 +382,12 @@ def run_target(
             candidates = []
     verification = result.get("verification", {}) or {}
     confirmations = verification.get("confirmations", []) or []
-    metrics = _run_metrics(result, wall_time_sec=time.perf_counter() - started)
+    evidence_items = orch.evidence.to_list() if hasattr(orch, "evidence") else []
+    metrics = _run_metrics(
+        result,
+        wall_time_sec=time.perf_counter() - started,
+        evidence_items=evidence_items,
+    )
     return RunOutput(
         candidates=candidates,
         confirmations=confirmations,
@@ -321,6 +410,50 @@ def score_target(spec: TargetSpec, output: RunOutput) -> RunScore:
         score.false_positives = [item for item in score.false_positives if item not in allowed]
     if spec.benchmark_group != "custom":
         score.metrics.setdefault("benchmark_group", spec.benchmark_group)
+
+    expected = {canonical_class(item) for item in spec.expected_classes}
+    ordered_candidates: list[str] = []
+    for candidate in output.candidates:
+        vuln_class = canonical_class(candidate.get("vuln_class", ""))
+        if vuln_class not in ordered_candidates:
+            ordered_candidates.append(vuln_class)
+    top_k_hits: dict[str, int] = {}
+    top_k_recall: dict[str, float] = {}
+    for cutoff in (1, 3, 5):
+        hits = len(expected & set(ordered_candidates[:cutoff]))
+        top_k_hits[str(cutoff)] = hits
+        top_k_recall[str(cutoff)] = round(hits / len(expected), 4) if expected else 1.0
+
+    confirmed_expected = len(score.confirmed)
+    request_count = score.metrics.get("request_count")
+    score.metrics.update(
+        {
+            "candidate_count": len(output.candidates),
+            "confirmed_expected_count": confirmed_expected,
+            "candidate_expected_total": len(expected),
+            "candidate_top_k_hits": top_k_hits,
+            "candidate_top_k_recall": top_k_recall,
+        }
+    )
+    if isinstance(request_count, (int, float)) and request_count > 0:
+        score.metrics["confirmed_findings_per_100_requests"] = round(
+            confirmed_expected * 100 / float(request_count),
+            4,
+        )
+        score.metrics["requests_per_confirmed_finding"] = (
+            round(float(request_count) / confirmed_expected, 4)
+            if confirmed_expected
+            else None
+        )
+    funnel = score.metrics.get("surface_funnel")
+    if isinstance(funnel, dict):
+        funnel.update(
+            {
+                "active_probe_steps": int(score.metrics.get("active_probe_steps", 0) or 0),
+                "candidates": len(output.candidates),
+                "confirmed_expected": confirmed_expected,
+            }
+        )
     return score
 
 

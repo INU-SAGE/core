@@ -212,7 +212,16 @@ def run_suite_comparison(
         b, a = row.get("before"), row.get("after")
         d = row.get("delta")
         print(f"{metric:18} {str(b):>9} {str(a):>9} {('' if d is None else ('%+g' % d)):>9}")
-    for metric in ("wall_time_p50_sec", "wall_time_p95_sec", "tool_runs", "http_request_steps"):
+    for metric in (
+        "wall_time_p50_sec",
+        "wall_time_p95_sec",
+        "tool_runs",
+        "http_request_steps",
+        "request_count",
+        "active_probe_steps",
+        "confirmed_findings_per_100_requests",
+        "candidate_top_3_recall",
+    ):
         row = diff[metric]
         print(
             f"{metric:18} {str(row.get('before')):>9} {str(row.get('after')):>9} "

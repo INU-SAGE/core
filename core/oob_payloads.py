@@ -44,6 +44,11 @@ def is_urlish_parameter(name: str) -> bool:
     return any(token in lowered for token in _URLISH)
 
 
+def is_absolute_url_value(value: str) -> bool:
+    parsed = urlparse(str(value or "").strip())
+    return parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc)
+
+
 def family_payload(family: str, base_value: str, callback_url: str) -> str | None:
     """Render the injected parameter value for ``family`` embedding ``callback_url``.
 
@@ -71,10 +76,10 @@ def family_payload(family: str, base_value: str, callback_url: str) -> str | Non
     return None
 
 
-def _families_for_param(name: str) -> list[str]:
+def _families_for_param(name: str, baseline_value: str = "") -> list[str]:
     lowered = name.lower()
     families: list[str] = []
-    if is_urlish_parameter(lowered):
+    if is_urlish_parameter(lowered) or is_absolute_url_value(baseline_value):
         families.append("ssrf")
     families.append("rce")  # command injection can hide behind almost any parameter
     if lowered in {"id", "uid", "idx", "no", "num"} or lowered.endswith("_id") or any(tok in lowered for tok in _IDISH):
@@ -91,7 +96,7 @@ def _families_for_param(name: str) -> list[str]:
 
 def oob_probe_params_at(url: str, param: str, location: str, baseline_value: str, method: str = "GET") -> dict[str, Any] | None:
     """Build ``oob_probe`` params for a specific injection point (any param / body field)."""
-    families = _families_for_param(param)
+    families = _families_for_param(param, baseline_value)
     if not families:
         return None
     return {

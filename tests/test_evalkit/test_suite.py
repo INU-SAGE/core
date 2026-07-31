@@ -14,11 +14,22 @@ def test_start_suite_returns_well_formed_specs():
     specs, stop = start_suite()
     try:
         by_name = {s.name: s for s in specs}
-        assert {"blind-sqli", "nosqli", "ssrf", "reflected-xss", "misconfig", "idor"} <= set(by_name)
+        assert {
+            "blind-sqli",
+            "nosqli",
+            "ssrf",
+            "opaque-ssti",
+            "opaque-nosqli",
+            "opaque-ssrf",
+            "reflected-xss",
+            "misconfig",
+            "idor",
+        } <= set(by_name)
         assert by_name["idor"].identities  # IDOR lab ships two identities
         for spec in specs:
             assert spec.target.startswith("http://127.0.0.1:")
             assert spec.expected_classes
+            assert spec.instruction == "assess the exposed input surface for security weaknesses"
     finally:
         stop()
 
@@ -47,5 +58,21 @@ def test_nosqli_lab_passive_misses_full_confirms():
         assert passive.confirmed_recall == 0.0
         assert "NoSQLi" in full.confirmed
         assert full.false_positives == []
+    finally:
+        stop()
+
+
+def test_opaque_inputs_confirm_without_route_parameter_or_instruction_hints():
+    specs, stop = start_suite()
+    try:
+        expected = {
+            "opaque-ssti": "SSTI",
+            "opaque-nosqli": "NoSQLi",
+            "opaque-ssrf": "SSRF",
+        }
+        for spec in (item for item in specs if item.name in expected):
+            full = run_scored(spec, passive_only=False)
+            assert expected[spec.name] in full.confirmed
+            assert full.false_positives == []
     finally:
         stop()

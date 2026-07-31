@@ -201,6 +201,42 @@ def aggregate(scores: list[RunScore]) -> dict[str, Any]:
         for s in scores
         if isinstance(s.metrics.get("request_count"), (int, float))
     ]
+    active_probe_steps = sum(int(s.metrics.get("active_probe_steps", 0) or 0) for s in scores)
+    failed_steps = sum(int(s.metrics.get("failed_steps", 0) or 0) for s in scores)
+    candidate_count = sum(int(s.metrics.get("candidate_count", 0) or 0) for s in scores)
+    discovery_funnel = {
+        key: sum(
+            int((s.metrics.get("surface_funnel", {}) or {}).get(key, 0) or 0)
+            for s in scores
+        )
+        for key in ("discovered_endpoints", "discovered_parameters", "injection_points")
+    }
+    discovery_funnel.update(
+        {
+            "active_probe_steps": active_probe_steps,
+            "candidates": candidate_count,
+            "confirmed_expected": total_confirmed,
+        }
+    )
+    ranked_expected_total = sum(
+        int(s.metrics.get("candidate_expected_total", 0) or 0)
+        for s in scores
+    )
+    candidate_top_k_recall = {
+        str(cutoff): (
+            round(
+                sum(
+                    int((s.metrics.get("candidate_top_k_hits", {}) or {}).get(str(cutoff), 0) or 0)
+                    for s in scores
+                )
+                / ranked_expected_total,
+                4,
+            )
+            if ranked_expected_total
+            else None
+        )
+        for cutoff in (1, 3, 5)
+    }
     tool_counts: dict[str, int] = {}
     for score in scores:
         for tool, count in (score.metrics.get("tool_counts", {}) or {}).items():
@@ -233,6 +269,21 @@ def aggregate(scores: list[RunScore]) -> dict[str, Any]:
             "cache_hit_rate": round(cache_hits / tool_runs, 4) if tool_runs else 0.0,
             "http_request_steps": http_request_steps,
             "request_count": sum(request_counts) if request_counts else None,
+            "request_count_distribution": _distribution([float(value) for value in request_counts]),
+            "active_probe_steps": active_probe_steps,
+            "failed_steps": failed_steps,
+            "confirmed_findings_per_100_requests": (
+                round(total_confirmed * 100 / sum(request_counts), 4)
+                if request_counts and sum(request_counts)
+                else None
+            ),
+            "requests_per_confirmed_finding": (
+                round(sum(request_counts) / total_confirmed, 4)
+                if request_counts and total_confirmed
+                else None
+            ),
+            "candidate_top_k_recall": candidate_top_k_recall,
+            "surface_funnel": discovery_funnel,
             "tool_counts": dict(sorted(tool_counts.items())),
             "errors": sum(1 for s in scores if s.metrics.get("error")),
         },
@@ -272,4 +323,8 @@ def compare_to_baseline(baseline: dict[str, Any], current: dict[str, Any]) -> di
         "wall_time_p95_sec": performance_delta("wall_time_sec", "p95"),
         "tool_runs": performance_delta("tool_runs"),
         "http_request_steps": performance_delta("http_request_steps"),
+        "request_count": performance_delta("request_count"),
+        "active_probe_steps": performance_delta("active_probe_steps"),
+        "confirmed_findings_per_100_requests": performance_delta("confirmed_findings_per_100_requests"),
+        "candidate_top_3_recall": performance_delta("candidate_top_k_recall", "3"),
     }

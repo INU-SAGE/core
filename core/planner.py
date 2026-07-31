@@ -1516,17 +1516,39 @@ class AdaptivePlannerSelfCorrection:
         # multiplier: the deterministic probers below target each of these points.
         inj_points = [
             point
-            for point in planner_payloads.injection_points(planner_text.extract_endpoints(observations), observations)
+            for point in planner_payloads.injection_points(
+                planner_text.extract_endpoints(observations),
+                observations,
+                max_points=50,
+            )
             if _same_origin(point["url"]) and _quick_focus(point["url"])
         ] if (exit_code == 0 and not passive_only) else []
 
-        def _probe_steps(tool: str, build, rationale, *, limit: int) -> list[dict]:
+        def _probe_steps(
+            tool: str,
+            build,
+            rationale,
+            *,
+            limit: int,
+            generic_fallback_limit: int = 0,
+        ) -> list[dict]:
             steps: list[dict] = []
-            for point in inj_points:
+            ranked = [
+                (planner_payloads.probe_priority(tool, point, tags), index, point)
+                for index, point in enumerate(inj_points)
+            ]
+            specific = sorted(
+                (item for item in ranked if item[0] > 1),
+                key=lambda item: (-item[0], item[1]),
+            )
+            generic = sorted(
+                (item for item in ranked if item[0] == 1),
+                key=lambda item: item[1],
+            )
+            selected = specific if specific else generic[:generic_fallback_limit]
+            for _, _, point in selected:
                 if len(steps) >= limit:
                     break
-                if not planner_payloads.probe_compatible(tool, point["param"], tags):
-                    continue
                 params = build(point["url"], point["param"], point["location"], point["baseline_value"], point["method"])
                 if params is None:
                     continue
@@ -1569,7 +1591,8 @@ class AdaptivePlannerSelfCorrection:
         # Server-Side Template Injection probes — exploit-only (active injection).
         ssti_probe_steps = (
             _probe_steps("ssti_probe", ssti_scorer.ssti_probe_params_at,
-                         lambda p: f"server-side template injection probe on '{p['param']}' ({p['location']})", limit=6)
+                         lambda p: f"server-side template injection probe on '{p['param']}' ({p['location']})",
+                         limit=6, generic_fallback_limit=1)
             if profile == "exploit" else []
         )
 
@@ -1577,7 +1600,8 @@ class AdaptivePlannerSelfCorrection:
         # literal/$eq/$ne three-way oracle, so reflected bracket names cannot create a hit.
         nosqli_probe_steps = (
             _probe_steps("nosqli_probe", nosqli_scorer.nosqli_probe_params_at,
-                         lambda p: f"NoSQL operator injection probe on '{p['param']}' ({p['location']})", limit=6)
+                         lambda p: f"NoSQL operator injection probe on '{p['param']}' ({p['location']})",
+                         limit=6, generic_fallback_limit=1)
             if profile == "exploit" else []
         )
 
@@ -1612,6 +1636,11 @@ class AdaptivePlannerSelfCorrection:
         lowered_obs_values = {value.lower() for value in obs_values}
         html_observed = any("html" in value for value in lowered_obs_values)
         reflected_input = "reflection" in obs_types
+        differential_reflection = any(
+            str(item.get("type", "")) == "diff_finding"
+            and str(item.get("value", "")) == "InputReflection"
+            for item in observations
+        )
         strong_csp = "csp_strong" in lowered_obs_values
         explicit_browser_xss = bool(tags & {"xss", "browser"})
         dom_sink_observed = any(
@@ -1629,6 +1658,7 @@ class AdaptivePlannerSelfCorrection:
             or "form" in obs_types
             or dom_sink_observed
             or bool(sast_xss_hints)
+            or differential_reflection
             or (reflected_input and html_observed and not strong_csp)
         )
         if (
@@ -1642,6 +1672,12 @@ class AdaptivePlannerSelfCorrection:
             # Form mode is only useful after a form/DOM sink was observed, or when there is no
             # query candidate at all (for SPAs whose input is not represented in the URL).
             candidates: list[tuple[str, str, list[dict[str, str]]]] = []
+            if differential_reflection:
+                current_params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+                current_url = str(current_params.get("url", "") or step.get("target", "") or "")
+                current_param = str(current_params.get("param", "") or "")
+                if current_url and current_param and _same_origin(current_url) and _quick_focus(current_url):
+                    candidates.append((current_url, current_param, []))
             for endpoint in planner_text.extract_endpoints(observations)[:6]:
                 if not _same_origin(endpoint) or not _quick_focus(endpoint):
                     continue

@@ -72,6 +72,40 @@ def test_strong_csp_suppresses_reflection_only_browser_probe(browser_enabled):
     assert _steps(_run("exploit", instruction="find issues", observations=observations)) == []
 
 
+def test_differential_reflection_schedules_lineage_browser_probe_without_name_hint(browser_enabled):
+    planner = AdaptivePlannerSelfCorrection()
+    steps = planner.self_correct(
+        step={
+            "tool": "differential_probe",
+            "target": "http://example.com/process?v=x",
+            "params": {
+                "url": "http://example.com/process?v=x",
+                "param": "v",
+                "location": "query",
+            },
+        },
+        result={"exit_code": 0},
+        observations=[
+            {
+                "type": "diff_finding",
+                "value": "InputReflection",
+                "status": "suspected",
+            }
+        ],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction="assess the exposed input surface for security weaknesses",
+        force=True,
+    )
+
+    probes = _steps(steps)
+    assert len(probes) == 1
+    assert probes[0]["params"]["url"] == "http://example.com/process?v=x"
+    assert probes[0]["params"]["param"] == "v"
+
+
 def test_form_signal_schedules_interaction_probe_without_query(browser_enabled):
     observations = [
         {"type": "endpoint", "value": "http://example.com/app", "confidence": 0.8},

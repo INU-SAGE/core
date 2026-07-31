@@ -52,6 +52,45 @@ def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
     return True
 
 
+def _looks_like_absolute_url(value: str) -> bool:
+    parsed = urlparse(str(value or "").strip())
+    return parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc)
+
+
+def _looks_like_text_input(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text or len(text) > 256 or _looks_like_absolute_url(text):
+        return False
+    return not text.isdecimal()
+
+
+def probe_priority(tool: str, point: dict[str, Any], tags: set[str]) -> int:
+    """Rank an injection point for a probe family without causing broad fan-out.
+
+    A score greater than one is a concrete routing signal (explicit operator intent,
+    parameter-name semantics, or a URL-shaped baseline). A score of one is a bounded
+    exploratory fallback for opaque text inputs. The planner only uses that fallback when
+    no concrete point exists for the family, and then schedules at most one.
+    """
+    param = str(point.get("param", "") or "")
+    baseline = str(point.get("baseline_value", "") or "")
+    focused = tags & _FOCUSED_VULN_TAGS
+
+    if probe_compatible(tool, param, tags):
+        return 100 if focused else 60
+    if focused:
+        return 0
+    if tool == "oob_probe" and _looks_like_absolute_url(baseline):
+        return 55
+    if tool == "misconfig_probe" and (
+        _looks_like_absolute_url(baseline) or baseline.startswith(("/", "//"))
+    ):
+        return 45
+    if tool in {"ssti_probe", "nosqli_probe"} and _looks_like_text_input(baseline):
+        return 1
+    return 0
+
+
 def field_names(form: dict[str, Any]) -> list[str]:
     return [str(field) for field in form.get("fields", []) if isinstance(field, str) and str(field).strip()]
 

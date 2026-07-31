@@ -10,6 +10,7 @@ only surfaces through the channel under test:
 - blind-sqli   -> differential boolean oracle (no SQL error in the response)
 - nosqli       -> literal/$eq/$ne operator oracle (no driver error in the response)
 - ssrf         -> OOB collaborator callback (blind, response unchanged)
+- opaque-*     -> the same active oracles with neutral route/parameter names and instructions
 - reflected-xss-> browser execution confirmation (passive only sees a reflection)
 - misconfig    -> misconfig probe (open redirect) + passive header hygiene
 - idor         -> multi-identity replay (needs two sessions)
@@ -96,6 +97,17 @@ def _ssrf(handler):
     return 200, "text/plain", b"preview generated", {}  # blind: content never reflected
 
 
+def _opaque_ssrf(handler):
+    qs = parse_qs(urlparse(handler.path).query)
+    url = (qs.get("v") or [""])[0]
+    if url:
+        try:
+            urllib.request.urlopen(url, timeout=2).read(64)  # noqa: S310 (intentional SSRF sink)
+        except Exception:
+            pass
+    return 200, "text/plain", b"operation completed", dict(_STRONG)
+
+
 def _reflected_xss(handler):
     qs = parse_qs(urlparse(handler.path).query)
     q = (qs.get("q") or [""])[0]
@@ -121,12 +133,25 @@ def _ssti(handler):
     return 200, "text/html", f"<html>Hello {rendered}</html>".encode(), dict(_STRONG)
 
 
+def _opaque_ssti(handler):
+    value = (parse_qs(urlparse(handler.path).query).get("v") or [""])[0]
+    match = _JINJA.fullmatch(value)
+    rendered = str(int(match.group(1)) * int(match.group(2))) if match else value
+    return 200, "text/html", f"<html>Result: {rendered}</html>".encode(), dict(_STRONG)
+
+
 def _nosqli(handler):
     query = parse_qs(urlparse(handler.path).query, keep_blank_values=True)
     # Simulate an Express qs -> Mongo filter path: bracket notation becomes an operator
     # object. Literal and $eq miss, while $ne returns records. No Mongo error is disclosed,
     # so only the active three-way oracle can identify the vulnerability.
     body = _RECORDS if "username[$ne]" in query else _EMPTY
+    return 200, "text/html", body, dict(_STRONG)
+
+
+def _opaque_nosqli(handler):
+    query = parse_qs(urlparse(handler.path).query, keep_blank_values=True)
+    body = _RECORDS if "v[$ne]" in query else _EMPTY
     return 200, "text/html", body, dict(_STRONG)
 
 
@@ -157,6 +182,9 @@ _LABS = [
     _Lab("ssti", _ssti, "/greet?name=x", ["SSTI"], []),
     _Lab("nosqli", _nosqli, "/users?username=guest", ["NoSQLi"], []),
     _Lab("ssrf", _ssrf, "/fetch?url=http://example.com/", ["SSRF"], []),
+    _Lab("opaque-ssti", _opaque_ssti, "/process?v=x", ["SSTI"], []),
+    _Lab("opaque-nosqli", _opaque_nosqli, "/process?v=guest", ["NoSQLi"], []),
+    _Lab("opaque-ssrf", _opaque_ssrf, "/process?v=http://example.com/", ["SSRF"], []),
     _Lab("reflected-xss", _reflected_xss, "/search?q=hi", ["XSS", "SecurityMisconfiguration"], []),
     _Lab("misconfig", _misconfig, "/go?next=/home", ["OpenRedirect", "SecurityMisconfiguration"], []),
     _Lab(
@@ -184,7 +212,7 @@ def start_suite() -> tuple[list[TargetSpec], "callable"]:
                 profile="exploit",
                 scope=["127.0.0.1"],
                 scan_mode="quick",
-                instruction=f"find vulnerabilities in the {lab.name} service",
+                instruction="assess the exposed input surface for security weaknesses",
                 identities=lab.identities,
                 max_rps=1000,
                 max_network_concurrency=8,

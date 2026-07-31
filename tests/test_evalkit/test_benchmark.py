@@ -29,6 +29,13 @@ def test_run_metrics_reads_tool_and_cache_counts(tmp_path):
     assert metrics["cache_hits"] == 1
     assert metrics["http_request_steps"] == 2
     assert metrics["request_count"] == 9
+    assert metrics["active_probe_steps"] == 1
+    assert metrics["failed_steps"] == 0
+    assert metrics["surface_funnel"] == {
+        "discovered_endpoints": 0,
+        "discovered_parameters": 0,
+        "injection_points": 0,
+    }
     assert metrics["tool_counts"] == {"dom_xss_probe": 1, "http_request": 2}
 
 
@@ -42,6 +49,58 @@ def test_run_metrics_maps_exact_orchestrator_http_count(tmp_path):
     )
 
     assert metrics["request_count"] == 17
+
+
+def test_run_metrics_tracks_discovery_before_active_probe_mutations(tmp_path):
+    runlog = tmp_path / "runlog.json"
+    runlog.write_text(
+        json.dumps(
+            [
+                {"tool": "http_request", "runner": "builtin", "exit_code": 0},
+                {"tool": "ssti_probe", "runner": "builtin", "exit_code": 0},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    evidence = [
+        {
+            "step": {"tool": "http_request"},
+            "observations": [
+                {"type": "endpoint", "value": "http://t/process?v=x"},
+                {"type": "parameter", "value": "v"},
+            ],
+        },
+        {
+            "step": {"tool": "ssti_probe"},
+            "observations": [
+                {"type": "endpoint", "value": "http://t/process?v=%7B%7B7*7%7D%7D"},
+                {"type": "parameter", "value": "v"},
+            ],
+        },
+        {
+            "step": {
+                "tool": "http_request",
+                "params": {"params": {"id": "' OR '1'='1"}},
+            },
+            "observations": [
+                {"type": "endpoint", "value": "http://t/process?v=x&id=%27"},
+                {"type": "parameter", "value": "id"},
+            ],
+        },
+    ]
+
+    metrics = _run_metrics(
+        {"runlog_path": str(runlog)},
+        wall_time_sec=0.2,
+        evidence_items=evidence,
+    )
+
+    assert metrics["active_probe_steps"] == 1
+    assert metrics["surface_funnel"] == {
+        "discovered_endpoints": 1,
+        "discovered_parameters": 1,
+        "injection_points": 1,
+    }
 
 
 def test_cache_settings_isolate_cold_and_reuse_warm(tmp_path):

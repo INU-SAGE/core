@@ -89,6 +89,15 @@ def test_aggregate_includes_runtime_percentiles_and_tool_metrics():
                 "cache_hits": index - 1,
                 "http_request_steps": 1,
                 "request_count": 3,
+                "active_probe_steps": 1,
+                "candidate_count": 1,
+                "candidate_expected_total": 1,
+                "candidate_top_k_hits": {"1": 1, "3": 1, "5": 1},
+                "surface_funnel": {
+                    "discovered_endpoints": 1,
+                    "discovered_parameters": 2,
+                    "injection_points": 2,
+                },
                 "tool_counts": {"http_request": 1, "dom_xss_probe": index - 1},
             },
         )
@@ -108,6 +117,17 @@ def test_aggregate_includes_runtime_percentiles_and_tool_metrics():
     assert perf["cache_hit_rate"] == 0.6
     assert perf["http_request_steps"] == 4
     assert perf["request_count"] == 12
+    assert perf["request_count_distribution"]["p95"] == 3.0
+    assert perf["active_probe_steps"] == 4
+    assert perf["candidate_top_k_recall"]["3"] == 1.0
+    assert perf["surface_funnel"] == {
+        "discovered_endpoints": 4,
+        "discovered_parameters": 8,
+        "injection_points": 8,
+        "active_probe_steps": 4,
+        "candidates": 4,
+        "confirmed_expected": 0,
+    }
     assert perf["tool_counts"] == {"dom_xss_probe": 6, "http_request": 4}
 
 
@@ -153,7 +173,35 @@ def test_score_target_bridges_harness_and_scoring():
     score = score_target(spec, output)
     assert score.detected == ["SQLi"]
     assert score.confirmed == []  # only 'likely', not confirmed
-    assert score.metrics == {"wall_time_sec": 1.25}
+    assert score.metrics["wall_time_sec"] == 1.25
+    assert score.metrics["candidate_count"] == 0
+    assert score.metrics["candidate_top_k_recall"]["3"] == 0.0
+
+
+def test_score_target_reports_candidate_rank_and_request_efficiency():
+    spec = TargetSpec(
+        name="demo",
+        target="http://x",
+        expected_classes=["SQLi", "XSS"],
+    )
+    output = RunOutput(
+        candidates=[
+            {"vuln_class": "InfoLeak"},
+            {"vuln_class": "SQLi"},
+            {"vuln_class": "XSS"},
+        ],
+        confirmations=[
+            {"vuln_class": "SQLi", "status": "confirmed"},
+            {"vuln_class": "XSS", "status": "confirmed"},
+        ],
+        metrics={"request_count": 20},
+    )
+
+    score = score_target(spec, output)
+
+    assert score.metrics["candidate_top_k_recall"] == {"1": 0.0, "3": 1.0, "5": 1.0}
+    assert score.metrics["confirmed_findings_per_100_requests"] == 10.0
+    assert score.metrics["requests_per_confirmed_finding"] == 10.0
 
 
 def test_target_spec_from_dict_defaults():

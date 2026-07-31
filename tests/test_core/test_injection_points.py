@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from sage.core.planner_payloads import injection_points, probe_compatible
+from sage.core.planner_payloads import injection_points, probe_compatible, probe_priority
 from sage.core.planner_text import instruction_tags
 
 
@@ -63,6 +63,23 @@ def test_probe_routing_uses_parameter_shape_for_broad_scan():
     assert probe_compatible("misconfig_probe", "next", set()) is True
     assert probe_compatible("ssti_probe", "template_name", set()) is True
     assert probe_compatible("nosqli_probe", "username", set()) is True
+
+
+def test_probe_priority_uses_baseline_shape_without_trusting_opaque_name():
+    url_point = {"param": "v", "baseline_value": "http://example.com/resource"}
+    text_point = {"param": "v", "baseline_value": "guest"}
+
+    assert probe_priority("oob_probe", url_point, set()) > 1
+    assert probe_priority("ssti_probe", text_point, set()) == 1
+    assert probe_priority("nosqli_probe", text_point, set()) == 1
+    assert probe_priority("oob_probe", text_point, set()) == 0
+
+
+def test_probe_priority_prefers_semantic_name_over_generic_fallback():
+    named = {"param": "template_name", "baseline_value": "index"}
+    opaque = {"param": "v", "baseline_value": "index"}
+
+    assert probe_priority("ssti_probe", named, set()) > probe_priority("ssti_probe", opaque, set())
 
 
 def test_instruction_tags_do_not_treat_named_non_sql_injection_as_sqli():

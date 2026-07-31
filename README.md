@@ -330,10 +330,15 @@ python -m sage.evalkit.run_eval --negative-suite --cache-mode cold
 ./scripts/quality_gate.sh
 ```
 
-The release quality gate requires full detected and confirmed recall, zero confirmed false
-positives, zero execution errors, and a configurable wall-time p95 ceiling. It writes the
-machine-readable result to `artifacts/quality-gate.json`. GitHub Actions runs this gate,
-the test suite, and an isolated wheel-install check on pushes and pull requests.
+The release quality gate uses neutral instructions and includes opaque route/parameter
+holdouts for SSTI, NoSQL injection, and SSRF. It requires full detected and confirmed recall,
+at least 0.8 expected-class recall within the top three candidates, zero confirmed false
+positives, zero execution errors, a configurable wall-time p95 ceiling, and no more than 100
+requests per confirmed expected finding. Machine-readable output also includes the discovery
+funnel (endpoints, parameters, injection points, probes, candidates, confirmations), request
+distributions, and confirmations per 100 requests. The gate writes its result to
+`artifacts/quality-gate.json`. GitHub Actions runs this gate, the test suite, and an isolated
+wheel-install check on pushes and pull requests.
 
 The negative suite covers benign operator-like parameter names, dynamic response bodies,
 safe redirects and CORS, escaped form reflection with CSP, ordinary authentication failure,

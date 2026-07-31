@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from sage.core.oob_payloads import build_oob_findings, family_payload, oob_probe_params
+from sage.core.oob_payloads import (
+    build_oob_findings,
+    family_payload,
+    oob_probe_params,
+    oob_probe_params_at,
+)
 
 
 def test_oob_probe_params_selects_families_by_param_name():
@@ -14,6 +19,17 @@ def test_oob_probe_params_adds_sqli_for_id_param():
     p = oob_probe_params("http://t/item?id=5")
     assert "sqli" in p["families"]
     assert p["baseline_value"] == "5"
+
+
+def test_oob_probe_params_infers_ssrf_from_opaque_url_value():
+    params = oob_probe_params_at(
+        "http://t/process?v=http://example.com/",
+        "v",
+        "query",
+        "http://example.com/",
+    )
+
+    assert params["families"][0] == "ssrf"
 
 
 def test_oob_probe_params_none_without_query():
