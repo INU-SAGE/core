@@ -127,6 +127,26 @@ tools:
         field: "value"
         confidence: 0.85
 
+  burp_http_request:
+    category: agent
+    summary: "Replay a bounded structured HTTP request through an approved Burp MCP session"
+    install:
+      method: system
+      bin: "python3"
+    runners:
+      burp_mcp:
+        kind: "send_http1_request"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "integration"
+        field: "burp_mcp_replay"
+        confidence: 1.0
+      - type: "http_status"
+        field: "status"
+        confidence: 0.98
+
   differential_probe:
     category: agent
     summary: "Active baseline-vs-crafted differential probe scored by the deterministic diff engine"
@@ -385,13 +405,14 @@ tools:
   katana:
     category: recon
     summary: "Web crawling for endpoint discovery"
+    timeout_sec: 6
     install:
       method: go
       package: "github.com/projectdiscovery/katana/cmd/katana@latest"
     runners:
       local:
         command: "katana"
-        args: ["-u", "{target}", "-silent"]
+        args: ["-u", "{target}", "-silent", "-duc", "-d", "2", "-ct", "5s"]
         proxy_args: ["-proxy", "{proxy_url}"]
         traffic_args: ["-rl", "{network_max_rps}", "-c", "{network_concurrency}", "-retry", "{network_retries}", "-timeout", "{network_timeout}"]
         tls_intercept: true

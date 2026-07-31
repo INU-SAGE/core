@@ -123,6 +123,17 @@ def render_http_request_step(
     }
 
 
+def render_burp_http_request_step(
+    request_payload: dict[str, Any],
+    target: str,
+    host_target: str,
+    web_target: str,
+) -> dict:
+    step = render_http_request_step(request_payload, target, host_target, web_target)
+    step["tool"] = "burp_http_request"
+    return step
+
+
 def render_form_submit_step(
     request_payload: dict[str, Any],
     target: str,

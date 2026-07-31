@@ -38,6 +38,7 @@ class AdaptivePlannerSelfCorrection:
     llm: LLMClient | None = None
     secondary_llm: LLMClient | None = None
     llm_budget: LLMCallBudget | None = None
+    burp_enabled: bool = False
     _retry_count: dict[str, int] = field(default_factory=dict)
     _llm_usable: bool | None = None
     _secondary_llm_usable: bool | None = None
@@ -338,6 +339,15 @@ class AdaptivePlannerSelfCorrection:
             return []
 
         tools_manifest = load_tools_manifest()
+        if not self.burp_enabled:
+            tools_manifest = {
+                **tools_manifest,
+                "tools": {
+                    name: meta
+                    for name, meta in tools_manifest.get("tools", {}).items()
+                    if name != "burp_http_request"
+                },
+            }
         available_tools = sorted(list(tools_manifest.get("tools", {}).keys()))
         host_target, web_target, _ = planner_text.normalize_targets(target)
         client = self._planner_clients()[0][1]
@@ -1361,6 +1371,23 @@ class AdaptivePlannerSelfCorrection:
             next_steps.append(rendered_step)
             pending.add(pending_signature)
 
+        def _push_burp(next_steps: list[dict], target: str, request_payload: dict[str, Any]) -> None:
+            if not self.burp_enabled:
+                return
+            rendered_step = planner_steps.render_burp_http_request_step(
+                request_payload=request_payload,
+                target=target,
+                host_target=host,
+                web_target=web_target,
+            )
+            rendered_step["planner_source"] = "heuristic_validation"
+            rendered_step["planner_rationale"] = "bounded Burp MCP replay for an interesting HTTP candidate"
+            rendered_signature = _step_signature(rendered_step)
+            if rendered_signature in completed or rendered_signature in pending:
+                return
+            next_steps.append(rendered_step)
+            pending.add(rendered_signature)
+
         def _extract_mcp_call_candidates() -> list[dict[str, Any]]:
             candidates: list[dict[str, Any]] = []
             for item in observations:
@@ -1690,6 +1717,10 @@ class AdaptivePlannerSelfCorrection:
                 _privileged_document_followups(next_steps)
                 _endpoint_followups(next_steps, endpoints, limit=1)
                 _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
+                request_params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+                burp_worthy = bool(obs_types & {"reflection", "vuln", "api_finding", "auth_signal"})
+                if burp_worthy:
+                    _push_burp(next_steps, current_step_url or web_target, request_params)
                 if active_validation:
                     for endpoint in endpoints[:5]:
                         if not _same_origin(endpoint) or not _quick_focus(endpoint):

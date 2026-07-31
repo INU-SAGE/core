@@ -108,6 +108,9 @@ class RunConfig:
     dynamic_instruction_provider: Callable[[], str] | None = None
     verification_enabled: bool = True
     tls_verify: bool = True
+    burp_enabled: bool = False
+    burp_approved: bool = False
+    burp_mcp_url: str = "http://127.0.0.1:9876"
 
 _KNOWN_VALUE_PATTERNS = (
     re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
@@ -1951,6 +1954,9 @@ class SAGECoreOrchestrator:
         dynamic_instruction_provider: Callable[[], str] | None = None,
         verification_enabled: bool = True,
         tls_verify: bool = True,
+        burp_enabled: bool = False,
+        burp_approved: bool = False,
+        burp_mcp_url: str = "http://127.0.0.1:9876",
     ) -> dict:
         run_started = time.perf_counter()
         if stop_on_confirmed is None:
@@ -1985,6 +1991,9 @@ class SAGECoreOrchestrator:
             dynamic_instruction_provider=dynamic_instruction_provider,
             verification_enabled=verification_enabled,
             tls_verify=bool(tls_verify),
+            burp_enabled=bool(burp_enabled),
+            burp_approved=bool(burp_approved),
+            burp_mcp_url=str(burp_mcp_url or "http://127.0.0.1:9876"),
         )
         budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
         http_budget = HTTPRequestBudget.from_env(
@@ -2002,6 +2011,14 @@ class SAGECoreOrchestrator:
             self.runtime.http.request_budget = http_budget
         if hasattr(self.runtime, "configure_tls"):
             self.runtime.configure_tls(cfg.tls_verify)
+        if hasattr(self.runtime, "configure_burp"):
+            self.runtime.configure_burp(
+                enabled=cfg.burp_enabled,
+                approved=cfg.burp_approved,
+                endpoint=cfg.burp_mcp_url,
+            )
+        if hasattr(self.planner, "burp_enabled"):
+            self.planner.burp_enabled = bool(cfg.burp_enabled and cfg.burp_approved)
         try:
             verification_reserve = max(0, int(os.environ.get("SAGE_VERIFY_RESERVED_LLM_CALLS", "2")))
         except ValueError:
