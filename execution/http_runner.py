@@ -47,6 +47,7 @@ class _ObservationHTMLParser(HTMLParser):
         self.links: list[str] = []
         self.scripts: list[str] = []
         self.forms: list[dict[str, Any]] = []
+        self.base_href = ""
         self._title_parts: list[str] = []
         self._in_title = False
         self._current_form: dict[str, Any] | None = None
@@ -60,6 +61,12 @@ class _ObservationHTMLParser(HTMLParser):
         tag = tag.lower()
         if tag == "title":
             self._in_title = True
+            return
+        if tag == "base" and attr_map.get("href") and not self.base_href:
+            # Browsers resolve every relative URL against the first <base href>. Ignoring it
+            # makes an SPA fallback page fetched at /missing/path invent descendants such as
+            # /missing/path/assets/... forever, exhausting the scan before useful probes run.
+            self.base_href = attr_map["href"]
             return
         if tag == "a" and attr_map.get("href"):
             self.links.append(attr_map["href"])
@@ -97,6 +104,10 @@ class _ObservationHTMLParser(HTMLParser):
 class HTTPRunner:
     sessions: dict[str, requests.Session] = field(default_factory=dict)
     known_forms: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # Exact HTML fingerprints let the crawler recognize an SPA history fallback served from
+    # many nonexistent URLs. The first/shortest document URL becomes the resolution base for
+    # relative assets, preventing unbounded /a/assets/assets/... discovery fan-out.
+    html_document_bases: dict[tuple[str, str], str] = field(default_factory=dict, repr=False)
     scope_guard: ScopeGuard = field(default_factory=ScopeGuard)
     max_redirects: int = 10
     # Operator-provided identities for the access-control channel. Held here (never in steps
@@ -114,6 +125,7 @@ class HTTPRunner:
     request_count: int = 0
     response_bytes: int = 0
     _metrics_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _discovery_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _run_metrics: ContextVar[dict[str, int] | None] = field(
         default_factory=lambda: ContextVar("sage_http_run_metrics", default=None),
         init=False,
@@ -131,6 +143,40 @@ class HTTPRunner:
         if len(text) <= limit:
             return text
         return text[:limit] + "\n[SAGE response truncated]"
+
+    def _document_base_url(
+        self,
+        response_url: str,
+        content_type: str,
+        body: str,
+        parser: _ObservationHTMLParser,
+    ) -> str:
+        """Return the URL browsers use to resolve relative document references.
+
+        An explicit ``<base>`` is authoritative. Otherwise, identical HTML served at multiple
+        paths is treated as a history-API fallback and resolved against the shallowest observed
+        URL for that exact document. This keeps discovery bounded without fuzzy body matching.
+        """
+        if parser.base_href:
+            return urljoin(response_url, parser.base_href)
+        if "html" not in (content_type or "").lower() or not body:
+            return response_url
+        parsed = urlparse(response_url)
+        if not parsed.scheme or not parsed.netloc:
+            return response_url
+        fingerprint = hashlib.sha256(body.encode("utf-8", errors="replace")).hexdigest()
+        key = (f"{parsed.scheme.lower()}://{parsed.netloc.lower()}", fingerprint)
+
+        def rank(url: str) -> tuple[int, int]:
+            path = urlparse(url).path or "/"
+            return (len([part for part in path.split("/") if part]), len(path))
+
+        with self._discovery_lock:
+            known = self.html_document_bases.get(key)
+            if known is None or rank(response_url) < rank(known):
+                self.html_document_bases[key] = response_url
+                known = response_url
+        return known
 
     def _record_request(self, *, charge_budget: bool = True) -> None:
         if charge_budget and self.request_budget is not None:
@@ -536,6 +582,25 @@ class HTTPRunner:
         return template_id
 
     @staticmethod
+    def _structure_only_url(url: str) -> str:
+        parsed = urlparse(str(url or ""))
+        query_names = [key for key, _ in parse_qsl(parsed.query, keep_blank_values=True)]
+        segments = parsed.path.split("/")
+        safe_segments = [
+            "{id}"
+            if segment.isdigit() or re.fullmatch(r"[0-9a-fA-F-]{16,}", segment)
+            else segment
+            for segment in segments
+        ]
+        return urlunparse(
+            parsed._replace(
+                path="/".join(safe_segments),
+                query=urlencode([(key, "") for key in query_names]),
+                fragment="",
+            )
+        )
+
+    @staticmethod
     def _mapping_key(mapping: dict[str, Any], wanted: str) -> str:
         return next((key for key in mapping if str(key).lower() == wanted.lower()), wanted)
 
@@ -765,10 +830,11 @@ class HTTPRunner:
         request_cfg: dict[str, Any],
         response: requests.Response,
         packs: list[str] | None = None,
+        response_url_override: str = "",
     ) -> list[dict[str, Any]]:
         active_packs = set(packs) if packs else set(signal_packs.ALL_PACKS)
         observations: list[dict[str, Any]] = []
-        response_url = response.url
+        response_url = str(response_url_override or response.url)
         observations.append({"type": "endpoint", "value": response_url, "confidence": 0.95})
         observations.append({"type": "http_status", "value": str(response.status_code), "confidence": 0.95})
 
@@ -840,11 +906,16 @@ class HTTPRunner:
         except Exception:
             pass
 
+        # Match browser URL resolution. This is especially important for SPAs that return the
+        # root document for unknown routes: their root-relative <base> must not inherit the
+        # guessed request path and recursively create fake endpoints.
+        document_base_url = self._document_base_url(response_url, content_type, body, parser)
+
         if parser.title:
             observations.append({"type": "service", "value": f"title:{parser.title}", "confidence": 0.7})
 
         for link in parser.links[:50]:
-            absolute = urljoin(response_url, link)
+            absolute = urljoin(document_base_url, link)
             observations.append({"type": "endpoint", "value": absolute, "confidence": 0.75})
             lowered_link = absolute.lower()
             if "graphql" in lowered_link:
@@ -853,7 +924,7 @@ class HTTPRunner:
                 observations.append({"type": "auth_surface", "value": absolute, "confidence": 0.8})
 
         for script_src in parser.scripts[:20]:
-            absolute = urljoin(response_url, script_src)
+            absolute = urljoin(document_base_url, script_src)
             observations.append({"type": "endpoint", "value": absolute, "confidence": 0.65})
 
         # Extract API routes from JS bundles (SPA backends) so /rest//api/ endpoints and their
@@ -862,12 +933,12 @@ class HTTPRunner:
             observations.extend(extract_api_routes(body, response_url))
 
         for redirect_path in self._extract_js_redirects(body)[:10]:
-            observations.append({"type": "endpoint", "value": urljoin(response_url, redirect_path), "confidence": 0.7})
+            observations.append({"type": "endpoint", "value": urljoin(document_base_url, redirect_path), "confidence": 0.7})
 
         extracted_urls = []
         for js_url in self._extract_js_urls(body)[:20]:
-            extracted_urls.append(urljoin(response_url, js_url))
-        extracted_urls.extend(extract_endpoints_from_text(body, response_url, limit=80))
+            extracted_urls.append(urljoin(document_base_url, js_url))
+        extracted_urls.extend(extract_endpoints_from_text(body, document_base_url, limit=80))
         seen_extracted: set[str] = set()
         for absolute in extracted_urls:
             if absolute in seen_extracted:
@@ -877,7 +948,7 @@ class HTTPRunner:
             observations.extend(endpoint_observations(absolute))
 
         for form in parser.forms[:20]:
-            action = urljoin(response_url, str(form.get("action", "") or ""))
+            action = urljoin(document_base_url, str(form.get("action", "") or ""))
             method = str(form.get("method", "GET")).upper()
             fields = [field for field in form.get("fields", []) if isinstance(field, str)]
             stored_form = {"action": action, "method": method, "fields": fields, "source_url": response_url}
@@ -1448,10 +1519,19 @@ class HTTPRunner:
                 "runner": "builtin",
             }
 
-        observations = self._extract_observations(target=target, request_cfg=request_cfg, response=response, packs=step.get("signal_packs"))
+        persisted_response_url = (
+            self._structure_only_url(str(response.url)) if template_id else str(response.url)
+        )
+        observations = self._extract_observations(
+            target=target,
+            request_cfg=request_cfg,
+            response=response,
+            packs=step.get("signal_packs"),
+            response_url_override=persisted_response_url,
+        )
         title = next((item["value"][6:] for item in observations if item.get("type") == "service" and str(item.get("value", "")).startswith("title:")), "")
         stdout_lines = [
-            f"URL: {response.url}",
+            f"URL: {persisted_response_url}",
             f"Status: {response.status_code}",
         ]
         if title:
@@ -1465,11 +1545,18 @@ class HTTPRunner:
             "exit_code": 0,
             "runner": "builtin",
             "poc_evidence": {
-                "request_url": str(response.url),
+                "request_url": persisted_response_url,
                 "status": int(response.status_code),
                 "response_length": len(self._response_text(response)),
                 "response_sha256": hashlib.sha256(self._response_text(response).encode("utf-8", errors="replace")).hexdigest(),
-                "response_headers": dict(response.headers),
+                "response_headers": {
+                    str(key): str(value)
+                    for key, value in response.headers.items()
+                    if not template_id
+                    or str(key).lower() not in {
+                        "authorization", "proxy-authorization", "set-cookie", "x-csrf-token",
+                    }
+                },
             },
         }
 
@@ -1559,4 +1646,3 @@ class HTTPRunner:
             if lowered in self._ID_PARAM_NAMES or lowered.endswith("_id") or lowered.endswith("id"):
                 return True
         return False
-

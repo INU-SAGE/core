@@ -38,6 +38,61 @@ def test_run_parser_accepts_http_budget_and_early_stop_options():
     assert args.stop_on_confirmed is False
 
 
+def test_dangerous_browser_actions_require_exploit_profile_and_explicit_scope():
+    with pytest.raises(SystemExit, match="requires --profile exploit"):
+        cli.main(
+            [
+                "run",
+                "http://example.com",
+                "--scope",
+                "example.com",
+                "--allow-dangerous-browser-actions",
+            ]
+        )
+
+    with pytest.raises(SystemExit, match="requires at least one explicit --scope"):
+        cli.main(
+            [
+                "run",
+                "http://example.com",
+                "--profile",
+                "exploit",
+                "--allow-dangerous-browser-actions",
+            ]
+        )
+
+
+def test_dangerous_browser_action_limit_is_forwarded_to_orchestrator(monkeypatch, tmp_path):
+    calls: list[dict] = []
+
+    class _StubOrchestrator:
+        def __init__(self, profile):
+            assert profile == "exploit"
+
+        def run(self, **kwargs):
+            calls.append(kwargs)
+            return {"report_md": "", "output_dir": str(tmp_path), "target_root": str(tmp_path)}
+
+    monkeypatch.setattr(cli, "SAGECoreOrchestrator", _StubOrchestrator)
+
+    assert cli.main(
+        [
+            "run",
+            "http://example.com",
+            "--profile",
+            "exploit",
+            "--scope",
+            "example.com",
+            "--allow-dangerous-browser-actions",
+            "--max-dangerous-browser-clicks",
+            "5",
+        ]
+    ) == 0
+
+    assert calls[0]["allow_dangerous_browser_actions"] is True
+    assert calls[0]["max_dangerous_browser_clicks"] == 5
+
+
 def test_run_parser_accepts_two_interactive_browser_identities_without_legacy_flag():
     args = cli._build_parser().parse_args(
         [

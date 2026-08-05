@@ -99,6 +99,8 @@ class RunConfig:
     dynamic_instruction_provider: Callable[[], str] | None = None
     verification_enabled: bool = True
     tls_verify: bool = True
+    allow_dangerous_browser_actions: bool = False
+    max_dangerous_browser_clicks: int = 0
 
 _KNOWN_VALUE_PATTERNS = (
     re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
@@ -1251,6 +1253,191 @@ class SAGECoreOrchestrator:
             force=cfg.force,
             kg=self.kg,
         )
+        if cfg.allow_dangerous_browser_actions and not any(
+            str(step.get("tool", "")) == "browser_visit" for step in planned
+        ):
+            planned.insert(
+                0,
+                {
+                    "tool": "browser_visit",
+                    "target": target,
+                    "params": {"path": "/"},
+                    "time_based": True,
+                },
+            )
+        browser_runner = getattr(self.runtime, "browser", None)
+        browser_identity = str(getattr(browser_runner, "default_identity", "") or "").strip()
+        if browser_identity:
+            crawl_limits = {
+                "quick": (5, 3, 8, 1, 40),
+                "balanced": (10, 6, 16, 2, 80),
+                "deep": (18, 10, 30, 3, 120),
+            }
+            (
+                max_pages,
+                max_menu_clicks,
+                max_button_clicks,
+                max_stateful_clicks,
+                max_templates,
+            ) = crawl_limits.get(
+                cfg.scan_mode,
+                crawl_limits["balanced"],
+            )
+            if not any(str(step.get("tool", "")) == "browser_visit" for step in planned):
+                planned.insert(
+                    0,
+                    {
+                        "tool": "browser_visit",
+                        "target": target,
+                        "params": {"path": "/"},
+                        "time_based": True,
+                    },
+                )
+            for browser_step in planned:
+                if str(browser_step.get("tool", "")) != "browser_visit":
+                    continue
+                params = browser_step.setdefault("params", {})
+                if not isinstance(params, dict):
+                    continue
+                params.setdefault("identity", browser_identity)
+                params.setdefault("authenticated_crawl", True)
+                params.setdefault("max_pages", max_pages)
+                params.setdefault("max_menu_clicks", max_menu_clicks)
+                params.setdefault("max_button_clicks", max_button_clicks)
+                params.setdefault("max_stateful_clicks", max_stateful_clicks)
+                params.setdefault("max_request_templates", max_templates)
+                browser_step.setdefault("planner_source", "authenticated_browser")
+                browser_step.setdefault(
+                    "planner_rationale",
+                    "bounded post-login navigation and same-origin request capture",
+                )
+            # Authenticated UI discovery has the highest surface-expansion value and should
+            # happen before broad unauthenticated wordlists/spec probing consume the budget.
+            planned = [
+                *[step for step in planned if str(step.get("tool", "")) == "browser_visit"],
+                *[step for step in planned if str(step.get("tool", "")) != "browser_visit"],
+            ]
+
+        if cfg.allow_dangerous_browser_actions:
+            for browser_step in planned:
+                if str(browser_step.get("tool", "")) != "browser_visit":
+                    continue
+                params = browser_step.setdefault("params", {})
+                if not isinstance(params, dict):
+                    continue
+                params["allow_dangerous_actions"] = True
+                params["max_dangerous_clicks"] = max(
+                    1,
+                    min(int(cfg.max_dangerous_browser_clicks or 1), 20),
+                )
+                params["max_button_clicks"] = max(
+                    int(params.get("max_button_clicks", 0) or 0),
+                    params["max_dangerous_clicks"] + 8,
+                )
+                params["authenticated_crawl"] = True
+                browser_step["planner_source"] = "operator_authorized_browser_actions"
+                browser_step["planner_rationale"] = (
+                    "operator explicitly authorized bounded destructive UI actions"
+                )
+
+        # Requests observed while the operator used the visible login window may not fire
+        # again during the headless crawl. Convert their memory-only templates to opaque
+        # replay/probe steps now; no URL values, bodies, headers or credentials enter the plan.
+        runtime_http = getattr(self.runtime, "http", None)
+        in_memory_templates = getattr(runtime_http, "request_templates", {})
+        browser_templates = sorted(
+            (
+                template
+                for template in in_memory_templates.values()
+                if isinstance(template, dict) and str(template.get("source", "")) == "browser"
+            ),
+            key=lambda template: int(template.get("sequence", 0) or 0),
+        )
+        template_limit = {"quick": 4, "balanced": 8, "deep": 16}.get(cfg.scan_mode, 8)
+        point_limit = {"quick": 2, "balanced": 5, "deep": 10}.get(cfg.scan_mode, 5)
+        passive_only = os.environ.get("SAGE_PASSIVE_ONLY", "").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        captured_steps: list[dict] = []
+        captured_points = 0
+        for template in browser_templates[:template_limit]:
+            template_id = str(template.get("template_id", "") or "")
+            method = str(template.get("method", "GET") or "GET").upper()
+            replayable = bool(template.get("replayable", False))
+            active_safe = bool(template.get("active_safe", False))
+            if not template_id:
+                continue
+            if replayable:
+                captured_steps.append(
+                    {
+                        "tool": "http_request",
+                        "target": target,
+                        "params": {"template_id": template_id, "method": method},
+                        "time_based": True,
+                        "planner_source": "interactive_login_traffic",
+                        "planner_rationale": "replay same-origin login-browser request in capture order",
+                    }
+                )
+            if (
+                not passive_only
+                and self.profile in {"normal", "exploit"}
+                and cfg.identities
+                and bool(template.get("expected_private", False))
+                and (replayable or active_safe)
+            ):
+                captured_steps.append(
+                    {
+                        "tool": "authz_probe",
+                        "target": target,
+                        "params": {
+                            "template_id": template_id,
+                            "method": method,
+                            "expected_private": True,
+                            "max_identities": 2,
+                        },
+                        "time_based": True,
+                        "planner_source": "interactive_login_traffic",
+                        "planner_rationale": "replay login-browser request as configured identities and anonymous",
+                    }
+                )
+            if passive_only or self.profile not in {"normal", "exploit"} or not active_safe:
+                continue
+            for point in template.get("injection_points", []) or []:
+                if captured_points >= point_limit or not isinstance(point, dict):
+                    break
+                name = str(point.get("name", "") or "")
+                location = str(point.get("location", "") or "")
+                path = list(point.get("path", []) or [name])
+                if not name or location not in {"query", "data", "json", "path"}:
+                    continue
+                captured_steps.append(
+                    {
+                        "tool": "differential_probe",
+                        "target": target,
+                        "params": {
+                            "template_id": template_id,
+                            "method": method,
+                            "param": name,
+                            "param_path": path,
+                            "location": location,
+                            "payloads": [],
+                            "adaptive_sql": True,
+                            "marker": planner_payloads.DIFF_MARKER,
+                        },
+                        "time_based": True,
+                        "planner_source": "interactive_login_traffic",
+                        "planner_rationale": f"bounded probe of login-browser {location} field {name!r}",
+                    }
+                )
+                captured_points += 1
+        if captured_steps:
+            browser_prefix = [
+                step for step in planned if str(step.get("tool", "")) == "browser_visit"
+            ]
+            remaining = [
+                step for step in planned if str(step.get("tool", "")) != "browser_visit"
+            ]
+            planned = browser_prefix + captured_steps + remaining
         if cfg.imported_request:
             template_id = str(cfg.imported_request.get("template_id", "") or "")
             template_method = str(cfg.imported_request.get("method", "GET") or "GET").upper()
@@ -1492,6 +1679,8 @@ class SAGECoreOrchestrator:
         preseeded_findings: list[dict] | None = None,
         auto_auth: bool = False,
         auto_idor: bool = False,
+        allow_dangerous_browser_actions: bool = False,
+        max_dangerous_browser_clicks: int = 3,
     ) -> dict:
         run_started = time.perf_counter()
         if stop_on_confirmed is None:
@@ -1526,7 +1715,16 @@ class SAGECoreOrchestrator:
             dynamic_instruction_provider=dynamic_instruction_provider,
             verification_enabled=verification_enabled,
             tls_verify=bool(tls_verify),
+            allow_dangerous_browser_actions=bool(allow_dangerous_browser_actions),
+            max_dangerous_browser_clicks=max(0, int(max_dangerous_browser_clicks or 0)),
         )
+        if cfg.allow_dangerous_browser_actions:
+            if self.profile != "exploit":
+                raise RuntimeError("dangerous browser actions require the exploit profile")
+            if not cfg.scope_allowlist:
+                raise RuntimeError("dangerous browser actions require an explicit scope")
+            if not 1 <= cfg.max_dangerous_browser_clicks <= 20:
+                raise RuntimeError("dangerous browser click limit must be between 1 and 20")
         for finding in preseeded_findings or []:
             self._seed_finding(finding, target)
         budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)

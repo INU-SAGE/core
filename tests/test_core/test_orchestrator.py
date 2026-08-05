@@ -47,6 +47,149 @@ def test_imported_request_bootstrap_uses_only_opaque_template_metadata(tmp_path)
     assert plan[1]["params"]["method"] == "POST"
 
 
+def test_authenticated_bootstrap_enables_bounded_browser_crawl(tmp_path):
+    orchestrator = SAGECoreOrchestrator()
+
+    class _Planner:
+        def bootstrap_plan(self, **kwargs):
+            return [
+                {
+                    "tool": "browser_visit",
+                    "target": "https://example.test",
+                    "params": {"path": "/"},
+                }
+            ]
+
+    class _Scheduler:
+        def schedule(self, steps, profile):
+            return steps
+
+    orchestrator.planner = _Planner()
+    orchestrator.scheduler = _Scheduler()
+    orchestrator.runtime.browser.default_identity = "primary"
+
+    plan, _ = orchestrator._bootstrap_or_resume_plan(
+        target="https://example.test",
+        cfg=RunConfig(scan_mode="deep"),
+        snapshot_path=tmp_path / "missing.json",
+    )
+
+    params = plan[0]["params"]
+    assert params["identity"] == "primary"
+    assert params["authenticated_crawl"] is True
+    assert params["max_pages"] == 18
+    assert params["max_button_clicks"] == 30
+    assert params["max_stateful_clicks"] == 3
+    assert params["max_request_templates"] == 120
+
+
+def test_operator_authorized_dangerous_browser_actions_are_bounded_in_plan(tmp_path):
+    orchestrator = SAGECoreOrchestrator(profile="exploit")
+
+    class _Planner:
+        def bootstrap_plan(self, **kwargs):
+            return []
+
+    class _Scheduler:
+        def schedule(self, steps, profile):
+            return steps
+
+    orchestrator.planner = _Planner()
+    orchestrator.scheduler = _Scheduler()
+
+    plan, _ = orchestrator._bootstrap_or_resume_plan(
+        target="https://example.test",
+        cfg=RunConfig(
+            scan_mode="balanced",
+            allow_dangerous_browser_actions=True,
+            max_dangerous_browser_clicks=4,
+        ),
+        snapshot_path=tmp_path / "missing.json",
+    )
+
+    browser_steps = [step for step in plan if step["tool"] == "browser_visit"]
+    assert len(browser_steps) == 1
+    params = browser_steps[0]["params"]
+    assert params["authenticated_crawl"] is True
+    assert params["allow_dangerous_actions"] is True
+    assert params["max_dangerous_clicks"] == 4
+    assert params["max_button_clicks"] >= 12
+    assert browser_steps[0]["planner_source"] == "operator_authorized_browser_actions"
+
+
+def test_login_browser_memory_templates_become_opaque_followups(tmp_path):
+    orchestrator = SAGECoreOrchestrator(profile="exploit")
+
+    class _Planner:
+        def bootstrap_plan(self, **kwargs):
+            return [
+                {"tool": "http_request", "target": "https://example.test", "params": {"path": "/"}},
+                {"tool": "browser_visit", "target": "https://example.test", "params": {"path": "/"}},
+            ]
+
+    class _Scheduler:
+        def schedule(self, steps, profile):
+            return steps
+
+    orchestrator.planner = _Planner()
+    orchestrator.scheduler = _Scheduler()
+    orchestrator.runtime.browser.default_identity = "primary"
+    orchestrator.runtime.http.configure_request_template(
+        {
+            "template_id": "browser-basket",
+            "source": "browser",
+            "sequence": 2,
+            "method": "GET",
+            "url": "https://example.test/rest/basket/17?token=must-stay-memory",
+            "headers": {"Authorization": "Bearer must-stay-memory"},
+            "body_kind": "none",
+            "body": None,
+            "replayable": True,
+            "active_safe": True,
+            "expected_private": True,
+            "injection_points": [{"name": "id", "location": "path", "path": [2]}],
+        }
+    )
+
+    plan, _ = orchestrator._bootstrap_or_resume_plan(
+        target="https://example.test",
+        cfg=RunConfig(scan_mode="deep", identities=[{"name": "primary", "headers": {"Authorization": "secret"}}]),
+        snapshot_path=tmp_path / "missing.json",
+    )
+
+    tools = [step["tool"] for step in plan]
+    assert tools[:4] == ["browser_visit", "http_request", "authz_probe", "differential_probe"]
+    serialized = json.dumps(list(plan))
+    assert "browser-basket" in serialized
+    assert "must-stay-memory" not in serialized
+
+
+def test_interactive_login_adds_authenticated_browser_visit_to_balanced_plan(tmp_path):
+    orchestrator = SAGECoreOrchestrator()
+
+    class _Planner:
+        def bootstrap_plan(self, **kwargs):
+            return [{"tool": "http_request", "target": "https://example.test", "params": {"path": "/"}}]
+
+    class _Scheduler:
+        def schedule(self, steps, profile):
+            return steps
+
+    orchestrator.planner = _Planner()
+    orchestrator.scheduler = _Scheduler()
+    orchestrator.runtime.browser.default_identity = "primary"
+
+    plan, _ = orchestrator._bootstrap_or_resume_plan(
+        target="https://example.test",
+        cfg=RunConfig(scan_mode="balanced"),
+        snapshot_path=tmp_path / "missing.json",
+    )
+
+    assert plan[0]["tool"] == "browser_visit"
+    assert plan[0]["params"]["authenticated_crawl"] is True
+    assert plan[0]["params"]["identity"] == "primary"
+
+
 def test_multi_instance_http_request_steps_have_distinct_signatures():
     orchestrator = SAGECoreOrchestrator()
 
@@ -97,6 +240,23 @@ def test_orchestrator_requires_scope_for_remote_exploit(monkeypatch):
 
     with pytest.raises(RuntimeError, match="explicit --scope"):
         SAGECoreOrchestrator(profile="exploit").run(target="http://example.com")
+
+
+def test_orchestrator_rejects_unsafe_dangerous_browser_action_configuration():
+    with pytest.raises(RuntimeError, match="require the exploit profile"):
+        SAGECoreOrchestrator(profile="normal").run(
+            target="http://example.com",
+            scope_allowlist=["example.com"],
+            allow_dangerous_browser_actions=True,
+        )
+
+    with pytest.raises(RuntimeError, match="click limit must be between 1 and 20"):
+        SAGECoreOrchestrator(profile="exploit").run(
+            target="http://example.com",
+            scope_allowlist=["example.com"],
+            allow_dangerous_browser_actions=True,
+            max_dangerous_browser_clicks=0,
+        )
 
 
 def test_orchestrator_allows_scoped_remote_exploit(monkeypatch, tmp_path):

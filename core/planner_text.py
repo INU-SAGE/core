@@ -136,3 +136,40 @@ def safe_json_structure(raw: Any) -> Any | None:
         return ast.literal_eval(text)
     except Exception:
         return None
+
+
+def browser_request_templates(observations: list[dict]) -> list[dict[str, Any]]:
+    """Decode the persist-safe metadata emitted by ``BrowserTrafficRecorder``.
+
+    The returned objects contain only opaque template ids, structure and ordering metadata.
+    Actual URL values, bodies and credentials remain exclusively on the in-memory HTTP runner.
+    """
+    templates: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in observations:
+        if str(item.get("type", "")) != "browser_request_template":
+            continue
+        parsed = safe_json_structure(item.get("value"))
+        if not isinstance(parsed, dict):
+            continue
+        template_id = str(parsed.get("template_id", "") or "").strip()
+        method = str(parsed.get("method", "GET") or "GET").upper()
+        if not template_id or template_id in seen or method not in {
+            "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS",
+        }:
+            continue
+        seen.add(template_id)
+        normalized = dict(parsed)
+        normalized["template_id"] = template_id
+        normalized["method"] = method
+        try:
+            normalized["sequence"] = max(0, int(parsed.get("sequence", 0) or 0))
+        except (TypeError, ValueError):
+            normalized["sequence"] = 0
+        normalized["injection_points"] = [
+            point
+            for point in parsed.get("injection_points", []) or []
+            if isinstance(point, dict)
+        ]
+        templates.append(normalized)
+    return sorted(templates, key=lambda item: (item["sequence"], item["template_id"]))

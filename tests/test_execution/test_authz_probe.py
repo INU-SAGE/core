@@ -52,11 +52,21 @@ class _MultiUserHandler(BaseHTTPRequestHandler):
         if path == "/open":  # missing auth: same content for everyone incl. anonymous
             return self._send(200, (b"dashboard widgets and metrics " * 30))
 
+        if path == "/assets/app.js":
+            return self._send(200, b"console.log('public')", content_type="application/javascript")
+
+        if path == "/profile-fallback":
+            return self._send(
+                200,
+                b"<!doctype html><html><body><app-root></app-root><script src='/assets/app.js'></script></body></html>",
+                content_type="text/html",
+            )
+
         self._send(404, b"nope")
 
-    def _send(self, status: int, body: bytes) -> None:
+    def _send(self, status: int, body: bytes, *, content_type: str = "text/plain") -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -118,9 +128,37 @@ def test_authz_probe_detects_idor(multiuser_server):
 
 def test_authz_probe_detects_missing_auth(multiuser_server):
     runner = _runner()
-    step = {"tool": "authz_probe", "target": f"{multiuser_server}/open", "params": {"url": f"{multiuser_server}/open"}}
+    step = {
+        "tool": "authz_probe",
+        "target": f"{multiuser_server}/open",
+        "params": {"url": f"{multiuser_server}/open", "expected_private": True},
+    }
     result = runner.run(step, _tool())
     assert "BrokenAccessControl" in _classes(result)
+
+
+def test_authz_probe_skips_public_static_resource(multiuser_server):
+    runner = _runner()
+    step = {
+        "tool": "authz_probe",
+        "target": f"{multiuser_server}/assets/app.js",
+        "params": {"url": f"{multiuser_server}/assets/app.js", "expected_private": True},
+    }
+    result = runner.run(step, _tool())
+    assert result["observations"] == []
+    assert "public or non-private" in result["stdout"]
+
+
+def test_authz_probe_skips_spa_history_fallback(multiuser_server):
+    runner = _runner()
+    step = {
+        "tool": "authz_probe",
+        "target": f"{multiuser_server}/profile-fallback",
+        "params": {"url": f"{multiuser_server}/profile-fallback", "expected_private": True},
+    }
+    result = runner.run(step, _tool())
+    assert result["observations"] == []
+    assert "probable SPA document fallback" in result["stdout"]
 
 
 def test_authz_probe_no_finding_for_session_scoped_endpoint(multiuser_server):

@@ -16,6 +16,7 @@ from sage.core.budget import LLMCallBudget
 from sage.core import oob_payloads
 from sage.core import graphql_ingest
 from sage.core import api_schema
+from sage.core.authz_policy import authz_target_eligible
 
 
 def _mass_assignment_registration_bodies() -> list[dict]:
@@ -1620,7 +1621,22 @@ class AdaptivePlannerSelfCorrection:
                     break
                 if not _same_origin(endpoint) or not _quick_focus(endpoint):
                     continue
-                authz_step = planner_steps.render_step("authz_probe", endpoint, {"method": "GET", "url": endpoint})
+                endpoint_has_identifier = any(
+                    str(name).lower() in {"id", "uid", "oid", "pid", "doc", "order", "user"}
+                    or str(name).lower().endswith(("id", "_id"))
+                    for name, _ in parse_qsl(urlparse(endpoint).query, keep_blank_values=True)
+                )
+                if not authz_target_eligible(
+                    endpoint,
+                    method="GET",
+                    has_identifier=endpoint_has_identifier,
+                ):
+                    continue
+                authz_step = planner_steps.render_step(
+                    "authz_probe",
+                    endpoint,
+                    {"method": "GET", "url": endpoint, "expected_private": True},
+                )
                 authz_step["planner_source"] = "heuristic"
                 authz_step["planner_rationale"] = "access-control replay across identities + anonymous"
                 authz_signature = _step_signature(authz_step)
@@ -2088,9 +2104,97 @@ class AdaptivePlannerSelfCorrection:
                     _push(next_steps, "sqlmap", web_target)
             elif tool == "browser_visit":
                 endpoints = planner_text.extract_endpoints(observations)
+                browser_templates = planner_text.browser_request_templates(observations)
                 if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "katana", web_target)
                 _endpoint_followups(next_steps, endpoints, limit=1 if scan_mode == "quick" else 2)
+                template_limit = {"quick": 4, "balanced": 8, "deep": 16}.get(scan_mode, 8)
+                probe_limit = {"quick": 2, "balanced": 5, "deep": 10}.get(scan_mode, 5)
+                probed = 0
+                for metadata in browser_templates[:template_limit]:
+                    template_id = str(metadata["template_id"])
+                    method = str(metadata["method"])
+                    replayable = bool(metadata.get("replayable", False))
+                    active_safe = bool(metadata.get("active_safe", False))
+                    if replayable:
+                        replay_step = planner_steps.render_step(
+                            "http_request",
+                            web_target,
+                            {"template_id": template_id, "method": method},
+                        )
+                        replay_step["planner_source"] = "browser_traffic"
+                        replay_step["planner_rationale"] = (
+                            "replay same-origin browser request in captured dependency order"
+                        )
+                        replay_signature = _step_signature(replay_step)
+                        if replay_signature not in completed and replay_signature not in pending:
+                            next_steps.append(replay_step)
+                            pending.add(replay_signature)
+
+                    if (
+                        not passive_only
+                        and profile in {"normal", "exploit"}
+                        and os.environ.get("SAGE_AUTHZ_ENABLED", "").strip() == "1"
+                        and bool(metadata.get("expected_private", False))
+                        and (replayable or active_safe)
+                    ):
+                        id_fields = [str(value) for value in metadata.get("id_fields", []) or []]
+                        authz_params: dict[str, Any] = {
+                            "template_id": template_id,
+                            "method": method,
+                            "expected_private": True,
+                            "max_identities": 2,
+                        }
+                        if id_fields:
+                            authz_params["param"] = id_fields[0]
+                        authz_step = planner_steps.render_step("authz_probe", web_target, authz_params)
+                        authz_step["planner_source"] = "browser_traffic"
+                        authz_step["planner_rationale"] = (
+                            "replay captured private request as primary, other identities, and anonymous"
+                        )
+                        authz_signature = _step_signature(authz_step)
+                        if authz_signature not in completed and authz_signature not in pending:
+                            next_steps.append(authz_step)
+                            pending.add(authz_signature)
+
+                    if (
+                        passive_only
+                        or profile not in {"normal", "exploit"}
+                        or not active_safe
+                    ):
+                        continue
+                    for point in metadata.get("injection_points", []) or []:
+                        if probed >= probe_limit or not isinstance(point, dict):
+                            break
+                        name = str(point.get("name", "") or "")
+                        location = str(point.get("location", "") or "")
+                        path = list(point.get("path", []) or [name])
+                        if not name or location not in {"query", "data", "json", "path"}:
+                            continue
+                        diff_step = planner_steps.render_step(
+                            "differential_probe",
+                            web_target,
+                            {
+                                "template_id": template_id,
+                                "method": method,
+                                "param": name,
+                                "param_path": path,
+                                "location": location,
+                                "payloads": [],
+                                "adaptive_sql": True,
+                                "marker": planner_payloads.DIFF_MARKER,
+                            },
+                        )
+                        diff_step["planner_source"] = "browser_traffic"
+                        diff_step["planner_rationale"] = (
+                            f"bounded differential probe of captured {location} field {name!r}"
+                        )
+                        diff_signature = _step_signature(diff_step)
+                        if diff_signature in completed or diff_signature in pending:
+                            continue
+                        next_steps.append(diff_step)
+                        pending.add(diff_signature)
+                        probed += 1
                 if "form" in obs_types:
                     _push_form(
                         next_steps,

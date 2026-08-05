@@ -123,6 +123,20 @@ def _add_interactive_login_args(parser: argparse.ArgumentParser) -> None:
         help="optional local/sessionStorage key to map to an in-memory Authorization header",
     )
     parser.add_argument("--login-token-prefix", default="Bearer", help="Authorization prefix for --login-token-key")
+    parser.add_argument(
+        "--allow-dangerous-browser-actions",
+        action="store_true",
+        help=(
+            "click bounded destructive/state-changing UI controls; requires --profile exploit "
+            "and explicit --scope"
+        ),
+    )
+    parser.add_argument(
+        "--max-dangerous-browser-clicks",
+        type=int,
+        default=3,
+        help="maximum destructive UI clicks when --allow-dangerous-browser-actions is enabled",
+    )
 
 
 def _interactive_login_specs(args: argparse.Namespace) -> list[tuple[str, str]]:
@@ -239,7 +253,10 @@ def _capture_login_for_run(
                 authenticated_origin=captured.target_origin,
                 identity_name=captured.identity_name,
                 make_default=index == 0,
+                browser_channel=captured.browser_channel,
             )
+            for request_template in captured.request_templates:
+                runtime.configure_request_template(request_template)
             captured_sessions.append(captured)
             print(
                 "Interactive login captured: "
@@ -613,6 +630,15 @@ def main(argv: list[str] | None = None) -> int:
 def _main_impl(args: argparse.Namespace) -> int:
     log = get_logger(__name__)
 
+    if bool(getattr(args, "allow_dangerous_browser_actions", False)):
+        if str(getattr(args, "profile", "")) != "exploit":
+            raise SystemExit("--allow-dangerous-browser-actions requires --profile exploit")
+        if not list(getattr(args, "scope", []) or []):
+            raise SystemExit("--allow-dangerous-browser-actions requires at least one explicit --scope")
+        max_dangerous = int(getattr(args, "max_dangerous_browser_clicks", 3) or 0)
+        if not 1 <= max_dangerous <= 20:
+            raise SystemExit("--max-dangerous-browser-clicks must be between 1 and 20")
+
     if args.command is None:
         _warmup_local_llms()
         run_tui()
@@ -674,6 +700,8 @@ def _main_impl(args: argparse.Namespace) -> int:
                 stop_on_confirmed=args.stop_on_confirmed,
                 identities=identities,
                 tls_verify=not args.insecure_tls,
+                allow_dangerous_browser_actions=args.allow_dangerous_browser_actions,
+                max_dangerous_browser_clicks=args.max_dangerous_browser_clicks,
             )
         finally:
             _clear_sensitive_runtime(orch)
@@ -725,6 +753,8 @@ def _main_impl(args: argparse.Namespace) -> int:
                 identities=identities,
                 tls_verify=not args.insecure_tls,
                 imported_request=imported_template,
+                allow_dangerous_browser_actions=args.allow_dangerous_browser_actions,
+                max_dangerous_browser_clicks=args.max_dangerous_browser_clicks,
             )
         finally:
             _clear_sensitive_runtime(orch)
@@ -790,6 +820,8 @@ def _main_impl(args: argparse.Namespace) -> int:
                 stop_on_confirmed=args.stop_on_confirmed,
                 identities=identities,
                 tls_verify=not args.insecure_tls,
+                allow_dangerous_browser_actions=args.allow_dangerous_browser_actions,
+                max_dangerous_browser_clicks=args.max_dangerous_browser_clicks,
             )
         finally:
             _clear_sensitive_runtime(orch)

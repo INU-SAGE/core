@@ -10,6 +10,7 @@ from sage.core.diff_scorer import ResponseSnapshot
 from sage.core.response_evidence import canonical_body
 from sage.core.identity import ANONYMOUS, Identity
 from sage.core import authz_scorer
+from sage.core.authz_policy import authz_target_eligible, is_probable_spa_document
 from sage.execution.probes.base import ProbeContext, register
 
 
@@ -37,6 +38,33 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     else:
         method = str(request_cfg.get("method", "GET")).upper()
         url = ctx.build_url(target, request_cfg)
+    template = ctx.request_templates.get(template_id, {}) if template_id else {}
+    expected_private = bool(
+        request_cfg.get("expected_private", False) or template.get("expected_private", False)
+    )
+    point_name = str(request_cfg.get("param", "") or "").lower()
+    has_id_param = ctx.has_id_param(url) or point_name in ctx.id_param_names or point_name.endswith(("id", "_id"))
+    if template_id and not has_id_param:
+        has_id_param = any(
+            str(point.get("name", "")).lower() in ctx.id_param_names
+            or str(point.get("name", "")).lower().endswith(("id", "_id"))
+            or str(point.get("location", "")) == "path"
+            for point in template.get("injection_points", []) or []
+            if isinstance(point, dict)
+        )
+    if not authz_target_eligible(
+        url,
+        method=method,
+        expected_private=expected_private,
+        has_identifier=has_id_param,
+    ):
+        return {
+            "observations": [],
+            "stdout": "authz probe skipped: public or non-private resource",
+            "stderr": "",
+            "exit_code": 0,
+            "runner": "builtin",
+        }
     allowlist = ctx.scope_allowlist(step)
 
     denial = ctx.scope_denial(url, allowlist)
@@ -114,18 +142,10 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
         responses[ANONYMOUS] = anon_snap
         stdout_lines.append(f"{ANONYMOUS}: {anon_snap.status} ({anon_snap.length}b)")
 
-    point_name = str(request_cfg.get("param", "") or "").lower()
-    has_id_param = ctx.has_id_param(url) or point_name in ctx.id_param_names or point_name.endswith(("id", "_id"))
-    if template_id and not has_id_param:
-        template = ctx.request_templates.get(template_id, {})
-        has_id_param = any(
-            str(point.get("name", "")).lower() in ctx.id_param_names
-            or str(point.get("name", "")).lower().endswith(("id", "_id"))
-            or str(point.get("location", "")) == "path"
-            for point in template.get("injection_points", []) or []
-            if isinstance(point, dict)
-        )
-    findings = authz_scorer.score_access(responses, has_id_param=has_id_param)
+    spa_fallback = any(is_probable_spa_document(snapshot) for snapshot in responses.values())
+    findings = [] if spa_fallback else authz_scorer.score_access(responses, has_id_param=has_id_param)
+    if spa_fallback:
+        stdout_lines.append("classification skipped: probable SPA document fallback")
     stdout_lines.append(f"findings: {[f['vuln_class'] for f in findings]}")
     observations = ctx.diff_findings_to_observations(findings)
     return {

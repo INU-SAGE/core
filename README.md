@@ -228,7 +228,24 @@ Useful options:
 - `--auth-scope login.example-idp.com`: explicitly permit an SSO/CDN host needed during login
 - `--login-token-key access_token`: map that target local/sessionStorage key to an in-memory Bearer header for HTTP probes
 - `--login-browser chromium|chrome|msedge`: choose the visible channel; Chromium is the default
+- `--allow-dangerous-browser-actions`: in the `exploit` profile, click bounded submit, checkout, delete, and other state-changing controls
+- `--max-dangerous-browser-clicks N`: cap those dangerous clicks to 1-20 (default: 3); an explicit `--scope` is required
 - `--insecure-tls`: allow a self-signed authorized lab during login and scanning
+
+Dangerous browser actions are off by default. For an authorized disposable target account:
+
+```bash
+sage run https://app.example.com/ \
+  --profile exploit \
+  --interactive-login \
+  --scope app.example.com \
+  --allow-dangerous-browser-actions \
+  --max-dangerous-browser-clicks 5
+```
+
+SAGE still blocks cross-origin navigation, enforces the shared request/time budgets, clicks
+read/discovery controls first, and postpones logout or account deletion until other eligible
+actions have run. The target account and its data may be changed or deleted in this mode.
 
 The same command works in native Windows, macOS, and graphical Linux environments. Docker,
 headless servers, and most CI jobs should continue to use imported cookies/tokens. Login capture

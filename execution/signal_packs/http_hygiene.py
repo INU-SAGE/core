@@ -92,8 +92,15 @@ def exposed_content_hints(response_url: str, body: str, content_type: str) -> li
     if "[core]" in lowered and "repositoryformatversion" in lowered:
         hints.append({"type": "vuln", "value": "exposed_git_config", "confidence": 0.9})
 
-    if ("json" not in (content_type or "").lower()) and (
-        "<title>index of /" in lowered or "directory listing for" in lowered
+    if ("json" not in (content_type or "").lower()) and any(
+        marker in lowered
+        for marker in (
+            "<title>index of /",
+            "directory listing for",
+            # Express/serve-index and similar middleware use this title order. It is the
+            # exact same direct directory-enumeration evidence as Apache's "Index of".
+            "<title>listing directory ",
+        )
     ):
         hints.append({"type": "vuln", "value": "directory_listing", "confidence": 0.7})
 

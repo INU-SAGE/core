@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import pytest
 
 from sage.execution.browser_runner import BrowserRunner
@@ -65,7 +66,11 @@ def test_visible_login_launches_headful_chromium_and_captures_memory_state():
         def goto(self, url, **kwargs):
             seen["goto"] = url
 
+        def wait_for_timeout(self, milliseconds):
+            threading.Event().wait(milliseconds / 1000)
+
         def evaluate(self, script):
+            seen["session_storage_script"] = script
             return {"session_token": "session-storage-secret"}
 
     class _Context:
@@ -122,8 +127,74 @@ def test_visible_login_launches_headful_chromium_and_captures_memory_state():
     assert seen["goto"] == "http://127.0.0.1:8080/account"
     assert seen["route"] == "**/*"
     assert seen["storage_state_without_path"] is True
+    assert "sessionStorage.key(index)" in seen["session_storage_script"]
+    assert "Array.from(sessionStorage)" not in seen["session_storage_script"]
     assert seen["context_closed"] is True and seen["browser_closed"] is True
     assert result.http_headers == {"Authorization": "Bearer session-storage-secret"}
+
+
+def test_visible_login_pumps_playwright_events_while_waiting_for_terminal_confirmation():
+    event_pumped = threading.Event()
+    seen: dict = {}
+
+    class _Page:
+        url = "http://127.0.0.1:8080/account"
+
+        def goto(self, url, **kwargs):
+            return None
+
+        def wait_for_timeout(self, milliseconds):
+            seen["wait_ms"] = milliseconds
+            event_pumped.set()
+
+        def evaluate(self, script):
+            return {}
+
+    class _Context:
+        def route(self, pattern, handler):
+            return None
+
+        def new_page(self):
+            return _Page()
+
+        def storage_state(self):
+            return {"cookies": [], "origins": []}
+
+        def close(self):
+            return None
+
+    class _Browser:
+        def new_context(self, **kwargs):
+            return _Context()
+
+        def close(self):
+            return None
+
+    class _Chromium:
+        def launch(self, **kwargs):
+            return _Browser()
+
+    class _Playwright:
+        chromium = _Chromium()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    def wait_for_confirmation(prompt):
+        seen["prompt"] = prompt
+        assert event_pumped.wait(1), "Playwright events were not pumped while waiting for input"
+        return ""
+
+    capture = InteractiveLoginCapture(input_fn=wait_for_confirmation)
+    capture._sync_playwright = lambda: (lambda: _Playwright())
+
+    capture.capture(target="http://127.0.0.1:8080/account")
+
+    assert seen["wait_ms"] == 50
+    assert "press Enter" in seen["prompt"]
 
 
 def test_runtime_installs_and_clears_interactive_session_without_cache():
@@ -136,6 +207,7 @@ def test_runtime_installs_and_clears_interactive_session_without_cache():
         cookies=state["cookies"],
         headers={"Authorization": "Bearer secret-token"},
         authenticated_origin="https://example.test",
+        browser_channel="chrome",
     )
 
     session = runtime.http._session("https://example.test/account")
@@ -145,6 +217,7 @@ def test_runtime_installs_and_clears_interactive_session_without_cache():
     assert runtime.http.session_headers["https://example.test"]["Authorization"] == "Bearer secret-token"
     assert runtime.browser.session_storage_state["cookies"]
     assert runtime.browser.session_storage
+    assert runtime.browser.browser_channel == "chrome"
 
     runtime.clear_sensitive_state()
 
@@ -152,6 +225,7 @@ def test_runtime_installs_and_clears_interactive_session_without_cache():
     assert runtime.http.session_headers == {}
     assert runtime.browser.session_storage_state == {}
     assert runtime.browser.session_storage == {}
+    assert runtime.browser.browser_channel == "chromium"
 
 
 def test_runtime_keeps_named_browser_identities_isolated_and_first_http_session_default():

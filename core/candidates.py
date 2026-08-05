@@ -53,6 +53,7 @@ class CandidateQueue:
         ("XSS", re.compile(r"\bxss\b|reflection|cross[ _-]?site scripting")),
         ("NoSQLi", re.compile(r"nosql|mongo")),
         ("SQLi", re.compile(r"\bsqli\b|sql[ _]?injection|sql[ _]?(?:error|syntax)|\bsql\b")),
+        ("SensitiveFileExposure", re.compile(r"exposed_(?:env|git)|directory[ _-]?listing|sensitive[ _-]?file[ _-]?exposure")),
         ("LFI", re.compile(r"\blfi\b|file_read|/etc/passwd|path[ _-]?traversal")),
         ("SSRF", re.compile(r"\bssrf\b")),
         ("IDOR", re.compile(r"\bidor\b|object identifier|insecure direct")),

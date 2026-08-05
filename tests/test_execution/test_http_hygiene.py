@@ -62,3 +62,9 @@ def test_exposed_content_hints_env_and_git():
     assert "exposed_env_file" in _values(http_hygiene.exposed_content_hints("http://t/.env", env, "text/plain"))
     git = "[core]\n\trepositoryformatversion = 0\n\tbare = false"
     assert "exposed_git_config" in _values(http_hygiene.exposed_content_hints("http://t/.git/config", git, "text/plain"))
+
+
+def test_exposed_content_hints_express_style_directory_listing():
+    body = "<html><head><title>listing directory /ftp</title></head><body><a href='backup.zip'>backup.zip</a></body></html>"
+    hints = http_hygiene.exposed_content_hints("http://t/ftp", body, "text/html")
+    assert "directory_listing" in _values(hints)

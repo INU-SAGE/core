@@ -8,13 +8,14 @@ import json
 from pathlib import Path
 import re
 import secrets
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from sage.core.scope_guard import ScopeGuard
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded
 from sage.core.xss_escalator import classify_reflection_context, escalate_xss_payloads
 from sage.execution.browser_actions import execute_browser_actions, normalize_browser_actions
+from sage.execution.browser_traffic import BrowserTrafficRecorder, install_templates
 
 
 class _BrowserHTMLParser(HTMLParser):
@@ -23,6 +24,7 @@ class _BrowserHTMLParser(HTMLParser):
         self.links: list[str] = []
         self.scripts: list[str] = []
         self.forms: list[dict[str, Any]] = []
+        self.base_href = ""
         self._title_parts: list[str] = []
         self._in_title = False
         self._current_form: dict[str, Any] | None = None
@@ -36,6 +38,9 @@ class _BrowserHTMLParser(HTMLParser):
         attr_map = {key.lower(): value or "" for key, value in attrs}
         if tag == "title":
             self._in_title = True
+            return
+        if tag == "base" and attr_map.get("href") and not self.base_href:
+            self.base_href = attr_map["href"]
             return
         if tag == "a" and attr_map.get("href"):
             self.links.append(attr_map["href"])
@@ -87,6 +92,8 @@ class BrowserRunner:
         repr=False,
     )
     default_identity: str = ""
+    browser_channel: str = "chromium"
+    request_template_sink: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
     request_budget: HTTPRequestBudget | None = None
     ignore_https_errors: bool = False
     _run_metrics: ContextVar[dict[str, Any] | None] = field(
@@ -100,6 +107,15 @@ class BrowserRunner:
         from playwright.sync_api import sync_playwright
 
         return sync_playwright
+
+    def _launch_options(self, *, headless: bool) -> dict[str, Any]:
+        options: dict[str, Any] = {"headless": bool(headless)}
+        channel = str(self.browser_channel or "chromium").strip().lower()
+        if channel not in {"chromium", "chrome", "msedge"}:
+            raise ValueError(f"unsupported browser channel: {channel}")
+        if channel != "chromium":
+            options["channel"] = channel
+        return options
 
     @staticmethod
     def _build_url(target: str, request_cfg: dict[str, Any]) -> str:
@@ -145,22 +161,6 @@ class BrowserRunner:
         if tracker is not None and hasattr(context, "route"):
             tracker["metering_active"] = True
 
-            def request_key(request: Any) -> object:
-                """Return Playwright's stable protocol id across event wrapper objects."""
-                implementation = getattr(request, "_impl_obj", None)
-                guid = getattr(implementation, "_guid", None) or getattr(request, "_guid", None)
-                return str(guid) if guid else id(request)
-
-            def release_request(request: Any) -> None:
-                lease = tracker["active_leases"].pop(request_key(request), None)
-                if lease is not None:
-                    lease.close()
-
-            supports_lifecycle = hasattr(context, "on")
-            if supports_lifecycle:
-                context.on("requestfinished", release_request)
-                context.on("requestfailed", release_request)
-
             def meter_request(route: Any, request: Any) -> None:
                 request_url = str(getattr(request, "url", "") or "")
                 if not request_url.startswith(("http://", "https://")):
@@ -176,30 +176,15 @@ class BrowserRunner:
                     route.abort("blockedbyclient")
                     return
                 try:
-                    lease = None
                     if self.request_budget is not None:
-                        if supports_lifecycle:
-                            # The first request in this browser context may safely wait for
-                            # slots held by other runner threads. Once this context has an
-                            # in-flight request, waiting here would deadlock its own
-                            # Playwright completion event, so excess subresources fail fast.
-                            if tracker["active_leases"]:
-                                lease = self.request_budget.try_open_request_nowait(
-                                    channel="browser"
-                                )
-                            else:
-                                lease = self.request_budget.open_request(channel="browser")
-                            if lease is None:
-                                tracker["concurrency_denied"] += 1
-                                route.abort("blockedbyclient")
-                                return
-                            tracker["active_leases"][request_key(request)] = lease
-                        else:
-                            lease = self.request_budget.open_request(channel="browser")
+                        # Chromium already queues its own subresources. Holding a global
+                        # concurrency lease inside this synchronous route callback can deadlock
+                        # the completion event that would release it; rejecting excess assets
+                        # breaks SPA rendering. Charge total/RPS/wall budgets here and let the
+                        # browser schedule its in-flight requests.
+                        self.request_budget.acquire(channel="browser")
                     tracker["requests"] += 1
                     route.continue_()
-                    if lease is not None and not supports_lifecycle:
-                        lease.close()
                 except HTTPRequestBudgetExceeded as exc:
                     tracker["budget_exhausted"] = True
                     tracker["error"] = str(exc)
@@ -207,6 +192,466 @@ class BrowserRunner:
 
             context.route("**/*", meter_request)
         return context
+
+    @staticmethod
+    def _navigation_allowed(
+        url: str,
+        origin: str,
+        *,
+        allow_dangerous: bool = False,
+    ) -> bool:
+        parsed = urlparse(url)
+        if f"{parsed.scheme}://{parsed.netloc}" != origin:
+            return False
+        if allow_dangerous:
+            return True
+        lowered = f"{parsed.path}#{parsed.fragment}".lower()
+        return not any(
+            token in lowered
+            for token in (
+                "logout", "signout", "delete", "remove", "purchase", "payment",
+                "checkout", "submit", "confirm", "unsubscribe", "erase", "reset",
+                "forgot-password",
+            )
+        )
+
+    @staticmethod
+    def _button_action_kind(
+        label: str,
+        *,
+        button_type: str = "",
+        in_form: bool = False,
+        allow_dangerous: bool = False,
+    ) -> str:
+        """Classify a UI button for bounded authenticated discovery.
+
+        ``explore`` covers navigation, disclosure and read-like controls. ``stateful`` is
+        limited to low-impact actions on the scanner-owned account, currently cart additions.
+        Empty means the action is too destructive or ambiguous to click automatically.
+        """
+        normalized = " ".join(str(label or "").lower().split())
+        if not normalized:
+            return ""
+        dangerous = any(
+            token in normalized
+            for token in (
+                "logout", "log out", "signout", "sign out", "delete", "remove",
+                "login", "log in",
+                "checkout", "purchase", "buy now", "pay now", "make payment", "place order", "complete order",
+                "confirm order", "save", "update", "create", "register", "sign up",
+                "change password", "reset password", "deactivate", "disable", "revoke",
+                "unsubscribe", "erase", "clear basket", "empty basket", "transfer",
+                "withdraw", "send", "submit feedback", "report", "vote", "like",
+                "upload", "download", "export", "redeem", "apply coupon", "continue to",
+                "force page reload", "reload", "learn more about cookies",
+            )
+        )
+        if dangerous:
+            return "dangerous" if allow_dangerous else ""
+        if any(
+            token in normalized
+            for token in (
+                "add to basket", "add-to-basket", "add_to_basket", "addtobasket",
+                "add to cart", "add-to-cart", "add_to_cart", "addtocart",
+            )
+        ):
+            return "stateful"
+        if in_form and str(button_type or "").lower() in {"", "submit"}:
+            if not any(
+                token in normalized
+                for token in ("search", "filter", "find", "lookup", "preview", "validate")
+            ):
+                return "dangerous" if allow_dangerous else ""
+        if any(
+            token in normalized
+            for token in (
+                "menu", "navigation", "sidenav", "account", "profile", "basket", "cart",
+                "order", "history", "settings", "address", "view", "detail", "show", "open",
+                "search", "filter", "find", "lookup", "preview", "validate", "next", "previous",
+                "more", "expand", "collapse", "tab", "review", "product", "challenge", "score",
+                "page", "language", "close", "dismiss", "accept", "cookie", "select", "choose",
+                "back", "home", "feedback", "complaint", "contact", "about", "privacy", "terms",
+                "photo", "memory",
+            )
+        ):
+            return "explore"
+        return ""
+
+    @staticmethod
+    def _button_label(button: Any) -> str:
+        combined = " ".join(
+            filter(
+                None,
+                [
+                    str(button.get_attribute("aria-label") or ""),
+                    str(button.get_attribute("title") or ""),
+                    str(button.get_attribute("data-testid") or ""),
+                    str(button.get_attribute("data-cy") or ""),
+                    str(button.get_attribute("name") or ""),
+                    str(button.get_attribute("id") or ""),
+                    str(button.inner_text(timeout=500) or ""),
+                ],
+            )
+        )
+        return " ".join(combined.lower().split())
+
+    @classmethod
+    def _dismiss_page_overlays(
+        cls,
+        page: Any,
+        *,
+        trace: list[str],
+        seen_buttons: set[tuple[str, str, int]],
+        max_clicks: int,
+        timeout_ms: int,
+    ) -> int:
+        clicked = 0
+        while clicked < max_clicks:
+            try:
+                buttons = page.locator("button, [role='button']")
+                count = min(int(buttons.count()), 120)
+            except Exception:
+                break
+            dismissed = False
+            for index in range(count):
+                button = buttons.nth(index)
+                try:
+                    label = cls._button_label(button)
+                except Exception:
+                    continue
+                if not any(
+                    token in label
+                    for token in (
+                        "dismiss cookie", "accept cookie", "close welcome", "dismiss welcome",
+                        "cookie message me want", "close banner",
+                    )
+                ):
+                    continue
+                key = (
+                    urlparse(str(getattr(page, "url", "") or "")).path or "/",
+                    label,
+                    -1,
+                )
+                if key in seen_buttons:
+                    continue
+                try:
+                    button.click(timeout=min(timeout_ms, 1500))
+                    page.wait_for_timeout(200)
+                except Exception:
+                    continue
+                seen_buttons.add(key)
+                trace.append(f"button:explore:{label[:80]}")
+                clicked += 1
+                dismissed = True
+                # The overlay removal changes locator indexes; rebuild before another click.
+                break
+            if not dismissed:
+                break
+        return clicked
+
+    @classmethod
+    def _collect_navigation_urls(
+        cls,
+        page: Any,
+        origin: str,
+        *,
+        allow_dangerous: bool = False,
+    ) -> list[str]:
+        try:
+            raw = page.evaluate(
+                """() => Array.from(document.querySelectorAll('a[href], [routerlink]'))
+                    .map((element) => element.getAttribute('href') || element.getAttribute('routerlink') || '')
+                    .filter(Boolean)"""
+            )
+        except Exception:
+            return []
+        urls: list[str] = []
+        for item in raw or []:
+            absolute = urljoin(str(getattr(page, "url", origin) or origin), str(item))
+            if cls._navigation_allowed(
+                absolute,
+                origin,
+                allow_dangerous=allow_dangerous,
+            ) and absolute not in urls:
+                urls.append(absolute)
+        return urls
+
+    @classmethod
+    def _explore_page_buttons(
+        cls,
+        page: Any,
+        *,
+        origin: str,
+        queued: list[str],
+        trace: list[str],
+        seen_buttons: set[tuple[str, str, int]],
+        max_clicks: int,
+        max_stateful_clicks: int,
+        allow_dangerous: bool,
+        max_dangerous_clicks: int,
+        timeout_ms: int,
+    ) -> tuple[int, int, int]:
+        clicked = 0
+        stateful_clicked = 0
+        dangerous_clicked = 0
+        try:
+            buttons = page.locator("button, [role='button'], [role='tab']")
+            count = min(int(buttons.count()), 120)
+        except Exception:
+            return clicked, stateful_clicked, dangerous_clicked
+        candidates: list[tuple[int, Any, str, str, bool, str, tuple[str, str, int]]] = []
+        for index in range(count):
+            button = buttons.nth(index)
+            try:
+                label = cls._button_label(button)
+                button_type = str(button.get_attribute("type") or "")
+                try:
+                    in_form = bool(
+                        button.evaluate("(element) => Boolean(element.closest('form'))")
+                    )
+                except Exception:
+                    in_form = False
+            except Exception:
+                continue
+            current_url = str(getattr(page, "url", origin) or origin)
+            action_kind = cls._button_action_kind(
+                label,
+                button_type=button_type,
+                in_form=in_form,
+                allow_dangerous=allow_dangerous,
+            )
+            if not action_kind:
+                continue
+            button_key = (
+                urlparse(current_url).path or "/",
+                label,
+                index if action_kind == "stateful" else -1,
+            )
+            if button_key in seen_buttons:
+                continue
+            candidates.append(
+                (index, button, label, button_type, in_form, action_kind, button_key)
+            )
+
+        # Low-impact scanner-account actions reveal write request structures and object ids.
+        # Do them before a detail/navigation button replaces the current DOM.
+        def action_priority(item: tuple[int, Any, str, str, bool, str, tuple[str, str, int]]) -> tuple[int, int, int]:
+            action_kind = item[5]
+            label = item[2]
+            if action_kind == "stateful":
+                return (0, 0, item[0])
+            if action_kind == "explore":
+                return (1, 0, item[0])
+            terminal = int(
+                any(
+                    token in label
+                    for token in ("logout", "log out", "signout", "delete account", "deactivate")
+                )
+            )
+            return (2, terminal, item[0])
+
+        candidates.sort(key=action_priority)
+        attempts = 0
+        max_attempts = max(8, max_clicks * 4)
+        for _, button, label, _, _, action_kind, button_key in candidates:
+            if clicked >= max_clicks or attempts >= max_attempts:
+                break
+            if (
+                action_kind != "dangerous"
+                and clicked >= max(0, max_clicks - max_dangerous_clicks)
+            ):
+                # Keep explicit capacity for operator-authorized dangerous actions, which are
+                # intentionally ordered after discovery actions.
+                continue
+            if action_kind == "stateful" and stateful_clicked >= max_stateful_clicks:
+                continue
+            if action_kind == "dangerous" and dangerous_clicked >= max_dangerous_clicks:
+                continue
+            attempts += 1
+            try:
+                if hasattr(button, "scroll_into_view_if_needed"):
+                    button.scroll_into_view_if_needed(timeout=min(timeout_ms, 1000))
+                button.click(timeout=min(timeout_ms, 1500))
+                page.wait_for_timeout(250)
+            except Exception:
+                continue
+            seen_buttons.add(button_key)
+            clicked += 1
+            if action_kind == "stateful":
+                stateful_clicked += 1
+            elif action_kind == "dangerous":
+                dangerous_clicked += 1
+            trace.append(f"button:{action_kind}:{label[:80]}")
+            for candidate in cls._collect_navigation_urls(
+                page,
+                origin,
+                allow_dangerous=allow_dangerous,
+            ):
+                if candidate not in queued:
+                    queued.append(candidate)
+            final_url = str(getattr(page, "url", current_url) or current_url)
+            if final_url != current_url:
+                if cls._navigation_allowed(
+                    final_url,
+                    origin,
+                    allow_dangerous=allow_dangerous,
+                ) and final_url not in queued:
+                    queued.append(final_url)
+                # The locator indexes belonged to the previous document. Continue later when
+                # the normal route queue visits this page with a fresh DOM.
+                break
+        return clicked, stateful_clicked, dangerous_clicked
+
+    @classmethod
+    def _crawl_authenticated(
+        cls,
+        page: Any,
+        *,
+        max_pages: int,
+        max_menu_clicks: int,
+        max_button_clicks: int,
+        max_stateful_clicks: int,
+        allow_dangerous_actions: bool,
+        max_dangerous_clicks: int,
+        timeout_ms: int,
+    ) -> list[str]:
+        origin_parts = urlparse(str(getattr(page, "url", "") or ""))
+        origin = f"{origin_parts.scheme}://{origin_parts.netloc}"
+        trace: list[str] = []
+        queued = cls._collect_navigation_urls(
+            page,
+            origin,
+            allow_dangerous=allow_dangerous_actions,
+        )
+        seen_buttons: set[tuple[str, str, int]] = set()
+        button_clicks = cls._dismiss_page_overlays(
+            page,
+            trace=trace,
+            seen_buttons=seen_buttons,
+            max_clicks=min(3, max_button_clicks),
+            timeout_ms=timeout_ms,
+        )
+        if max_button_clicks > button_clicks:
+            # SPA product/action controls often arrive after the document and overlay shells.
+            page.wait_for_timeout(500)
+
+        # Exercise feature buttons while the main content is unobstructed. Opening the side
+        # navigation/account menus first can cover product controls and make their clicks fail.
+        used_buttons, stateful_clicks, dangerous_clicks = cls._explore_page_buttons(
+            page,
+            origin=origin,
+            queued=queued,
+            trace=trace,
+            seen_buttons=seen_buttons,
+            max_clicks=max(0, max_button_clicks - button_clicks),
+            max_stateful_clicks=max_stateful_clicks,
+            allow_dangerous=allow_dangerous_actions,
+            max_dangerous_clicks=max_dangerous_clicks,
+            timeout_ms=timeout_ms,
+        )
+        button_clicks += used_buttons
+
+        # Reveal navigation menus only. Buttons that submit forms or imply state changes are
+        # excluded; the crawl navigates routes but does not purchase, delete, save, or log out.
+        try:
+            buttons = page.locator("button:not([type='submit']), [role='button']")
+            count = min(int(buttons.count()), 80)
+            clicked = 0
+            for index in range(count):
+                if clicked >= max_menu_clicks:
+                    break
+                button = buttons.nth(index)
+                try:
+                    label = cls._button_label(button)
+                except Exception:
+                    continue
+                if not label or not any(
+                    token in label
+                    for token in (
+                        "menu", "navigation", "sidenav", "account",
+                    )
+                ):
+                    continue
+                if any(token in label for token in ("logout", "delete", "remove", "checkout", "pay", "purchase")):
+                    continue
+                try:
+                    button.click(timeout=1200)
+                    page.wait_for_timeout(150)
+                except Exception:
+                    continue
+                clicked += 1
+                seen_buttons.add(
+                    (
+                        urlparse(str(getattr(page, "url", "") or "")).path or "/",
+                        label,
+                        -1,
+                    )
+                )
+                trace.append(f"reveal:{label[:80]}")
+                for candidate in cls._collect_navigation_urls(
+                    page,
+                    origin,
+                    allow_dangerous=allow_dangerous_actions,
+                ):
+                    if candidate not in queued:
+                        queued.append(candidate)
+        except Exception:
+            pass
+
+        visited: set[str] = {str(getattr(page, "url", "") or "")}
+        index = 0
+        while index < len(queued) and len(visited) < max_pages:
+            candidate = queued[index]
+            index += 1
+            if candidate in visited:
+                continue
+            try:
+                page.goto(candidate, wait_until="domcontentloaded", timeout=timeout_ms)
+                page.wait_for_timeout(250)
+            except Exception:
+                continue
+            final_url = str(getattr(page, "url", candidate) or candidate)
+            if not cls._navigation_allowed(
+                final_url,
+                origin,
+                allow_dangerous=allow_dangerous_actions,
+            ):
+                continue
+            visited.add(final_url)
+            trace.append(f"visit:{final_url}")
+            for discovered in cls._collect_navigation_urls(
+                page,
+                origin,
+                allow_dangerous=allow_dangerous_actions,
+            ):
+                if discovered not in visited and discovered not in queued:
+                    queued.append(discovered)
+            if button_clicks < max_button_clicks:
+                dismissed = cls._dismiss_page_overlays(
+                    page,
+                    trace=trace,
+                    seen_buttons=seen_buttons,
+                    max_clicks=min(2, max_button_clicks - button_clicks),
+                    timeout_ms=timeout_ms,
+                )
+                button_clicks += dismissed
+            if button_clicks < max_button_clicks:
+                used, used_stateful, used_dangerous = cls._explore_page_buttons(
+                    page,
+                    origin=origin,
+                    queued=queued,
+                    trace=trace,
+                    seen_buttons=seen_buttons,
+                    max_clicks=max_button_clicks - button_clicks,
+                    max_stateful_clicks=max_stateful_clicks - stateful_clicks,
+                    allow_dangerous=allow_dangerous_actions,
+                    max_dangerous_clicks=max_dangerous_clicks - dangerous_clicks,
+                    timeout_ms=timeout_ms,
+                )
+                button_clicks += used
+                stateful_clicks += used_stateful
+                dangerous_clicks += used_dangerous
+        return trace
 
     def run(self, step: dict, tool: dict) -> dict:
         raw_allowlist = step.get("scope_allowlist") or []
@@ -273,23 +718,54 @@ class BrowserRunner:
         fill = self._normalize_mapping(request_cfg.get("fill"))
         click_selector = str(request_cfg.get("click", "") or "").strip()
         actions = normalize_browser_actions(request_cfg.get("actions"))
-        wait_until = str(request_cfg.get("wait_until", "networkidle") or "networkidle")
+        # Long-polling/WebSocket SPAs may never reach Playwright's networkidle state.
+        wait_until = str(request_cfg.get("wait_until", "domcontentloaded") or "domcontentloaded")
 
         try:
             with self._sync_playwright()() as p:
-                browser = p.chromium.launch(headless=True)
+                browser = p.chromium.launch(**self._launch_options(headless=True))
                 context = self._new_context(browser, identity_name)
                 page = context.new_page()
+                parsed_target = urlparse(url)
+                traffic = BrowserTrafficRecorder(
+                    f"{parsed_target.scheme}://{parsed_target.netloc}",
+                    max_templates=int(request_cfg.get("max_request_templates", 80) or 80),
+                )
+                if hasattr(page, "on"):
+                    page.on("request", traffic.record_request)
+                    page.on("response", traffic.record_response)
                 page.goto(url, wait_until=wait_until, timeout=timeout * 1000)
+                page.wait_for_timeout(
+                    max(0, min(int(request_cfg.get("settle_ms", 750) or 750), 2000))
+                )
                 for selector, value in fill.items():
                     page.fill(str(selector), str(value))
                 if click_selector:
                     page.click(click_selector)
                     page.wait_for_load_state(wait_until, timeout=timeout * 1000)
                 action_trace = execute_browser_actions(page, actions, timeout_ms=min(timeout * 1000, 10000))
+                # A default interactive-login identity means this is an authenticated browser
+                # visit even when older planner steps do not carry the explicit crawl flag.
+                if bool(request_cfg.get("authenticated_crawl", bool(self.default_identity))):
+                    action_trace.extend(
+                        self._crawl_authenticated(
+                            page,
+                            max_pages=max(2, min(int(request_cfg.get("max_pages", 10) or 10), 30)),
+                            max_menu_clicks=max(0, min(int(request_cfg.get("max_menu_clicks", 6) or 6), 15)),
+                            max_button_clicks=max(0, min(int(request_cfg.get("max_button_clicks", 16) or 16), 60)),
+                            max_stateful_clicks=max(0, min(int(request_cfg.get("max_stateful_clicks", 2) or 2), 5)),
+                            allow_dangerous_actions=bool(request_cfg.get("allow_dangerous_actions", False)),
+                            max_dangerous_clicks=max(0, min(int(request_cfg.get("max_dangerous_clicks", 0) or 0), 20)),
+                            timeout_ms=min(timeout * 1000, 15000),
+                        )
+                    )
                 html = page.content()
                 final_url = page.url
                 title = page.title()
+                traffic_observations = traffic.observations()
+                installed_template_ids = install_templates(
+                    traffic.templates(), self.request_template_sink
+                )
                 context.close()
                 browser.close()
         except Exception as exc:
@@ -311,16 +787,26 @@ class BrowserRunner:
             {"type": "endpoint", "value": final_url, "confidence": 0.95},
             {"type": "service", "value": "browser_rendered", "confidence": 0.8},
         ]
+        observations.extend(traffic_observations)
+        if installed_template_ids:
+            observations.append(
+                {
+                    "type": "capability",
+                    "value": f"browser_request_templates:{len(installed_template_ids)}",
+                    "confidence": 0.9,
+                }
+            )
         if title:
             observations.append({"type": "service", "value": f"title:{title}", "confidence": 0.75})
+        document_base_url = urljoin(final_url, parser.base_href) if parser.base_href else final_url
         for key, _ in parse_qsl(urlparse(final_url).query, keep_blank_values=True):
             observations.append({"type": "parameter", "value": key, "confidence": 0.8})
         for link in parser.links[:50]:
-            observations.append({"type": "endpoint", "value": urljoin(final_url, link), "confidence": 0.75})
+            observations.append({"type": "endpoint", "value": urljoin(document_base_url, link), "confidence": 0.75})
         for script_src in parser.scripts[:20]:
-            observations.append({"type": "endpoint", "value": urljoin(final_url, script_src), "confidence": 0.65})
+            observations.append({"type": "endpoint", "value": urljoin(document_base_url, script_src), "confidence": 0.65})
         for form in parser.forms[:20]:
-            action = urljoin(final_url, str(form.get("action", "") or ""))
+            action = urljoin(document_base_url, str(form.get("action", "") or ""))
             method = str(form.get("method", "GET")).upper()
             fields = [field for field in form.get("fields", []) if isinstance(field, str)]
             stored_form = {
@@ -472,7 +958,7 @@ class BrowserRunner:
 
         try:
             with self._sync_playwright()() as p:
-                browser = p.chromium.launch(headless=True)
+                browser = p.chromium.launch(**self._launch_options(headless=True))
                 context = self._new_context(browser, identity_name)
                 try:
                     # Escalation — when a reflection is stuck at "suspected", classify where our

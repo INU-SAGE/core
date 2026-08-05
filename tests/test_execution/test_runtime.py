@@ -1,7 +1,7 @@
 from sage.execution.runner import ExecutionRuntime
 from sage.execution.local_runner import LocalRunner
 from sage.execution.http_runner import HTTPRunner
-from sage.execution.browser_runner import BrowserRunner
+from sage.execution.browser_runner import BrowserRunner, _BrowserHTMLParser
 import json
 
 
@@ -52,7 +52,47 @@ def test_runtime_registers_imported_request_only_on_http_runner():
         }
     )
     assert template_id == "req-one"
+    assert runtime.cache_enabled is False
     assert runtime.http.request_templates["req-one"]["headers"]["Authorization"] == "Bearer secret"
+
+
+def test_browser_template_replay_persists_only_url_structure():
+    runner = HTTPRunner()
+    runner.configure_request_template(
+        {
+            "template_id": "browser-private",
+            "method": "GET",
+            "url": "http://example.com/api/orders/17?token=secret-value&view=full",
+            "headers": {},
+            "body_kind": "none",
+            "body": None,
+            "source": "browser",
+        }
+    )
+
+    class _Response:
+        url = "http://example.com/api/orders/17?token=secret-value&view=full"
+        status_code = 200
+        headers = {"Content-Type": "application/json"}
+        text = '{"ok":true}'
+
+    class _Session:
+        def request(self, **kwargs):
+            return _Response()
+
+    runner.sessions["http://example.com"] = _Session()
+    result = runner.run(
+        {
+            "tool": "http_request",
+            "target": "http://example.com",
+            "params": {"template_id": "browser-private"},
+        },
+        {"runners": {"builtin": {"kind": "http_request"}}},
+    )
+
+    serialized = json.dumps(result)
+    assert "secret-value" not in serialized
+    assert "orders/{id}?token=&view=" in serialized
 
 
 def test_local_runner_executes_agent_shell_command():
@@ -529,6 +569,67 @@ def test_http_runner_extracts_fetch_urls_and_privileged_document_ids():
     assert ("endpoint", "http://example.com/doc/255") in json_values
 
 
+def test_http_runner_resolves_spa_assets_against_html_base_href():
+    runner = HTTPRunner()
+
+    class _SpaFallbackResponse:
+        url = "http://example.com/missing/nested/route"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = """
+            <html><head><base href="/"><script src="main.js"></script></head>
+            <body><a href="products">Products</a><form action="login"><input name="email"></form></body></html>
+        """
+
+    observations = runner._extract_observations("http://example.com/", {}, _SpaFallbackResponse())
+    endpoints = {
+        str(item.get("value", ""))
+        for item in observations
+        if item.get("type") == "endpoint"
+    }
+    assert "http://example.com/main.js" in endpoints
+    assert "http://example.com/products" in endpoints
+    assert not any("/missing/nested/" in endpoint for endpoint in endpoints if endpoint != _SpaFallbackResponse.url)
+    forms = [json.loads(item["value"]) for item in observations if item.get("type") == "form"]
+    assert forms[0]["action"] == "http://example.com/login"
+
+
+def test_http_runner_reuses_root_base_for_identical_spa_fallback_document():
+    runner = HTTPRunner()
+    html = '<html><head><script src="main.js"></script></head><body><a href="products">Products</a></body></html>'
+
+    class _RootResponse:
+        url = "http://example.com/"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = html
+
+    class _NestedFallbackResponse:
+        url = "http://example.com/swagger/v1/missing.json"
+        status_code = 200
+        headers = {"Content-Type": "text/html"}
+        text = html
+
+    runner._extract_observations("http://example.com/", {}, _RootResponse())
+    observations = runner._extract_observations("http://example.com/", {}, _NestedFallbackResponse())
+    endpoints = {
+        str(item.get("value", ""))
+        for item in observations
+        if item.get("type") == "endpoint"
+    }
+    assert "http://example.com/main.js" in endpoints
+    assert "http://example.com/products" in endpoints
+    assert "http://example.com/swagger/v1/main.js" not in endpoints
+    assert "http://example.com/swagger/v1/products" not in endpoints
+
+
+def test_browser_parser_captures_first_base_href_for_relative_assets():
+    parser = _BrowserHTMLParser()
+    parser.feed('<base href="/app/"><base href="/ignored/"><script src="main.js"></script>')
+    assert parser.base_href == "/app/"
+    assert parser.scripts == ["main.js"]
+
+
 def test_http_runner_detects_login_success_and_auth_messages():
     runner = HTTPRunner()
     step = {
@@ -596,6 +697,9 @@ def test_browser_runner_form_observations_are_valid_json(monkeypatch):
         def goto(self, url, wait_until="networkidle", timeout=1000):
             return None
 
+        def wait_for_timeout(self, timeout):
+            return None
+
         def fill(self, selector, value):
             return None
 
@@ -645,6 +749,212 @@ def test_browser_runner_form_observations_are_valid_json(monkeypatch):
     assert parsed["fields"] == ["username", "password"]
 
 
+def test_browser_runner_uses_selected_installed_browser_channel():
+    runner = BrowserRunner(browser_channel="chrome")
+    assert runner._launch_options(headless=True) == {"headless": True, "channel": "chrome"}
+
+
+def test_browser_button_classifier_allows_discovery_but_blocks_destructive_actions():
+    classify = BrowserRunner._button_action_kind
+    assert classify("View product details") == "explore"
+    assert classify("Search", button_type="submit", in_form=True) == "explore"
+    assert classify("Add to Basket") == "stateful"
+    assert classify("OWASP Juice Shop School") == ""
+    assert classify("Force page reload") == ""
+    assert classify("Learn more about cookies") == ""
+    assert classify("Dismiss cookie message") == "explore"
+    assert classify("Delete account") == ""
+    assert classify("Proceed to checkout") == ""
+    assert classify("Submit feedback", button_type="submit", in_form=True) == ""
+    assert classify("Delete account", allow_dangerous=True) == "dangerous"
+    assert classify(
+        "Submit feedback",
+        button_type="submit",
+        in_form=True,
+        allow_dangerous=True,
+    ) == "dangerous"
+    assert BrowserRunner._navigation_allowed(
+        "http://example.com/checkout",
+        "http://example.com",
+    ) is False
+    assert BrowserRunner._navigation_allowed(
+        "http://example.com/checkout",
+        "http://example.com",
+        allow_dangerous=True,
+    ) is True
+    assert BrowserRunner._navigation_allowed(
+        "https://attacker.example/checkout",
+        "http://example.com",
+        allow_dangerous=True,
+    ) is False
+
+
+def test_browser_button_exploration_clicks_safe_and_bounded_stateful_actions():
+    labels = [
+        "View details",
+        "Delete account",
+        "Add to Basket",
+        "Add to Cart",
+        "Checkout",
+    ]
+
+    class _Button:
+        def __init__(self, label):
+            self.label = label
+            self.clicks = 0
+
+        def get_attribute(self, name):
+            return "button" if name == "type" else ""
+
+        def inner_text(self, timeout=500):
+            return self.label
+
+        def evaluate(self, script):
+            return False
+
+        def click(self, timeout=1500):
+            self.clicks += 1
+
+    buttons = [_Button(label) for label in labels]
+
+    class _Locator:
+        def count(self):
+            return len(buttons)
+
+        def nth(self, index):
+            return buttons[index]
+
+    class _Page:
+        url = "http://example.com/products"
+
+        def locator(self, selector):
+            return _Locator()
+
+        def wait_for_timeout(self, timeout):
+            return None
+
+        def evaluate(self, script):
+            return []
+
+    trace = []
+    used, stateful, dangerous = BrowserRunner._explore_page_buttons(
+        _Page(),
+        origin="http://example.com",
+        queued=[],
+        trace=trace,
+        seen_buttons=set(),
+        max_clicks=10,
+        max_stateful_clicks=1,
+        allow_dangerous=False,
+        max_dangerous_clicks=0,
+        timeout_ms=1000,
+    )
+
+    assert used == 2
+    assert stateful == 1
+    assert dangerous == 0
+    assert [button.clicks for button in buttons] == [1, 0, 1, 0, 0]
+    assert any("button:explore:view details" in item for item in trace)
+    assert any("button:stateful:add to basket" in item for item in trace)
+
+    for button in buttons:
+        button.clicks = 0
+    dangerous_trace = []
+    used, stateful, dangerous = BrowserRunner._explore_page_buttons(
+        _Page(),
+        origin="http://example.com",
+        queued=[],
+        trace=dangerous_trace,
+        seen_buttons=set(),
+        max_clicks=3,
+        max_stateful_clicks=1,
+        allow_dangerous=True,
+        max_dangerous_clicks=1,
+        timeout_ms=1000,
+    )
+
+    assert (used, stateful, dangerous) == (3, 1, 1)
+    assert buttons[4].clicks == 1  # checkout runs after safe discovery, within its own bound
+    assert any("button:dangerous:checkout" in item for item in dangerous_trace)
+
+
+def test_browser_runner_connects_page_traffic_to_memory_template_sink(monkeypatch):
+    installed = []
+    runner = BrowserRunner(request_template_sink=lambda template: installed.append(template) or template["template_id"])
+    step = {"tool": "browser_visit", "target": "http://example.com", "params": {"path": "/"}}
+
+    class _Request:
+        url = "http://example.com/api/profile?id=7"
+        method = "GET"
+        resource_type = "fetch"
+        headers = {}
+        post_data = None
+
+    request = _Request()
+
+    class _Response:
+        headers = {"content-type": "application/json"}
+
+        def __init__(self, captured_request):
+            self.request = captured_request
+
+        def json(self):
+            return {"id": 7}
+
+    class _Page:
+        url = "http://example.com/"
+
+        def __init__(self):
+            self.handlers = {}
+
+        def on(self, event, handler):
+            self.handlers[event] = handler
+
+        def goto(self, url, wait_until="domcontentloaded", timeout=1000):
+            self.handlers["request"](request)
+            self.handlers["response"](_Response(request))
+
+        def wait_for_timeout(self, timeout):
+            return None
+
+        def content(self):
+            return "<html><body><app-root></app-root></body></html>"
+
+        def title(self):
+            return "App"
+
+    class _Context:
+        def new_page(self):
+            return _Page()
+
+        def close(self):
+            return None
+
+    class _Browser:
+        def new_context(self):
+            return _Context()
+
+        def close(self):
+            return None
+
+    class _PlaywrightCtx:
+        chromium = type("Chromium", (), {"launch": staticmethod(lambda headless=True: _Browser())})
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(runner, "_sync_playwright", lambda: (lambda: _PlaywrightCtx()))
+    result = runner.run(step, {"runners": {"builtin_browser": {"kind": "browser_visit"}}})
+
+    assert result["exit_code"] == 0
+    assert len(installed) == 1
+    assert installed[0]["url"] == "http://example.com/api/profile?id=7"
+    assert any(item["type"] == "browser_request_template" for item in result["observations"])
+
+
 def test_runtime_cache_key_uses_schema_version():
     runtime = ExecutionRuntime()
     tool = {"runners": {"builtin": {"kind": "http_request"}}}
@@ -671,6 +981,9 @@ def test_runtime_cache_key_includes_scope_allowlist():
 def test_runtime_does_not_cache_form_submit_or_post_http_request():
     assert ExecutionRuntime._cacheable_step({"tool": "form_submit", "params": {}}) is False
     assert ExecutionRuntime._cacheable_step({"tool": "http_request", "params": {"method": "POST"}}) is False
+    assert ExecutionRuntime._cacheable_step(
+        {"tool": "http_request", "params": {"method": "GET", "template_id": "memory-only"}}
+    ) is False
     assert ExecutionRuntime._cacheable_step({"tool": "http_request", "params": {"method": "GET"}}) is True
 
 

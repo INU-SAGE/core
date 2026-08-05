@@ -1,8 +1,9 @@
 """Visible, user-driven browser login capture.
 
 The operator completes credentials, MFA, CAPTCHA, and SSO in a real Chromium window.
-SAGE receives only the resulting browser storage state and keeps it in memory for the
-current run. No password fields, page HTML, screenshots, or network bodies are captured.
+SAGE receives the resulting browser storage state and same-origin request structures for the
+current run. Password/token fields are redacted and full request templates remain in memory;
+page HTML and screenshots are not captured by the login flow.
 """
 
 from __future__ import annotations
@@ -10,10 +11,12 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 import re
+import threading
 from typing import Any, Callable
 from urllib.parse import urlparse
 
 from sage.core.scope_guard import ScopeGuard
+from sage.execution.browser_traffic import BrowserTrafficRecorder
 
 
 _IDENTITY_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -40,6 +43,8 @@ class CapturedBrowserSession:
     session_storage: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
     http_cookies: list[dict[str, Any]] = field(default_factory=list, repr=False)
     http_headers: dict[str, str] = field(default_factory=dict, repr=False)
+    request_templates: tuple[dict[str, Any], ...] = field(default_factory=tuple, repr=False)
+    browser_channel: str = "chromium"
 
     def identity_config(self) -> dict[str, Any]:
         cookies: dict[str, str] = {}
@@ -68,6 +73,8 @@ class CapturedBrowserSession:
             "local_storage_items": local_storage_count,
             "session_storage_items": session_storage_count,
             "http_authorization_configured": "Authorization" in self.http_headers,
+            "browser_request_templates": len(self.request_templates),
+            "browser_channel": self.browser_channel,
             "persistence": "memory-only",
         }
 
@@ -80,6 +87,8 @@ def captured_session_from_state(
     session_storage: dict[str, dict[str, str]] | None = None,
     token_key: str = "",
     token_prefix: str = "Bearer",
+    request_templates: list[dict[str, Any]] | None = None,
+    browser_channel: str = "chromium",
 ) -> CapturedBrowserSession:
     identity_name = validate_identity_name(identity_name)
     parsed = urlparse(target if "://" in target else f"https://{target}")
@@ -122,6 +131,8 @@ def captured_session_from_state(
         session_storage=safe_session_storage,
         http_cookies=cookies,
         http_headers=headers,
+        request_templates=tuple(copy.deepcopy(request_templates or [])),
+        browser_channel=str(browser_channel or "chromium"),
     )
 
 
@@ -129,6 +140,60 @@ def captured_session_from_state(
 class InteractiveLoginCapture:
     scope_guard: ScopeGuard = field(default_factory=ScopeGuard)
     input_fn: Callable[[str], str] = input
+
+    @staticmethod
+    def _capture_session_storage(page: Any) -> dict[str, str]:
+        return page.evaluate(
+            """() => {
+                const captured = {};
+                for (let index = 0; index < sessionStorage.length; index += 1) {
+                    const key = sessionStorage.key(index);
+                    if (key !== null) {
+                        captured[key] = sessionStorage.getItem(key) ?? "";
+                    }
+                }
+                return captured;
+            }"""
+        )
+
+    def _wait_for_operator(self, page: Any) -> None:
+        """Wait for terminal confirmation without starving Playwright's event loop.
+
+        Playwright's synchronous API dispatches route callbacks while an API call is
+        active. Calling ``input()`` directly on this thread therefore leaves requests
+        initiated from the visible page paused at ``context.route``. Keep making a
+        short Playwright wait call while a daemon thread owns the blocking terminal
+        read so login requests continue through the scope guard.
+        """
+        completed = threading.Event()
+        failure: list[BaseException] = []
+
+        def read_confirmation() -> None:
+            try:
+                self.input_fn(
+                    "Login in the Chromium window, return to the target, then press Enter: "
+                )
+            except BaseException as exc:  # propagate terminal/input failures on the main thread
+                failure.append(exc)
+            finally:
+                completed.set()
+
+        thread = threading.Thread(
+            target=read_confirmation,
+            name="sage-interactive-login-input",
+            daemon=True,
+        )
+        thread.start()
+        while not completed.is_set():
+            page.wait_for_timeout(50)
+
+        if failure:
+            exc = failure[0]
+            if isinstance(exc, EOFError):
+                raise RuntimeError(
+                    "interactive login requires a terminal, or use --login-complete-url"
+                ) from exc
+            raise exc
 
     @staticmethod
     def _sync_playwright():
@@ -155,6 +220,7 @@ class InteractiveLoginCapture:
         if parsed_target.scheme not in {"http", "https"} or not parsed_target.hostname:
             raise ValueError("interactive login target must be an HTTP(S) URL")
         normalized_target = target if "://" in target else f"https://{target}"
+        target_origin = f"{parsed_target.scheme}://{parsed_target.netloc}"
         login_url = str(login_url or normalized_target)
         parsed_login = urlparse(login_url)
         if parsed_login.scheme not in {"http", "https"} or not parsed_login.hostname:
@@ -187,23 +253,22 @@ class InteractiveLoginCapture:
 
             context.route("**/*", guard_request)
             page = context.new_page()
+            traffic = BrowserTrafficRecorder(target_origin)
+            if hasattr(page, "on"):
+                page.on("request", traffic.record_request)
+                page.on("response", traffic.record_response)
             try:
                 page.goto(login_url, wait_until="domcontentloaded", timeout=timeout_ms)
                 if complete_url:
                     page.wait_for_url(str(complete_url), timeout=timeout_ms, wait_until="domcontentloaded")
                 else:
-                    try:
-                        self.input_fn("Login in the Chromium window, return to the target, then press Enter: ")
-                    except EOFError as exc:
-                        raise RuntimeError("interactive login requires a terminal, or use --login-complete-url") from exc
+                    self._wait_for_operator(page)
                 final = urlparse(str(getattr(page, "url", "") or ""))
                 if final.hostname != parsed_target.hostname:
                     raise RuntimeError("login did not return to the target host")
                 storage_state = context.storage_state()
                 current_origin = f"{final.scheme}://{final.netloc}"
-                captured_session_storage = page.evaluate(
-                    "() => Object.fromEntries(Array.from(sessionStorage).map(([key, value]) => [key, value]))"
-                )
+                captured_session_storage = self._capture_session_storage(page)
                 session_storage = {
                     current_origin: {
                         str(key): str(value)
@@ -217,6 +282,8 @@ class InteractiveLoginCapture:
                     session_storage=session_storage,
                     token_key=token_key,
                     token_prefix=token_prefix,
+                    request_templates=traffic.templates(),
+                    browser_channel=channel,
                 )
             finally:
                 context.close()

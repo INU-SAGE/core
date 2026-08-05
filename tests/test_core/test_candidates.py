@@ -121,6 +121,7 @@ def test_class_from_text_keeps_intended_matches():
     assert f("oauth2 callback") == "AuthZ"
     assert f("IDOR:http://x/api/users/1") == "IDOR"
     assert f("sql injection error") == "SQLi"
+    assert f("directory_listing") == "SensitiveFileExposure"
 
 
 def test_missing_csp_page_is_not_an_rce_candidate():

@@ -43,6 +43,10 @@ class ExecutionRuntime:
         configured = os.environ.get("SAGE_CACHE_ENABLED", "").strip().lower()
         if configured in {"0", "false", "no", "off"}:
             self.cache_enabled = False
+        if hasattr(self.browser, "request_template_sink") and hasattr(
+            self.http, "configure_request_template"
+        ):
+            self.browser.request_template_sink = self.configure_request_template
 
     def configure_network_budget(self, budget) -> None:
         """Share one run-scoped request budget across every network-capable runner."""
@@ -58,6 +62,7 @@ class ExecutionRuntime:
 
     def configure_request_template(self, template: dict) -> str:
         """Keep an operator-imported credential-bearing request on the HTTP runner only."""
+        self.cache_enabled = False
         return self.http.configure_request_template(template)
 
     def configure_browser_session(
@@ -71,6 +76,7 @@ class ExecutionRuntime:
         authenticated_origin: str = "",
         identity_name: str = "primary",
         make_default: bool = True,
+        browser_channel: str = "chromium",
     ) -> None:
         """Install one isolated, memory-only browser identity for this run."""
         identity_name = str(identity_name or "").strip()
@@ -81,6 +87,7 @@ class ExecutionRuntime:
         self.browser.identity_session_storage[identity_name] = copy.deepcopy(session_storage)
         if make_default:
             self.browser.default_identity = identity_name
+            self.browser.browser_channel = str(browser_channel or "chromium")
             self.browser.session_storage_state = copy.deepcopy(storage_state)
             self.browser.session_storage = copy.deepcopy(session_storage)
             self.http.configure_browser_session(
@@ -98,6 +105,7 @@ class ExecutionRuntime:
         self.browser.identity_storage_states.clear()
         self.browser.identity_session_storage.clear()
         self.browser.default_identity = ""
+        self.browser.browser_channel = "chromium"
 
     def configure_scope(self) -> None:
         """Install one DNS-pinning scope guard across all in-process network channels."""
@@ -216,6 +224,8 @@ class ExecutionRuntime:
         tool_name = str(step.get("tool", ""))
         params = step.get("params", {}) if isinstance(step.get("params", {}), dict) else {}
         method = str(params.get("method", "GET")).upper()
+        if params.get("template_id"):
+            return False
         if tool_name in {"form_submit", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe"}:
             return False
         if tool_name == "http_request" and method != "GET":

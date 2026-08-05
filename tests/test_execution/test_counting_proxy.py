@@ -338,7 +338,7 @@ def test_browser_route_blocks_out_of_scope_subresource_before_budget():
     assert budget.to_dict()["used_requests"] == 0
 
 
-def test_browser_request_lifecycle_releases_concurrency_by_playwright_guid():
+def test_browser_allows_chromium_concurrent_requests_without_global_slot_rejection():
     budget = HTTPRequestBudget(max_requests=2, max_concurrency=1)
     runner = BrowserRunner(request_budget=budget)
     tracker = {
@@ -365,12 +365,8 @@ def test_browser_request_lifecycle_releases_concurrency_by_playwright_guid():
         def new_context(self):
             return _Context()
 
-    class _Impl:
-        _guid = "request@stable-guid"
-
     class _Request:
         url = "http://example.com/app.js"
-        _impl_obj = _Impl()
 
     class _Route:
         def continue_(self):
@@ -382,18 +378,15 @@ def test_browser_request_lifecycle_releases_concurrency_by_playwright_guid():
     try:
         runner._new_context(_Browser())
         captured["handler"](_Route(), _Request())
-        assert budget.to_dict()["active_requests"] == 1
-        # Playwright can surface a different Python wrapper for the lifecycle event.
-        captured["requestfinished"](_Request())
-        assert budget.to_dict()["active_requests"] == 0
         captured["handler"](_Route(), _Request())
     finally:
-        for lease in tracker["active_leases"].values():
-            lease.close()
         runner._run_metrics.reset(token)
 
     assert tracker["requests"] == 2
-    assert budget.to_dict()["peak_active_requests"] == 1
+    assert tracker["concurrency_denied"] == 0
+    assert budget.to_dict()["used_requests"] == 2
+    assert budget.to_dict()["active_requests"] == 0
+    assert budget.to_dict()["peak_active_requests"] == 0
 
 
 def test_container_runner_passes_proxy_environment_into_container(monkeypatch):
