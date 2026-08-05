@@ -101,6 +101,9 @@ class RunConfig:
     tls_verify: bool = True
     allow_dangerous_browser_actions: bool = False
     max_dangerous_browser_clicks: int = 0
+    burp_enabled: bool = False
+    burp_approved: bool = False
+    burp_mcp_url: str = "http://127.0.0.1:9876"
 
 _KNOWN_VALUE_PATTERNS = (
     re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
@@ -1681,6 +1684,9 @@ class SAGECoreOrchestrator:
         auto_idor: bool = False,
         allow_dangerous_browser_actions: bool = False,
         max_dangerous_browser_clicks: int = 3,
+        burp_enabled: bool = False,
+        burp_approved: bool = False,
+        burp_mcp_url: str = "http://127.0.0.1:9876",
     ) -> dict:
         run_started = time.perf_counter()
         if stop_on_confirmed is None:
@@ -1717,6 +1723,9 @@ class SAGECoreOrchestrator:
             tls_verify=bool(tls_verify),
             allow_dangerous_browser_actions=bool(allow_dangerous_browser_actions),
             max_dangerous_browser_clicks=max(0, int(max_dangerous_browser_clicks or 0)),
+            burp_enabled=bool(burp_enabled),
+            burp_approved=bool(burp_approved),
+            burp_mcp_url=str(burp_mcp_url or "http://127.0.0.1:9876"),
         )
         if cfg.allow_dangerous_browser_actions:
             if self.profile != "exploit":
@@ -1748,6 +1757,14 @@ class SAGECoreOrchestrator:
         # exactly like the scan (they previously ran pre-run and bypassed the hard limits).
         if auto_auth or auto_idor:
             self._run_autonomous_auth(target, cfg.scope_allowlist, auto_auth=auto_auth, auto_idor=auto_idor)
+        if hasattr(self.runtime, "configure_burp"):
+            self.runtime.configure_burp(
+                enabled=cfg.burp_enabled,
+                approved=cfg.burp_approved,
+                endpoint=cfg.burp_mcp_url,
+            )
+        if hasattr(self.planner, "burp_enabled"):
+            self.planner.burp_enabled = bool(cfg.burp_enabled and cfg.burp_approved)
         try:
             verification_reserve = max(0, int(os.environ.get("SAGE_VERIFY_RESERVED_LLM_CALLS", "2")))
         except ValueError:

@@ -16,6 +16,7 @@ from sage.execution.http_runner import HTTPRunner
 from sage.execution.browser_runner import BrowserRunner
 from sage.execution.code_runner import CodeRunner
 from sage.execution.remote_runner import RemoteRunner
+from sage.execution.burp_mcp_runner import BurpMCPRunner
 from sage.core.scope_guard import ScopeGuard
 from sage.utils.io import read_text, write_text
 
@@ -28,6 +29,7 @@ class ExecutionRuntime:
     local: LocalRunner = field(default_factory=LocalRunner)
     container: ContainerRunner = field(default_factory=ContainerRunner)
     remote: RemoteRunner = field(default_factory=RemoteRunner)
+    burp_mcp: BurpMCPRunner = field(default_factory=BurpMCPRunner)
     cache_enabled: bool = True
     cache_ttl_sec: int = 3600
     cache_schema_version: int = 4
@@ -47,10 +49,11 @@ class ExecutionRuntime:
             self.http, "configure_request_template"
         ):
             self.browser.request_template_sink = self.configure_request_template
+        self.burp_mcp.analyzer = self.http
 
     def configure_network_budget(self, budget) -> None:
         """Share one run-scoped request budget across every network-capable runner."""
-        for runner in (self.http, self.browser, self.local, self.container, self.remote):
+        for runner in (self.http, self.browser, self.local, self.container, self.remote, self.burp_mcp):
             if hasattr(runner, "request_budget"):
                 runner.request_budget = budget
 
@@ -59,6 +62,9 @@ class ExecutionRuntime:
         for session in self.http.sessions.values():
             session.verify = verify
         self.browser.ignore_https_errors = verify is False
+
+    def configure_burp(self, *, enabled: bool, approved: bool, endpoint: str) -> None:
+        self.burp_mcp.configure(enabled=enabled, approved=approved, endpoint=endpoint)
 
     def configure_request_template(self, template: dict) -> str:
         """Keep an operator-imported credential-bearing request on the HTTP runner only."""
@@ -110,7 +116,7 @@ class ExecutionRuntime:
     def configure_scope(self) -> None:
         """Install one DNS-pinning scope guard across all in-process network channels."""
         guard = ScopeGuard()
-        for runner in (self.http, self.browser, self.local, self.container):
+        for runner in (self.http, self.browser, self.local, self.container, self.burp_mcp):
             if hasattr(runner, "scope_guard"):
                 runner.scope_guard = guard
 
@@ -226,7 +232,7 @@ class ExecutionRuntime:
         method = str(params.get("method", "GET")).upper()
         if params.get("template_id"):
             return False
-        if tool_name in {"form_submit", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe"}:
+        if tool_name in {"form_submit", "burp_http_request", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe"}:
             return False
         if tool_name == "http_request" and method != "GET":
             return False
@@ -316,6 +322,8 @@ class ExecutionRuntime:
                 result = self.container.run(runner_step, tool)
             elif runner_name == "remote":
                 result = self.remote.run(runner_step, tool)
+            elif runner_name == "burp_mcp":
+                result = self.burp_mcp.run(runner_step, tool)
             else:
                 continue
 

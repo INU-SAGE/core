@@ -694,3 +694,23 @@ def test_offline_poc_instruction_marks_explicit_poc_mode(monkeypatch, tmp_path):
     assert cli.main(["run", "http://example.com", "--offline", "--poc"]) == 0
     assert calls[-1]["handoff_enabled"] is True
     assert "Offline PoC mode" in calls[-1]["instruction"]
+
+
+def test_burp_requires_explicit_approval_without_tty(monkeypatch):
+    args = cli._build_parser().parse_args(["run", "https://example.com", "--burp"])
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
+
+    try:
+        cli._approve_burp_for_run(args, args.target)
+    except SystemExit as exc:
+        assert "--approve-burp" in str(exc)
+    else:
+        raise AssertionError("Burp approval should be required")
+
+
+def test_burp_noninteractive_approval_flag():
+    args = cli._build_parser().parse_args(
+        ["run", "https://example.com", "--burp", "--approve-burp"]
+    )
+
+    assert cli._approve_burp_for_run(args, args.target) is True
