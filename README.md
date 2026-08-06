@@ -206,6 +206,11 @@ operator-owned IDOR/AuthZ sessions.
 
 ### Interactive browser login
 
+When starting the terminal dashboard with only `sage`, enter the target domain in `Target>`
+and press `F2`. SAGE opens visible Chromium; complete the login and press Enter in the
+terminal. The status line shows `authenticated: one scan`. Press Enter again to start the scan
+with that session. The captured session is erased when the scan finishes.
+
 For an authenticated target, SAGE can open a visible Chromium window before the run:
 
 ```bash

@@ -4,11 +4,13 @@ from pathlib import Path
 
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
+from sage.execution.interactive_login import captured_session_from_state
 from sage.app.tui import _append_input
 from sage.app.tui import _artifact_key
 from sage.app.tui import _chat_lines
 from sage.app.tui import _clamp_chat_scroll
 from sage.app.tui import _classify_target
+from sage.app.tui import _capture_tui_login
 from sage.app.tui import _compose_operator_instruction
 from sage.app.tui import _context_hypothesis_instruction
 from sage.app.tui import _contains_hangul
@@ -24,6 +26,7 @@ from sage.app.tui import _normalize_context_target
 from sage.app.tui import _next_focus
 from sage.app.tui import _profile_for_scan
 from sage.app.tui import _is_refresh_key
+from sage.app.tui import _install_captured_session
 from sage.app.tui import _run_scan
 from sage.app.tui import _select_artifact_dir
 from sage.app.tui import _short_target
@@ -44,6 +47,65 @@ def test_classify_target_normalizes_web_host():
 
     assert kind == "web"
     assert target == "http://localhost:5001"
+
+
+def test_capture_tui_login_opens_target_in_visible_chromium(monkeypatch):
+    captured = object()
+    calls = []
+
+    def _capture(**kwargs):
+        calls.append(kwargs)
+        return captured
+
+    monkeypatch.setattr("sage.app.tui.capture_interactive_login", _capture)
+
+    assert _capture_tui_login("example.com") is captured
+    assert calls == [
+        {
+            "target": "http://example.com",
+            "login_url": "http://example.com",
+            "identity_name": "primary",
+            "browser_channel": "chromium",
+            "timeout_sec": 300,
+        }
+    ]
+
+
+def test_install_captured_session_configures_runtime_and_identity():
+    calls = []
+
+    class _Runtime:
+        def configure_browser_session(self, **kwargs):
+            calls.append(("session", kwargs))
+
+        def configure_request_template(self, template):
+            calls.append(("template", template))
+
+    class _Orchestrator:
+        runtime = _Runtime()
+
+    captured = captured_session_from_state(
+        target="https://example.com/dashboard",
+        identity_name="primary",
+        storage_state={
+            "cookies": [
+                {"name": "sid", "value": "secret", "domain": "example.com", "path": "/"}
+            ],
+            "origins": [],
+        },
+        request_templates=[{"template_id": "login-request", "url": "https://example.com/api/me"}],
+    )
+
+    identities = _install_captured_session(_Orchestrator(), captured)
+
+    assert identities == [{"name": "primary", "cookies": {"sid": "secret"}, "headers": {}}]
+    assert calls[0][0] == "session"
+    assert calls[0][1]["identity_name"] == "primary"
+    assert calls[0][1]["make_default"] is True
+    assert calls[1] == (
+        "template",
+        {"template_id": "login-request", "url": "https://example.com/api/me"},
+    )
 
 
 def test_classify_target_resolves_local_file(tmp_path: Path):
