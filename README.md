@@ -135,6 +135,13 @@ sage mcp-audit http://127.0.0.1:3304/mcp
 
 ## LLM Roles
 
+### macOS `sage` command note
+
+SageMath is a separate open-source mathematics and scientific-computing system that may also
+install a command named `sage`. It is unrelated to this security project. Use the console script
+from this project's virtual environment (`.venv/bin/sage`) or a shell alias pointing to it. Keep
+the system SageMath launcher under a distinct alias such as `sagemath` when both are installed.
+
 SAGE supports per-role routing through environment variables.
 
 - `SAGE_PLANNER_LLM_*`: primary planner
@@ -205,6 +212,15 @@ add `--csrf-url`, `--csrf-field`, and optionally `--csrf-header`; use `--identit
 operator-owned IDOR/AuthZ sessions.
 
 ### Interactive browser login
+
+When starting the terminal dashboard with only `sage`, enter the target domain in `Target>`
+and press `F2`. SAGE opens visible Chromium; complete the login and press Enter in the
+terminal. The status line shows `authenticated: one scan`. Press Enter again to start the scan
+with that session. The captured session is erased when the scan finishes.
+
+Press `F3` in the same TUI to connect and approve the loopback Burp MCP endpoint for the next
+scan. It uses `SAGE_BURP_MCP_URL` or `http://127.0.0.1:9876` by default, verifies that the local
+port is reachable, shows `burp: ready for one scan`, and disables the approval after the scan.
 
 For an authenticated target, SAGE can open a visible Chromium window before the run:
 

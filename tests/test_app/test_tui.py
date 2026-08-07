@@ -4,11 +4,14 @@ from pathlib import Path
 
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
+from sage.execution.interactive_login import captured_session_from_state
 from sage.app.tui import _append_input
 from sage.app.tui import _artifact_key
 from sage.app.tui import _chat_lines
 from sage.app.tui import _clamp_chat_scroll
 from sage.app.tui import _classify_target
+from sage.app.tui import _capture_tui_login
+from sage.app.tui import _check_burp_endpoint
 from sage.app.tui import _compose_operator_instruction
 from sage.app.tui import _context_hypothesis_instruction
 from sage.app.tui import _contains_hangul
@@ -24,6 +27,7 @@ from sage.app.tui import _normalize_context_target
 from sage.app.tui import _next_focus
 from sage.app.tui import _profile_for_scan
 from sage.app.tui import _is_refresh_key
+from sage.app.tui import _install_captured_session
 from sage.app.tui import _run_scan
 from sage.app.tui import _select_artifact_dir
 from sage.app.tui import _short_target
@@ -44,6 +48,99 @@ def test_classify_target_normalizes_web_host():
 
     assert kind == "web"
     assert target == "http://localhost:5001"
+
+
+def test_capture_tui_login_opens_target_in_visible_chromium(monkeypatch):
+    captured = object()
+    calls = []
+
+    def _capture(**kwargs):
+        calls.append(kwargs)
+        return captured
+
+    monkeypatch.setattr("sage.app.tui.capture_interactive_login", _capture)
+
+    assert _capture_tui_login("example.com") is captured
+    assert calls == [
+        {
+            "target": "http://example.com",
+            "login_url": "http://example.com",
+            "identity_name": "primary",
+            "browser_channel": "chromium",
+            "timeout_sec": 300,
+        }
+    ]
+
+
+def test_install_captured_session_configures_runtime_and_identity():
+    calls = []
+
+    class _Runtime:
+        def configure_browser_session(self, **kwargs):
+            calls.append(("session", kwargs))
+
+        def configure_request_template(self, template):
+            calls.append(("template", template))
+
+    class _Orchestrator:
+        runtime = _Runtime()
+
+    captured = captured_session_from_state(
+        target="https://example.com/dashboard",
+        identity_name="primary",
+        storage_state={
+            "cookies": [
+                {"name": "sid", "value": "secret", "domain": "example.com", "path": "/"}
+            ],
+            "origins": [],
+        },
+        request_templates=[{"template_id": "login-request", "url": "https://example.com/api/me"}],
+    )
+
+    identities = _install_captured_session(_Orchestrator(), captured)
+
+    assert identities == [{"name": "primary", "cookies": {"sid": "secret"}, "headers": {}}]
+    assert calls[0][0] == "session"
+    assert calls[0][1]["identity_name"] == "primary"
+    assert calls[0][1]["make_default"] is True
+    assert calls[1] == (
+        "template",
+        {"template_id": "login-request", "url": "https://example.com/api/me"},
+    )
+
+
+def test_check_burp_endpoint_accepts_reachable_loopback(monkeypatch):
+    calls = []
+
+    class _Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _connect(address, timeout):
+        calls.append((address, timeout))
+        return _Connection()
+
+    monkeypatch.setattr("sage.app.tui.socket.create_connection", _connect)
+
+    assert _check_burp_endpoint("http://127.0.0.1:9876/") == "http://127.0.0.1:9876"
+    assert calls == [(('127.0.0.1', 9876), 1.0)]
+
+
+def test_check_burp_endpoint_rejects_non_loopback_without_connecting(monkeypatch):
+    monkeypatch.setattr(
+        "sage.app.tui.socket.create_connection",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not connect")),
+    )
+
+    try:
+        _check_burp_endpoint("https://burp.example.com/mcp")
+    except ValueError as exc:
+        assert "loopback" in str(exc)
+    else:
+        raise AssertionError("non-loopback Burp MCP endpoint should be rejected")
 
 
 def test_classify_target_resolves_local_file(tmp_path: Path):
@@ -413,7 +510,7 @@ def test_should_use_mcp_audit_falls_back_to_path_hint(monkeypatch):
     assert _should_use_mcp_audit("http://example.com/login", "web") is False
 
 
-def test_run_scan_passes_instruction_to_orchestrator(monkeypatch):
+def test_run_scan_passes_instruction_and_burp_config_to_orchestrator(monkeypatch):
     captured = []
 
     class _FakeOrchestrator:
@@ -456,9 +553,18 @@ def test_run_scan_passes_instruction_to_orchestrator(monkeypatch):
     monkeypatch.setattr("sage.app.tui.write_text", lambda *args, **kwargs: None)
     monkeypatch.setattr("sage.app.tui.read_text", lambda *args, **kwargs: "")
 
-    _run_scan("http://example.com", target_kind="web", instruction="probe /sqli first")
+    _run_scan(
+        "http://example.com",
+        target_kind="web",
+        instruction="probe /sqli first",
+        burp_enabled=True,
+        burp_mcp_url="http://127.0.0.1:9876",
+    )
 
     assert captured[0]["instruction"] == "probe /sqli first"
+    assert captured[0]["burp_enabled"] is True
+    assert captured[0]["burp_approved"] is True
+    assert captured[0]["burp_mcp_url"] == "http://127.0.0.1:9876"
 
 
 def test_run_scan_passes_dynamic_instruction_provider(monkeypatch):

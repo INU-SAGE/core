@@ -471,6 +471,43 @@ def _context_hypothesis_instruction(orchestrator: SAGECoreOrchestrator) -> str:
     )
 
 
+def _add_burp_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--burp",
+        action="store_true",
+        help="allow SAGE to use Burp MCP for bounded replays of interesting HTTP candidates",
+    )
+    parser.add_argument(
+        "--burp-mcp-url",
+        default=os.environ.get("SAGE_BURP_MCP_URL", "http://127.0.0.1:9876"),
+        help="Burp MCP server URL",
+    )
+    parser.add_argument(
+        "--approve-burp",
+        action="store_true",
+        help="non-interactively approve the run-scoped Burp MCP permission",
+    )
+
+
+def _approve_burp_for_run(args: argparse.Namespace, target: str) -> bool:
+    if not bool(getattr(args, "burp", False)):
+        return False
+    if bool(getattr(args, "approve_burp", False)):
+        return True
+    if not sys.stdin.isatty():
+        raise SystemExit("Burp MCP requires one run-scoped approval; rerun with --approve-burp")
+    max_requests = getattr(args, "max_requests", None)
+    request_limit = str(max_requests) if max_requests is not None else "the active SAGE request budget"
+    prompt = (
+        "\nAllow SAGE to replay selected, non-destructive HTTP candidates through Burp MCP?\n"
+        f"  Target: {target}\n"
+        f"  Burp MCP: {getattr(args, 'burp_mcp_url', 'http://127.0.0.1:9876')}\n"
+        f"  Limit: {request_limit}; target scope and SAGE safety policy remain enforced\n"
+        "Type 'yes' to approve this run: "
+    )
+    return input(prompt).strip().lower() == "yes"
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sage", description="SAGE security orchestrator (scaffold)")
     sub = parser.add_subparsers(dest="command", required=False)
@@ -512,6 +549,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--auth-header", action="append", default=[], metavar="'Name: Value'", help="auth header applied to every request, e.g. 'Authorization: Bearer ...' (repeatable)")
     run_p.add_argument("--auto-auth", action="store_true", help="autonomously self-register a throwaway account, log in, and scan authenticated (authorized targets only)")
     run_p.add_argument("--auto-idor", action="store_true", help="autonomously provision two accounts and test broken object-level authorization / IDOR (authorized targets only)")
+    _add_burp_args(run_p)
     _add_interactive_login_args(run_p)
 
     request_p = sub.add_parser("run-request", help="replay and test an operator-captured raw HTTP, curl, or HAR request")
@@ -540,6 +578,7 @@ def _build_parser() -> argparse.ArgumentParser:
     request_p.add_argument("--max-network-concurrency", type=int, default=None)
     request_p.add_argument("--max-retries", type=int, default=None)
     request_p.add_argument("--retry-backoff", type=float, default=None)
+    _add_burp_args(request_p)
     _add_interactive_login_args(request_p)
 
     verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
@@ -578,6 +617,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--identities-file", default=None, help="JSON file of access-control identities [{name, cookies, headers}] for IDOR/authz probing")
     verify_p.add_argument("--auth-cookie", action="append", default=[], metavar="NAME=VALUE", help="session cookie applied to every request (repeatable; headless authenticated scan)")
     verify_p.add_argument("--auth-header", action="append", default=[], metavar="'Name: Value'", help="auth header applied to every request (repeatable)")
+    _add_burp_args(verify_p)
     _add_interactive_login_args(verify_p)
 
     mcp_p = sub.add_parser("mcp-audit", help="run dedicated MCP audit workflow")
@@ -653,6 +693,7 @@ def _main_impl(args: argparse.Namespace) -> int:
 
     if args.command == "run":
         orch = SAGECoreOrchestrator(profile=args.profile)
+        burp_approved = _approve_burp_for_run(args, args.target)
         log.info("starting session", extra={"target": args.target, "profile": args.profile})
         composed_instruction = _compose_cli_instruction(
             instruction=args.instruction,
@@ -702,6 +743,9 @@ def _main_impl(args: argparse.Namespace) -> int:
                 tls_verify=not args.insecure_tls,
                 allow_dangerous_browser_actions=args.allow_dangerous_browser_actions,
                 max_dangerous_browser_clicks=args.max_dangerous_browser_clicks,
+                burp_enabled=args.burp,
+                burp_approved=burp_approved,
+                burp_mcp_url=args.burp_mcp_url,
             )
         finally:
             _clear_sensitive_runtime(orch)
@@ -721,6 +765,7 @@ def _main_impl(args: argparse.Namespace) -> int:
         except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise SystemExit(f"could not import request: {exc}") from exc
         orch = SAGECoreOrchestrator(profile=args.profile)
+        burp_approved = _approve_burp_for_run(args, imported.url)
         instruction = _compose_cli_instruction(
             instruction=args.instruction or "analyze the operator-captured request and produce bounded deterministic proof",
             offline=args.offline,
@@ -755,6 +800,9 @@ def _main_impl(args: argparse.Namespace) -> int:
                 imported_request=imported_template,
                 allow_dangerous_browser_actions=args.allow_dangerous_browser_actions,
                 max_dangerous_browser_clicks=args.max_dangerous_browser_clicks,
+                burp_enabled=args.burp,
+                burp_approved=burp_approved,
+                burp_mcp_url=args.burp_mcp_url,
             )
         finally:
             _clear_sensitive_runtime(orch)
@@ -773,6 +821,7 @@ def _main_impl(args: argparse.Namespace) -> int:
 
     if args.command == "verify":
         orch = SAGECoreOrchestrator(profile=args.profile)
+        burp_approved = _approve_burp_for_run(args, args.target)
         log.info("starting verification session", extra={"target": args.target, "profile": args.profile})
         composed_instruction = _compose_cli_instruction(
             instruction=args.instruction,
@@ -822,6 +871,9 @@ def _main_impl(args: argparse.Namespace) -> int:
                 tls_verify=not args.insecure_tls,
                 allow_dangerous_browser_actions=args.allow_dangerous_browser_actions,
                 max_dangerous_browser_clicks=args.max_dangerous_browser_clicks,
+                burp_enabled=args.burp,
+                burp_approved=burp_approved,
+                burp_mcp_url=args.burp_mcp_url,
             )
         finally:
             _clear_sensitive_runtime(orch)

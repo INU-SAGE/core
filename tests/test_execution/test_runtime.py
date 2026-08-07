@@ -20,6 +20,16 @@ class _StubRemote:
         return {"observations": [], "stdout": "", "stderr": "", "exit_code": 0, "runner": "remote"}
 
 
+class _StubBurp:
+    def __init__(self):
+        self.analyzer = None
+        self.calls = []
+
+    def run(self, step, tool):
+        self.calls.append((step, tool))
+        return {"observations": [], "stdout": "burp", "stderr": "", "exit_code": 0, "runner": "burp_mcp"}
+
+
 def test_runtime_fallbacks_to_container_after_local_not_found():
     runtime = ExecutionRuntime(local=_StubLocal(), container=_StubContainer(), remote=_StubRemote())
     manifest = {
@@ -37,6 +47,27 @@ def test_runtime_fallbacks_to_container_after_local_not_found():
     result = runtime.execute(step, manifest=manifest)
     assert result["runner"] == "container"
     assert len(result["attempts"]) == 2
+
+
+def test_runtime_dispatches_burp_mcp_runner():
+    burp = _StubBurp()
+    runtime = ExecutionRuntime(burp_mcp=burp, cache_enabled=False)
+    manifest = {
+        "settings": {"execution": {"prefer": ["burp_mcp"]}},
+        "tools": {
+            "burp_http_request": {
+                "runners": {"burp_mcp": {"kind": "send_http1_request"}},
+            }
+        },
+    }
+
+    result = runtime.execute(
+        {"tool": "burp_http_request", "target": "https://example.com", "params": {}},
+        manifest,
+    )
+
+    assert result["runner"] == "burp_mcp"
+    assert len(burp.calls) == 1
 
 
 def test_runtime_registers_imported_request_only_on_http_runner():
@@ -980,6 +1011,7 @@ def test_runtime_cache_key_includes_scope_allowlist():
 
 def test_runtime_does_not_cache_form_submit_or_post_http_request():
     assert ExecutionRuntime._cacheable_step({"tool": "form_submit", "params": {}}) is False
+    assert ExecutionRuntime._cacheable_step({"tool": "burp_http_request", "params": {"method": "GET"}}) is False
     assert ExecutionRuntime._cacheable_step({"tool": "http_request", "params": {"method": "POST"}}) is False
     assert ExecutionRuntime._cacheable_step(
         {"tool": "http_request", "params": {"method": "GET", "template_id": "memory-only"}}

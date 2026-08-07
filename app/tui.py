@@ -4,7 +4,9 @@ import curses
 import json
 import locale
 import logging
+import os
 from pathlib import Path
+import socket
 import time
 import textwrap
 import threading
@@ -17,6 +19,7 @@ from sage.core.candidates import CandidateQueue
 from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.verifier import VerificationJudge
 from sage.execution.browser_runner import BrowserRunner
+from sage.execution.interactive_login import CapturedBrowserSession, capture_interactive_login
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
 from sage.memory.evidence_store import EvidenceStore
@@ -928,6 +931,57 @@ def _write_local_file_artifacts(target: str) -> dict[str, str]:
     }
 
 
+def _capture_tui_login(target: str) -> CapturedBrowserSession:
+    target_kind, normalized_target = _classify_target(target)
+    if target_kind != "web":
+        raise ValueError("interactive login requires an http/https target")
+    return capture_interactive_login(
+        target=normalized_target,
+        login_url=normalized_target,
+        identity_name="primary",
+        browser_channel="chromium",
+        timeout_sec=300,
+    )
+
+
+def _check_burp_endpoint(endpoint: str, timeout_sec: float = 1.0) -> str:
+    normalized = str(endpoint or "http://127.0.0.1:9876").strip().rstrip("/")
+    parsed = urlparse(normalized)
+    host = str(parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or host not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("Burp MCP endpoint must be a loopback http/https URL")
+    port = int(parsed.port or (443 if parsed.scheme == "https" else 80))
+    try:
+        with socket.create_connection((host, port), timeout=max(0.1, float(timeout_sec))):
+            pass
+    except OSError as exc:
+        raise ConnectionError(f"Burp MCP is not reachable at {normalized}") from exc
+    return normalized
+
+
+def _install_captured_session(
+    orchestrator: SAGECoreOrchestrator,
+    captured_session: CapturedBrowserSession | None,
+) -> list[dict]:
+    if captured_session is None:
+        return []
+    runtime = orchestrator.runtime
+    runtime.configure_browser_session(
+        target=captured_session.target_origin,
+        storage_state=captured_session.storage_state,
+        session_storage=captured_session.session_storage,
+        cookies=captured_session.http_cookies,
+        headers=captured_session.http_headers,
+        authenticated_origin=captured_session.target_origin,
+        identity_name=captured_session.identity_name,
+        make_default=True,
+        browser_channel=captured_session.browser_channel,
+    )
+    for request_template in captured_session.request_templates:
+        runtime.configure_request_template(request_template)
+    return [captured_session.identity_config()]
+
+
 def _run_scan(
     target: str,
     target_kind: str,
@@ -935,6 +989,9 @@ def _run_scan(
     instruction: str = "",
     context_root: str = "",
     dynamic_instruction_provider: Callable[[], str] | None = None,
+    captured_session: CapturedBrowserSession | None = None,
+    burp_enabled: bool = False,
+    burp_mcp_url: str = "http://127.0.0.1:9876",
 ) -> dict[str, str]:
     if target_kind == "file":
         return _write_local_file_artifacts(target)
@@ -1014,26 +1071,36 @@ def _run_scan(
         context_hypothesis = _context_hypothesis_instruction(orchestrator.kg, orchestrator.evidence)
     scenario = _scenario_for_target_kind(target_kind)
     scope_allowlist = _scope_allowlist_for_scan(target=target, target_kind=target_kind, profile=profile)
-    run_result = orchestrator.run(
-        target=target,
-        force=False,
-        resume=False,
-        scenario=scenario,
-        scope_allowlist=scope_allowlist,
-        scan_mode="balanced",
-        instruction=(
-            (
-                "Use any local context already collected to move beyond reconnaissance into executable validation. "
-                "Create and run small helper scripts under the artifact root when that is the shortest path to a PoC. "
-                "If you see evidence of a likely flag, challenge secret, or recoverable credential, switch the goal to extracting it with proof. "
-                + (context_hypothesis + " " if context_hypothesis else "")
+    identities: list[dict] = []
+    try:
+        identities = _install_captured_session(orchestrator, captured_session)
+        run_result = orchestrator.run(
+            target=target,
+            force=False,
+            resume=False,
+            scenario=scenario,
+            scope_allowlist=scope_allowlist,
+            scan_mode="balanced",
+            instruction=(
+                (
+                    "Use any local context already collected to move beyond reconnaissance into executable validation. "
+                    "Create and run small helper scripts under the artifact root when that is the shortest path to a PoC. "
+                    "If you see evidence of a likely flag, challenge secret, or recoverable credential, switch the goal to extracting it with proof. "
+                    + (context_hypothesis + " " if context_hypothesis else "")
+                )
+                if target_kind == "web" and context_root
+                else ""
             )
-            if target_kind == "web" and context_root
-            else ""
+            + instruction,
+            dynamic_instruction_provider=dynamic_instruction_provider,
+            identities=identities,
+            burp_enabled=bool(burp_enabled),
+            burp_approved=bool(burp_enabled),
+            burp_mcp_url=str(burp_mcp_url or "http://127.0.0.1:9876"),
         )
-        + instruction,
-        dynamic_instruction_provider=dynamic_instruction_provider,
-    )
+    finally:
+        if captured_session is not None:
+            orchestrator.runtime.clear_sensitive_state()
     if target_kind == "web" and context_root and context_result is not None:
 
         web_runlog = _load_json(Path(run_result.get("runlog_path", "")), [])
@@ -1150,6 +1217,9 @@ def run_tui(target: str = "") -> None:
             "chat_running": False,
             "chat_client": None,
             "worker": None,
+            "login_session": None,
+            "burp_enabled": False,
+            "burp_mcp_url": os.environ.get("SAGE_BURP_MCP_URL", "http://127.0.0.1:9876"),
         }
 
         if target.strip():
@@ -1179,6 +1249,15 @@ def run_tui(target: str = "") -> None:
                 return
 
             use_mcp_audit = _should_use_mcp_audit(normalized_target, target_kind)
+            captured_session = state["login_session"]
+            burp_enabled = bool(state["burp_enabled"])
+            burp_mcp_url = str(state["burp_mcp_url"])
+            if captured_session is not None:
+                login_host = urlparse(captured_session.target_origin).hostname
+                target_host = urlparse(normalized_target).hostname
+                if target_kind != "web" or login_host != target_host:
+                    state["message"] = "Captured login belongs to a different target; press F2 to log in again."
+                    return
 
             state["input"] = normalized_target
             state["active_target"] = normalized_target
@@ -1214,6 +1293,9 @@ def run_tui(target: str = "") -> None:
                             instruction=instruction,
                             context_root=normalized_context,
                             dynamic_instruction_provider=_live_instruction,
+                            captured_session=captured_session,
+                            burp_enabled=burp_enabled,
+                            burp_mcp_url=burp_mcp_url,
                         )
                     finally:
                         logging.disable(previous_disable)
@@ -1225,10 +1307,67 @@ def run_tui(target: str = "") -> None:
                 finally:
                     state["running"] = False
                     state["run_started_at"] = None
+                    state["login_session"] = None
+                    state["burp_enabled"] = False
 
             worker = threading.Thread(target=_worker, daemon=True)
             state["worker"] = worker
             worker.start()
+
+        def _capture_login() -> None:
+            if state["running"]:
+                state["message"] = "Wait for the active scan to finish before logging in."
+                return
+            try:
+                target_kind, normalized_target = _classify_target(state["input"])
+            except ValueError as exc:
+                state["message"] = str(exc)
+                return
+            if target_kind != "web":
+                state["message"] = "Interactive login requires an http/https target."
+                return
+
+            state["input"] = normalized_target
+            state["message"] = "Opening Chromium for interactive login ..."
+            stdscr.addnstr(6, 0, state["message"], max(1, stdscr.getmaxyx()[1] - 1))
+            stdscr.refresh()
+            curses.def_prog_mode()
+            curses.endwin()
+            try:
+                captured = _capture_tui_login(normalized_target)
+            except Exception as exc:
+                state["login_session"] = None
+                state["message"] = f"Login failed: {exc}"
+            else:
+                state["login_session"] = captured
+                metadata = captured.safe_metadata()
+                state["message"] = (
+                    "Login ready for one scan: "
+                    f"{metadata.get('cookie_count', 0)} cookie(s), "
+                    f"{metadata.get('browser_request_templates', 0)} request template(s)."
+                )
+            finally:
+                curses.reset_prog_mode()
+                stdscr.keypad(True)
+                curses.curs_set(1)
+                stdscr.refresh()
+
+        def _toggle_burp() -> None:
+            if state["running"]:
+                state["message"] = "Wait for the active scan to finish before changing Burp MCP."
+                return
+            if state["burp_enabled"]:
+                state["burp_enabled"] = False
+                state["message"] = "Burp MCP disabled."
+                return
+            try:
+                state["burp_mcp_url"] = _check_burp_endpoint(state["burp_mcp_url"])
+            except (ConnectionError, ValueError) as exc:
+                state["burp_enabled"] = False
+                state["message"] = str(exc)
+                return
+            state["burp_enabled"] = True
+            state["message"] = f"Burp MCP ready for one scan: {state['burp_mcp_url']}"
 
         def _submit_chat() -> None:
             prompt = state["chat_input"].strip()
@@ -1335,7 +1474,7 @@ def run_tui(target: str = "") -> None:
 
             stdscr.erase()
             h, w = stdscr.getmaxyx()
-            title = "SAGE TUI | Enter:run/send Tab:focus j/k:chat-scroll q:quit@command Ctrl+R/F5:refresh"
+            title = "SAGE TUI | Enter:run F2:login F3:burp Tab:focus j/k:chat-scroll q:quit@command Ctrl+R/F5:refresh"
             stdscr.addnstr(0, 0, title, max(1, w - 1), curses.A_BOLD)
 
             input_label = "Target> "
@@ -1374,6 +1513,10 @@ def run_tui(target: str = "") -> None:
                 status_line = f"{status_line} [running]"
             if state["chat_running"]:
                 status_line = f"{status_line} [chat]"
+            if state["login_session"] is not None:
+                status_line = f"{status_line} [authenticated: one scan]"
+            if state["burp_enabled"]:
+                status_line = f"{status_line} [burp: ready for one scan]"
             if state["focus"] == "target":
                 cursor_x = min(w - 1, len(input_label) + _display_width(target_visible))
                 cursor_y = 1
@@ -1455,6 +1598,12 @@ def run_tui(target: str = "") -> None:
             if state["focus"] == "command" and key in ("q", "Q"):
                 break
             if _is_refresh_key(key):
+                continue
+            if key == curses.KEY_F2:
+                _capture_login()
+                continue
+            if key == curses.KEY_F3:
+                _toggle_burp()
                 continue
             if key == "\t":
                 state["focus"] = _next_focus(state["focus"])
