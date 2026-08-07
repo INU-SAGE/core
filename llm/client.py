@@ -25,7 +25,7 @@ def _env_or_default(key: str, default: str) -> str:
 @dataclass
 class LLMClient:
     base_url: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_BASE_URL", "http://127.0.0.1:8000/v1"))
-    model: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_MODEL", "gpt-5.1-codex-mini"))
+    model: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_MODEL", "gpt-5.6-terra"))
     api_key: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_API_KEY", ""))
     timeout_sec: int = field(default_factory=lambda: int(_env_or_default("SAGE_LLM_TIMEOUT_SEC", "60")))
     provider: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_PROVIDER", "auto"))
@@ -59,7 +59,7 @@ class LLMClient:
 
         return cls(
             base_url=read("BASE_URL", "http://127.0.0.1:8000/v1"),
-            model=read("MODEL", "gpt-5.1-codex-mini"),
+            model=read("MODEL", "gpt-5.6-terra"),
             api_key=read("API_KEY", ""),
             timeout_sec=int(read("TIMEOUT_SEC", "60")),
             provider=read("PROVIDER", "auto"),
