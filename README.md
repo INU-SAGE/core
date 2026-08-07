@@ -211,6 +211,10 @@ and press `F2`. SAGE opens visible Chromium; complete the login and press Enter 
 terminal. The status line shows `authenticated: one scan`. Press Enter again to start the scan
 with that session. The captured session is erased when the scan finishes.
 
+Press `F3` in the same TUI to connect and approve the loopback Burp MCP endpoint for the next
+scan. It uses `SAGE_BURP_MCP_URL` or `http://127.0.0.1:9876` by default, verifies that the local
+port is reachable, shows `burp: ready for one scan`, and disables the approval after the scan.
+
 For an authenticated target, SAGE can open a visible Chromium window before the run:
 
 ```bash

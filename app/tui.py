@@ -4,7 +4,9 @@ import curses
 import json
 import locale
 import logging
+import os
 from pathlib import Path
+import socket
 import time
 import textwrap
 import threading
@@ -942,6 +944,21 @@ def _capture_tui_login(target: str) -> CapturedBrowserSession:
     )
 
 
+def _check_burp_endpoint(endpoint: str, timeout_sec: float = 1.0) -> str:
+    normalized = str(endpoint or "http://127.0.0.1:9876").strip().rstrip("/")
+    parsed = urlparse(normalized)
+    host = str(parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or host not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("Burp MCP endpoint must be a loopback http/https URL")
+    port = int(parsed.port or (443 if parsed.scheme == "https" else 80))
+    try:
+        with socket.create_connection((host, port), timeout=max(0.1, float(timeout_sec))):
+            pass
+    except OSError as exc:
+        raise ConnectionError(f"Burp MCP is not reachable at {normalized}") from exc
+    return normalized
+
+
 def _install_captured_session(
     orchestrator: SAGECoreOrchestrator,
     captured_session: CapturedBrowserSession | None,
@@ -973,6 +990,8 @@ def _run_scan(
     context_root: str = "",
     dynamic_instruction_provider: Callable[[], str] | None = None,
     captured_session: CapturedBrowserSession | None = None,
+    burp_enabled: bool = False,
+    burp_mcp_url: str = "http://127.0.0.1:9876",
 ) -> dict[str, str]:
     if target_kind == "file":
         return _write_local_file_artifacts(target)
@@ -1075,6 +1094,9 @@ def _run_scan(
             + instruction,
             dynamic_instruction_provider=dynamic_instruction_provider,
             identities=identities,
+            burp_enabled=bool(burp_enabled),
+            burp_approved=bool(burp_enabled),
+            burp_mcp_url=str(burp_mcp_url or "http://127.0.0.1:9876"),
         )
     finally:
         if captured_session is not None:
@@ -1196,6 +1218,8 @@ def run_tui(target: str = "") -> None:
             "chat_client": None,
             "worker": None,
             "login_session": None,
+            "burp_enabled": False,
+            "burp_mcp_url": os.environ.get("SAGE_BURP_MCP_URL", "http://127.0.0.1:9876"),
         }
 
         if target.strip():
@@ -1226,6 +1250,8 @@ def run_tui(target: str = "") -> None:
 
             use_mcp_audit = _should_use_mcp_audit(normalized_target, target_kind)
             captured_session = state["login_session"]
+            burp_enabled = bool(state["burp_enabled"])
+            burp_mcp_url = str(state["burp_mcp_url"])
             if captured_session is not None:
                 login_host = urlparse(captured_session.target_origin).hostname
                 target_host = urlparse(normalized_target).hostname
@@ -1268,6 +1294,8 @@ def run_tui(target: str = "") -> None:
                             context_root=normalized_context,
                             dynamic_instruction_provider=_live_instruction,
                             captured_session=captured_session,
+                            burp_enabled=burp_enabled,
+                            burp_mcp_url=burp_mcp_url,
                         )
                     finally:
                         logging.disable(previous_disable)
@@ -1280,6 +1308,7 @@ def run_tui(target: str = "") -> None:
                     state["running"] = False
                     state["run_started_at"] = None
                     state["login_session"] = None
+                    state["burp_enabled"] = False
 
             worker = threading.Thread(target=_worker, daemon=True)
             state["worker"] = worker
@@ -1322,6 +1351,23 @@ def run_tui(target: str = "") -> None:
                 stdscr.keypad(True)
                 curses.curs_set(1)
                 stdscr.refresh()
+
+        def _toggle_burp() -> None:
+            if state["running"]:
+                state["message"] = "Wait for the active scan to finish before changing Burp MCP."
+                return
+            if state["burp_enabled"]:
+                state["burp_enabled"] = False
+                state["message"] = "Burp MCP disabled."
+                return
+            try:
+                state["burp_mcp_url"] = _check_burp_endpoint(state["burp_mcp_url"])
+            except (ConnectionError, ValueError) as exc:
+                state["burp_enabled"] = False
+                state["message"] = str(exc)
+                return
+            state["burp_enabled"] = True
+            state["message"] = f"Burp MCP ready for one scan: {state['burp_mcp_url']}"
 
         def _submit_chat() -> None:
             prompt = state["chat_input"].strip()
@@ -1428,7 +1474,7 @@ def run_tui(target: str = "") -> None:
 
             stdscr.erase()
             h, w = stdscr.getmaxyx()
-            title = "SAGE TUI | Enter:run/send F2:login Tab:focus j/k:chat-scroll q:quit@command Ctrl+R/F5:refresh"
+            title = "SAGE TUI | Enter:run F2:login F3:burp Tab:focus j/k:chat-scroll q:quit@command Ctrl+R/F5:refresh"
             stdscr.addnstr(0, 0, title, max(1, w - 1), curses.A_BOLD)
 
             input_label = "Target> "
@@ -1469,6 +1515,8 @@ def run_tui(target: str = "") -> None:
                 status_line = f"{status_line} [chat]"
             if state["login_session"] is not None:
                 status_line = f"{status_line} [authenticated: one scan]"
+            if state["burp_enabled"]:
+                status_line = f"{status_line} [burp: ready for one scan]"
             if state["focus"] == "target":
                 cursor_x = min(w - 1, len(input_label) + _display_width(target_visible))
                 cursor_y = 1
@@ -1553,6 +1601,9 @@ def run_tui(target: str = "") -> None:
                 continue
             if key == curses.KEY_F2:
                 _capture_login()
+                continue
+            if key == curses.KEY_F3:
+                _toggle_burp()
                 continue
             if key == "\t":
                 state["focus"] = _next_focus(state["focus"])
