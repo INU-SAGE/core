@@ -17,6 +17,11 @@ def redact_sensitive_text(value: object) -> str:
         text,
     )
     text = re.sub(
+        r"(?i)\bBasic\s+[A-Za-z0-9+/=]{8,}",
+        "Basic [REDACTED]",
+        text,
+    )
+    text = re.sub(
         r"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|secret|password|passwd|pwd|session(?:id)?|jwt|authorization|cookie)\b)(\s*[:=]\s*)([^\s'\";,]{6,})",
         lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]",
         text,

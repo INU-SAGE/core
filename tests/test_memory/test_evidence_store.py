@@ -1,4 +1,11 @@
 from sage.memory.evidence_store import EvidenceStore
+from sage.memory.evidence_store import redact_sensitive_text
+
+
+def test_redact_sensitive_text_removes_basic_authorization_value():
+    redacted = redact_sensitive_text("Authorization: Basic dXNlcjpwYXNzd29yZA==")
+
+    assert redacted == "Authorization: Basic [REDACTED]"
 
 
 def test_evidence_store_adds_ledger_fields():

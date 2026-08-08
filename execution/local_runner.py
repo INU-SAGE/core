@@ -284,6 +284,15 @@ class LocalRunner:
 
         params = step.get("params", {}) or {}
         if step.get("tool") == "agent_shell":
+            planner_source = str(step.get("planner_source", "") or "").strip().lower()
+            if planner_source.startswith("agentic"):
+                return {
+                    "observations": [],
+                    "stdout": "",
+                    "stderr": "agent_shell blocked for LLM-originated step",
+                    "exit_code": 403,
+                    "runner": "local",
+                }
             policy_error = self._agent_shell_policy_error(str(params.get("command", "")))
             if policy_error:
                 return {

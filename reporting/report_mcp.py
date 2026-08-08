@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import json
 
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
+from sage.llm.prompt_safety import UNTRUSTED_DATA_SYSTEM_RULES, dumps_safe_json
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
 
@@ -92,12 +92,13 @@ def _build_ai_korean_summary(
 
     system_prompt = (
         "당신은 MCP 보안 점검 결과를 한국어로 정리하는 보고서 작성자입니다. "
-        "반드시 JSON만 반환하세요. "
+        + UNTRUSTED_DATA_SYSTEM_RULES
+        + "반드시 JSON만 반환하세요. "
         "키는 summary, vulnerabilities, evidence, impact, remediation 입니다. "
         "모든 값은 한국어 문자열 또는 한국어 문자열 리스트여야 합니다. "
         "취약점이 명확하지 않은 경우에도 과장하지 말고 근거 수준에 맞게 표현하세요."
     )
-    user_prompt = json.dumps(
+    user_prompt = dumps_safe_json(
         {
             "target": target,
             "server_nodes": server_nodes,

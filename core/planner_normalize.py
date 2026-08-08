@@ -15,6 +15,12 @@ from sage.core import planner_steps
 from sage.targets import detect_target_spec
 
 
+# Free-form shell is intentionally outside the LLM capability set.  Operator-authored and
+# deterministic heuristic steps use other construction paths; force/profile must not bypass
+# this trust boundary.  Repository commands may still normalize into typed read-only tools.
+_LLM_DENIED_TOOLS = frozenset({"agent_shell"})
+
+
 def tool_policy(tool_meta: dict) -> tuple[bool, bool]:
     policy = tool_meta.get("policy", {})
     return bool(policy.get("destructive", False)), bool(policy.get("high_risk", False))
@@ -72,6 +78,8 @@ def normalize_llm_steps(
         action = str(item.get("action", "")).strip().lower()
         request_payload = item.get("request", {})
         if not tool_name or tool_name not in manifest_tools:
+            tool_name = ""
+        if tool_name in _LLM_DENIED_TOOLS:
             tool_name = ""
 
         target_selector = str(item.get("target", "web")).strip().lower()
@@ -151,8 +159,7 @@ def normalize_llm_steps(
             continue
 
         if command:
-            command_tool = "agent_shell"
-            if command_tool not in manifest_tools:
+            if "agent_shell" not in manifest_tools:
                 continue
             if detect_target_spec(step_target).kind == "repo":
                 normalized_repo_tool = planner_commands.normalize_repo_command_as_tool(command, step_target)
@@ -169,25 +176,8 @@ def normalize_llm_steps(
                     continue
                 if not planner_commands.looks_like_shell_command(command):
                     continue
-            if planner_commands.is_low_value_shell_command(command, detect_target_spec(step_target).kind):
-                continue
-            if not allow_tool(command_tool, profile=profile, force=force, tools_manifest=tools_manifest):
-                continue
-            rendered_step = planner_steps.render_command_step(
-                    command=command,
-                    target=step_target,
-                    host_target=host_target,
-                    web_target=web_target,
-                )
-            rendered_step["planner_source"] = planner_source
-            rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
-            if planner_review_rationale:
-                rendered_step["planner_review_rationale"] = planner_review_rationale
-            rendered_signature = _step_signature(rendered_step)
-            if rendered_signature in temp_pending_step_signatures:
-                continue
-            normalized.append(rendered_step)
-            temp_pending_step_signatures.add(rendered_signature)
+            # Never turn free-form model output into a host shell step.  The command may have
+            # been converted to a typed repo tool above; otherwise it is rejected here.
             continue
 
         if not tool_name:
@@ -206,4 +196,3 @@ def normalize_llm_steps(
         normalized.append(rendered_step)
         temp_pending.add(tool_name)
     return normalized
-

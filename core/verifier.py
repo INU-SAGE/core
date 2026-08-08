@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sage.llm.client import LLMClient, LLMClientError
+from sage.llm.prompt_safety import UNTRUSTED_DATA_SYSTEM_RULES, dumps_safe_json
 from sage.core.budget import LLMCallBudget
 from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
 from sage.core.offline import build_offline_focus_bundle
@@ -242,6 +243,7 @@ class VerificationJudge:
         system_prompt = (
             "You are an evidence summarizer for a security orchestration run. "
             "Extract the actionable proof points from raw tool responses. "
+            + UNTRUSTED_DATA_SYSTEM_RULES
             + self._summarizer_json_contract()
         )
         if is_mcp_audit:
@@ -249,7 +251,7 @@ class VerificationJudge:
                 " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
                 "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
             )
-        user_prompt = json.dumps(
+        user_prompt = dumps_safe_json(
             {
                 "target": target,
                 "profile": profile,
@@ -361,9 +363,10 @@ class VerificationJudge:
             return None
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
+            + UNTRUSTED_DATA_SYSTEM_RULES
             + self._verification_text_contract()
         )
-        user_prompt = json.dumps(
+        user_prompt = dumps_safe_json(
             {
                 "target": target,
                 "profile": profile,
@@ -402,7 +405,8 @@ class VerificationJudge:
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
             "You validate the provided finding evidence; do not perform PoC execution. "
-            "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
+            + UNTRUSTED_DATA_SYSTEM_RULES
+            + "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
             + self._verification_json_contract()
         )
         if is_mcp_audit:
@@ -410,7 +414,7 @@ class VerificationJudge:
                 " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
                 "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
             )
-        user_prompt = json.dumps(
+        user_prompt = dumps_safe_json(
             {
                 "target": target,
                 "profile": profile,
@@ -451,7 +455,8 @@ class VerificationJudge:
         system_prompt = (
             "You are a strict verification judge for a security orchestration run. "
             "You validate the provided finding evidence; do not perform PoC execution. "
-            "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
+            + UNTRUSTED_DATA_SYSTEM_RULES
+            + "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
             f"Stage={stage_name}. {stage_goal} "
             + self._verification_json_contract(extra_keys=["approved", "needs_poc", "poc_focus", "rationale"])
             + " approved must be a boolean. needs_poc must be a boolean. poc_focus must be a short string. rationale must be a short string."
@@ -461,7 +466,7 @@ class VerificationJudge:
                 " The target is an MCP audit. Focus on MCP transport exposure, listed tool risk, remote content trust boundaries, "
                 "instruction-bearing tool output, and what exact follow-up PoC should be attempted next."
             )
-        user_prompt = json.dumps(
+        user_prompt = dumps_safe_json(
             {
                 "stage": stage_name,
                 "stage_goal": stage_goal,

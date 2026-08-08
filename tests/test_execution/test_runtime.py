@@ -158,6 +158,27 @@ def test_local_runner_blocks_dangerous_agent_shell_command():
     assert "blocked command: rm" in result["stderr"]
 
 
+def test_local_runner_blocks_llm_originated_agent_shell_even_when_command_is_benign():
+    runner = LocalRunner()
+    step = {
+        "tool": "agent_shell",
+        "target": "repo",
+        "params": {"command": "printf safe"},
+        "planner_source": "agentic_primary",
+    }
+    tool = {
+        "runners": {
+            "local": {"command": "sh", "args": ["-lc", "{command}"]},
+        }
+    }
+
+    result = runner.run(step, tool)
+
+    assert result["runner"] == "local"
+    assert result["exit_code"] == 403
+    assert "LLM-originated" in result["stderr"]
+
+
 def test_local_runner_decodes_non_utf8_output_with_replacement(monkeypatch):
     runner = LocalRunner()
     step = {"tool": "agent_shell", "target": "repo", "params": {"command": "cat file"}}

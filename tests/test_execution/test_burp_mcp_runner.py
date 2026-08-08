@@ -3,6 +3,7 @@ from __future__ import annotations
 import requests
 
 from sage.core.budget import HTTPRequestBudget
+from sage.core.scope_guard import ScopeGuard
 from sage.execution.burp_mcp_runner import BurpMCPRunner, _response_parts, _tool_text
 
 
@@ -25,6 +26,13 @@ class _Client:
 class _FailingClient:
     def call_tool(self, name, arguments, timeout=30):
         raise requests.ConnectionError("Burp MCP disconnected")
+
+
+def _public_scope_guard():
+    def resolver(host, port, **kwargs):
+        return [(2, 1, 6, "", ("93.184.216.34", port))]
+
+    return ScopeGuard(resolver=resolver)
 
 
 def _step(**overrides):
@@ -76,6 +84,7 @@ def test_burp_runner_sends_bounded_request_and_accounts_for_it():
         approved=True,
         client=client,
         request_budget=budget,
+        scope_guard=_public_scope_guard(),
     )
 
     result = runner.run(_step(), {})
@@ -121,6 +130,7 @@ def test_burp_disconnect_fails_only_the_optional_replay():
         enabled=True,
         approved=True,
         client=_FailingClient(),
+        scope_guard=_public_scope_guard(),
     )
 
     result = runner.run(_step(), {})
@@ -129,6 +139,26 @@ def test_burp_disconnect_fails_only_the_optional_replay():
     assert result["runner"] == "burp_mcp"
     assert "disconnected" in result["stderr"]
     assert result["observations"] == []
+
+
+def test_burp_runner_rejects_allowlisted_hostname_resolving_to_private_ip():
+    client = _Client()
+
+    def private_resolver(host, port, **kwargs):
+        return [(2, 1, 6, "", ("10.0.0.8", port))]
+
+    runner = BurpMCPRunner(
+        enabled=True,
+        approved=True,
+        client=client,
+        scope_guard=ScopeGuard(resolver=private_resolver),
+    )
+
+    result = runner.run(_step(), {})
+
+    assert result["exit_code"] == 77
+    assert "resolved_ip_not_allowlisted" in result["stderr"]
+    assert client.calls == []
 
 
 def test_burp_tool_result_and_http_response_parsing():

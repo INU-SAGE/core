@@ -22,6 +22,7 @@ from sage.execution.browser_runner import BrowserRunner
 from sage.execution.interactive_login import CapturedBrowserSession, capture_interactive_login
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
+from sage.llm.prompt_safety import UNTRUSTED_DATA_SYSTEM_RULES, dumps_safe_json
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
 from sage.reporting.report_html import build_html_report
@@ -1407,7 +1408,8 @@ def run_tui(target: str = "") -> None:
                     reply = client.generate_text(
                         system_prompt=(
                             "You are the interactive assistant inside the SAGE TUI. "
-                            "Help the user inspect scan results and suggest next steps. "
+                            + UNTRUSTED_DATA_SYSTEM_RULES
+                            + "Help the user inspect scan results and suggest next steps. "
                             "Be concise and practical. "
                             "If the user writes in Korean, answer in Korean. "
                             "If the user writes in English, answer in English. "
@@ -1416,7 +1418,7 @@ def run_tui(target: str = "") -> None:
                             "If the scan is still running, say that you are answering from partial results. "
                             "If data is missing, say it is not available yet instead of guessing."
                         ),
-                        user_prompt=json.dumps(
+                        user_prompt=dumps_safe_json(
                             {
                                 "target": target_context,
                                 "scan_status": artifacts.get("snapshot", {}).get("status", "idle"),

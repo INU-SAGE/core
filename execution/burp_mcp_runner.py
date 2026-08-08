@@ -394,8 +394,11 @@ class BurpMCPRunner:
         except ValueError as exc:
             return {"observations": [], "stdout": "", "stderr": str(exc), "exit_code": 403, "runner": "burp_mcp"}
         allowlist = step.get("scope_allowlist", [])
-        if not self.scope_guard.allow(url, list(allowlist) if isinstance(allowlist, list) else [str(allowlist)]):
-            decision = self.scope_guard.evaluate(url, list(allowlist) if isinstance(allowlist, list) else [str(allowlist)])
+        normalized_allowlist = list(allowlist) if isinstance(allowlist, list) else [str(allowlist)]
+        # Burp owns the outbound socket, so perform the same resolved-IP and DNS-pinning
+        # decision as builtin HTTP paths before handing it a hostname.
+        decision = self.scope_guard.evaluate(url, normalized_allowlist)
+        if not decision.allowed:
             return {
                 "observations": [],
                 "stdout": "",
