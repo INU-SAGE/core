@@ -400,8 +400,13 @@ class PlanExecutor:
                             "network_egress_enforcement": str(result.get("network_egress_enforcement", "") or ""),
                         }
                     state.run_logs.append(run_log)
-                    self.kg.apply_observations(observations)
                     evidence_item = self.evidence.add(step, result, observations)
+                    if hasattr(self.kg, "apply_evidence"):
+                        self.kg.apply_evidence(evidence_item)
+                    else:
+                        self.kg.apply_observations(observations)
+                    run_log["evidence_id"] = evidence_item["evidence_id"]
+                    run_log["evidence_refs"] = list(step.get("evidence_refs", []) or [])
                     claims = self._build_claims(step, evidence_item["evidence_id"], observations)
                     self.evidence.add_claims(claims)
                     if tool_name:
@@ -425,6 +430,15 @@ class PlanExecutor:
                             force=cfg.force,
                             kg=self.kg,
                         )
+                    for next_step in next_steps:
+                        next_step.setdefault("evidence_refs", [evidence_item["evidence_id"]])
+                        next_step.setdefault(
+                            "hypothesis",
+                            str(next_step.get("planner_rationale", "") or f"follow-up after {tool_name}"),
+                        )
+                        next_step.setdefault("hypothesis_confidence", 0.5)
+                        next_step.setdefault("preconditions", [])
+                        next_step.setdefault("expected_observations", [])
                     next_steps = self.scheduler.schedule(next_steps, profile=self.profile)
                     planner_ms = (time.perf_counter() - planner_started) * 1000.0
                     run_log["planner_ms"] = round(planner_ms, 3)

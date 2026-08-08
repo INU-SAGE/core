@@ -213,8 +213,7 @@ class MCPAuditRunner:
             for obs in observations:
                 obs.setdefault("source_tool", step.get("tool"))
 
-            run_logs.append(
-                {
+            run_log = {
                     "tool": step.get("tool"),
                     "target": step.get("target"),
                     "params": step.get("params", {}),
@@ -229,10 +228,12 @@ class MCPAuditRunner:
                     "planner_rationale": step.get("planner_rationale", ""),
                     "planner_review_rationale": step.get("planner_review_rationale", ""),
                 }
-            )
+            run_logs.append(run_log)
 
-            self.kg.apply_observations(observations)
             evidence_item = self.evidence.add(step, result, observations)
+            self.kg.apply_evidence(evidence_item)
+            run_log["evidence_id"] = evidence_item["evidence_id"]
+            run_log["evidence_refs"] = list(step.get("evidence_refs", []) or [])
             self.evidence.add_claims(self._build_claims(step, evidence_item["evidence_id"], observations))
             completed_signatures.add(signature)
             completed_tools.add(str(step.get("tool", "")))
@@ -248,12 +249,21 @@ class MCPAuditRunner:
                 scan_mode="deep",
                 instruction=instruction or "mcp audit",
                 force=False,
+                kg=self.kg,
             )
 
             # Dedicated MCP audit mode keeps only MCP probe follow-ups.
             for next_step in next_steps:
                 if str(next_step.get("tool", "")) != "mcp_probe":
                     continue
+                next_step.setdefault("evidence_refs", [evidence_item["evidence_id"]])
+                next_step.setdefault(
+                    "hypothesis",
+                    str(next_step.get("planner_rationale", "") or "MCP capability follow-up"),
+                )
+                next_step.setdefault("hypothesis_confidence", 0.5)
+                next_step.setdefault("preconditions", [])
+                next_step.setdefault("expected_observations", [])
                 next_signature = self._step_signature(next_step)
                 if next_signature in completed_signatures or next_signature in pending_signatures:
                     continue

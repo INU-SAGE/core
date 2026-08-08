@@ -21,6 +21,9 @@ class BugCandidate:
     missing: list[str] = field(default_factory=list)
     state: str = "discovered"
     source: str = "evidence"
+    support_count: int = 1
+    source_tools: list[str] = field(default_factory=list)
+    signal_types: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -96,6 +99,7 @@ class CandidateQueue:
     @classmethod
     def from_evidence(cls, target: str, evidence: EvidenceStore, limit: int | None = None) -> "CandidateQueue":
         by_key: dict[tuple[str, str, str | None], BugCandidate] = {}
+        aggregate_meta: dict[tuple[str, str, str | None], dict[str, Any]] = {}
         for item in evidence.to_list():
             step = item.get("step", {}) or {}
             tool = str(step.get("tool", "") or "")
@@ -175,11 +179,41 @@ class CandidateQueue:
                             if tool in {"repo_index", "symbol_search"}
                             else (["impact confirmation"] if obs_type == "diff_finding" and str(obs.get("status", "")) != "confirmed" else [])
                         ),
+                        support_count=1,
+                        source_tools=[tool] if tool else [],
+                        signal_types=[obs_type] if obs_type else [],
                     )
+                    aggregate_meta[key] = {
+                        "peak_score": score,
+                        "evidence_ids": {evidence_id},
+                        "tools": {tool} if tool else set(),
+                        "signal_types": {obs_type} if obs_type else set(),
+                    }
                     continue
-                existing.score = max(existing.score, score)
+                meta = aggregate_meta[key]
+                meta["peak_score"] = max(float(meta["peak_score"]), score)
                 if evidence_id not in existing.evidence_ids:
                     existing.evidence_ids.append(evidence_id)
+                    meta["evidence_ids"].add(evidence_id)
+                if tool:
+                    meta["tools"].add(tool)
+                if obs_type:
+                    meta["signal_types"].add(obs_type)
+
+                support_count = len(meta["evidence_ids"])
+                corroboration_bonus = min(0.16, 0.04 * max(0, support_count - 1))
+                tool_diversity_bonus = min(0.08, 0.03 * max(0, len(meta["tools"]) - 1))
+                signal_diversity_bonus = min(0.06, 0.02 * max(0, len(meta["signal_types"]) - 1))
+                existing.score = min(
+                    1.0,
+                    float(meta["peak_score"])
+                    + corroboration_bonus
+                    + tool_diversity_bonus
+                    + signal_diversity_bonus,
+                )
+                existing.support_count = support_count
+                existing.source_tools = sorted(meta["tools"])
+                existing.signal_types = sorted(meta["signal_types"])
 
         ordered = sorted(by_key.values(), key=lambda item: item.score, reverse=True)
         if limit is not None and limit >= 0:

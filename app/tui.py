@@ -841,8 +841,8 @@ def _write_local_file_artifacts(target: str) -> dict[str, str]:
     observations = result.get("observations", [])
     for obs in observations:
         obs.setdefault("source_tool", "browser_visit")
-    kg.apply_observations(observations)
     evidence_item = evidence.add(step, result, observations)
+    kg.apply_evidence(evidence_item)
     claims = SAGECoreOrchestrator._build_claims(step, evidence_item["evidence_id"], observations)
     evidence.add_claims(claims)
     candidate_queue = CandidateQueue.from_evidence(target=target, evidence=evidence)
@@ -1062,11 +1062,8 @@ def _run_scan(
         )
         for item in context_orchestrator.evidence.to_list():
             orchestrator.evidence.items.append(item)
-            orchestrator.kg.apply_observations(item.get("observations", []) or [])
+            orchestrator.kg.apply_evidence(item)
         orchestrator.evidence.claims.extend(context_orchestrator.evidence.claims_list())
-        for edge in context_orchestrator.kg.edges:
-            if edge not in orchestrator.kg.edges:
-                orchestrator.kg.edges.append(edge)
     context_hypothesis = ""
     if target_kind == "web" and context_root:
         context_hypothesis = _context_hypothesis_instruction(orchestrator.kg, orchestrator.evidence)
