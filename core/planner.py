@@ -8,13 +8,11 @@ import re
 import shlex
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
-from urllib.parse import urljoin
 
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
 from sage.llm.prompt_safety import UNTRUSTED_DATA_SYSTEM_RULES, dumps_safe_json
 from sage.core.budget import LLMCallBudget
-from sage.core import oob_payloads
 from sage.core import graphql_ingest
 from sage.core import api_schema
 from sage.core.authz_policy import authz_target_eligible
@@ -28,15 +26,13 @@ def _mass_assignment_registration_bodies() -> list[dict]:
         {"username": "placeholder", "email": "placeholder@test.local", "password": "Passw0rd!123"},
         {"username": "placeholder", "password": "Passw0rd!123"},
     ]
-from sage.core import nosqli_scorer
-from sage.core import probe_scorer
-from sage.core import ssti_scorer
 from sage.core import planner_commands
 from sage.core import planner_text
 from sage.core import planner_normalize
 from sage.core import planner_payloads
 from sage.core import planner_steps
-from sage.core.deterministic import validation_requests_for_endpoint
+from sage.core import planner_probe_steps
+from sage.core.planner_followups import WebFollowupBuilder
 from sage.core import wargame
 from sage.core import xss_chain
 from sage.registry.loader import load_tools_manifest
@@ -1098,6 +1094,549 @@ class AdaptivePlannerSelfCorrection:
             return llm_repo_steps
         return next_steps
 
+    def _successful_web_followups(
+        self,
+        *,
+        step: dict,
+        result: dict,
+        instruction: str,
+        active_validation: bool,
+        passive_only: bool,
+        current_step_url: str,
+        observation_values: set[str],
+        followups: WebFollowupBuilder,
+        llm_suggested: list[dict],
+        deterministic: dict[str, list[dict]],
+    ) -> list[dict]:
+        tool = followups.tool
+        exit_code = followups.exit_code
+        host = followups.host
+        web_target = followups.web_target
+        profile = followups.profile
+        scan_mode = followups.scan_mode
+        tags = followups.tags
+        observations = followups.observations
+        obs_types = followups.observation_types
+        obs_values = observation_values
+        completed = followups.completed
+        pending = followups.pending
+        http_budget_limit = followups.http_budget_limit
+        _same_origin = followups.same_origin
+        _quick_focus = followups.quick_focus
+        _endpoint_followups = followups.endpoint_followups
+        _endpoint_validation_followups = followups.endpoint_validation_followups
+        _source_directed_webdav_followups = followups.source_directed_webdav_followups
+        _privileged_document_followups = followups.privileged_document_followups
+        _step_signature = planner_steps.step_signature
+        _merge_steps = planner_steps.merge_steps
+        _push = followups.push
+        _heuristic_budget_remaining = planner_steps.heuristic_budget_remaining
+        _push_http = followups.push_http
+        _push_mcp = followups.push_mcp
+        _push_burp = followups.push_burp
+        _extract_mcp_call_candidates = followups.extract_mcp_call_candidates
+        _push_form = followups.push_form
+        _push_browser = followups.push_browser
+        diff_probe_steps = deterministic["differential"]
+        oob_probe_steps = deterministic["oob"]
+        misconfig_probe_steps = deterministic["misconfig"]
+        ssti_probe_steps = deterministic["ssti"]
+        nosqli_probe_steps = deterministic["nosqli"]
+        authz_probe_steps = deterministic["authz"]
+        dom_xss_probe_steps = deterministic["dom_xss"]
+        xss_exfil_steps = deterministic["xss_exfil"]
+
+        next_steps: list[dict] = []
+
+        if tool == "subfinder":
+            _push(next_steps, "naabu", host)
+            _push(next_steps, "httpx", web_target)
+        elif tool == "naabu":
+            if "port" in obs_types:
+                _push(next_steps, "httpx", web_target)
+            if any("443" in str(item.get("value", "")) for item in observations):
+                _push(next_steps, "testssl", host)
+        elif tool == "httpx":
+            if "service" in obs_types or "endpoint" in obs_types:
+                _push(next_steps, "whatweb", web_target)
+                _push(next_steps, "katana", web_target)
+                _push(next_steps, "http_request", web_target, {"method": "GET", "path": "/"})
+            if scan_mode in {"balanced", "deep"} and ("api" in tags):
+                _push(next_steps, "inql", web_target)
+                _push(next_steps, "clairvoyance", web_target)
+            if "mcp" in tags:
+                _push_mcp(next_steps, web_target, "initialize")
+        elif tool == "http_request":
+            endpoints = planner_text.extract_endpoints(observations)
+            forms = []
+            for item in observations:
+                if str(item.get("type", "")) != "form":
+                    continue
+                parsed_form = planner_text.safe_json_structure(item.get("value", ""))
+                if isinstance(parsed_form, dict):
+                    forms.append(parsed_form)
+            _source_directed_webdav_followups(next_steps)
+            _privileged_document_followups(next_steps)
+            _endpoint_followups(next_steps, endpoints, limit=1)
+            _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
+            # GET discovered API collection endpoints (/api//rest/ without a query) so their
+            # JSON record schema becomes POST-body injection points (see core.api_schema).
+            api_endpoints = [
+                endpoint for endpoint in endpoints
+                if _same_origin(endpoint)
+                and "?" not in endpoint
+                and re.search(r"/(?:api|rest)/", urlparse(endpoint).path)
+            ]
+            api_get_limit = {"quick": 4, "balanced": 10, "deep": 20}.get(scan_mode, 10)
+            for endpoint in api_endpoints[:api_get_limit]:
+                _push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
+                if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                    break
+            request_params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+            burp_worthy = bool(obs_types & {"reflection", "vuln", "api_finding", "auth_signal"})
+            if burp_worthy:
+                _push_burp(next_steps, current_step_url or web_target, request_params)
+            if active_validation:
+                for endpoint in endpoints[:5]:
+                    if not _same_origin(endpoint) or not _quick_focus(endpoint):
+                        continue
+                    for rationale, payload in planner_payloads.query_payload_variants(endpoint, tags=tags, instruction=instruction)[:2]:
+                        _push_http(
+                            next_steps,
+                            endpoint,
+                            {
+                                "method": "GET",
+                                "url": endpoint,
+                                "params": payload,
+                            },
+                        )
+                        if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                            break
+            if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
+                _push(next_steps, "katana", web_target)
+                if any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
+                    _push(next_steps, "ffuf", web_target)
+            if self._should_schedule_browser(observations, scan_mode, tags) and (
+                "form" in obs_types
+                or "auth_surface" in obs_types
+                or any("graphql" in endpoint.lower() for endpoint in endpoints[:2])
+            ):
+                _push_browser(next_steps, current_step_url or web_target, {"url": current_step_url or web_target})
+            if "parameter" in obs_types and "xss" in tags:
+                _push(next_steps, "dalfox", web_target)
+            if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
+                _push(next_steps, "sqlmap", web_target)
+            if "api_finding" in obs_types:
+                graphql_targets = [endpoint for endpoint in endpoints if "graphql" in endpoint.lower()]
+                for endpoint in graphql_targets[:2]:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "POST",
+                            "url": endpoint,
+                            "headers": {"Content-Type": "application/json"},
+                            "json": {"query": graphql_ingest.INTROSPECTION_QUERY},
+                        },
+                    )
+                _push(next_steps, "inql", web_target)
+                _push(next_steps, "clairvoyance", web_target)
+            # A parsed introspection result yields one exercisable request per root
+            # operation; call each so its response is scored (authz/info-disclosure/errors).
+            if "graphql_operation" in obs_types:
+                op_limit = 12 if scan_mode in {"balanced", "deep"} else 5
+                for op in graphql_ingest.operation_requests(observations)[:op_limit]:
+                    if not _same_origin(op["endpoint"]):
+                        continue
+                    _push_http(
+                        next_steps,
+                        op["endpoint"],
+                        {
+                            "method": "POST",
+                            "url": op["endpoint"],
+                            "headers": {"Content-Type": "application/json"},
+                            "json": op["request"],
+                        },
+                    )
+                    # Argument-level injection: mutate each scalar variable through the
+                    # differential oracle (SQLi/boolean/traversal), keeping the query intact.
+                    if active_validation and profile in {"normal", "exploit"}:
+                        variables = op["request"].get("variables", {}) if isinstance(op["request"], dict) else {}
+                        for arg_name in list(variables)[:3]:
+                            gql_step = planner_steps.render_step(
+                                "differential_probe",
+                                op["endpoint"],
+                                {
+                                    "method": "POST",
+                                    "url": op["endpoint"],
+                                    "location": "json",
+                                    "param": arg_name,
+                                    "param_path": ["variables", arg_name],
+                                    "json_template": op["request"],
+                                    "baseline_value": str(variables[arg_name]),
+                                    "headers": {"Content-Type": "application/json"},
+                                    "adaptive_sql": True,
+                                    "marker": planner_payloads.DIFF_MARKER,
+                                },
+                            )
+                            gql_step["planner_source"] = "heuristic"
+                            gql_step["planner_rationale"] = f"GraphQL variable injection on '{arg_name}'"
+                            gql_signature = _step_signature(gql_step)
+                            if gql_signature in completed or gql_signature in pending:
+                                continue
+                            next_steps.append(gql_step)
+                            pending.add(gql_signature)
+                    if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                        break
+            # API request-body injection: each field of a discovered JSON collection is
+            # mutated through the differential oracle inside a full sample body (SQLi/NoSQLi).
+            if "api_form" in obs_types and active_validation and profile in {"normal", "exploit"}:
+                for target in api_schema.api_form_targets(observations)[:4]:
+                    if not _same_origin(target["endpoint"]):
+                        continue
+                    sample = target.get("sample", {}) if isinstance(target.get("sample"), dict) else {}
+                    # Business logic: does the create/update body accept privileged fields?
+                    ma_step = planner_steps.render_step(
+                        "mass_assignment_probe",
+                        target["endpoint"],
+                        {
+                            "method": str(target.get("method", "POST")).upper(),
+                            "url": target["endpoint"],
+                            "json_template": sample,
+                        },
+                    )
+                    ma_step["planner_source"] = "heuristic"
+                    ma_step["planner_rationale"] = "mass-assignment: inject privileged fields into create body"
+                    ma_signature = _step_signature(ma_step)
+                    if ma_signature not in completed and ma_signature not in pending:
+                        next_steps.append(ma_step)
+                        pending.add(ma_signature)
+                    for field_name in list(sample)[:4]:
+                        api_step = planner_steps.render_step(
+                            "differential_probe",
+                            target["endpoint"],
+                            {
+                                "method": str(target.get("method", "POST")).upper(),
+                                "url": target["endpoint"],
+                                "location": "json",
+                                "param": field_name,
+                                "param_path": [field_name],
+                                "json_template": sample,
+                                "baseline_value": str(sample[field_name]),
+                                "headers": {"Content-Type": "application/json"},
+                                "adaptive_sql": True,
+                                "marker": planner_payloads.DIFF_MARKER,
+                            },
+                        )
+                        api_step["planner_source"] = "heuristic"
+                        api_step["planner_rationale"] = f"API body injection on '{field_name}'"
+                        api_signature = _step_signature(api_step)
+                        if api_signature in completed or api_signature in pending:
+                            continue
+                        next_steps.append(api_step)
+                        pending.add(api_signature)
+                        if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                            break
+            # Business logic: self-register a throwaway account at user-creation endpoints and
+            # test mass assignment (does the create accept a client-controlled role/privilege?).
+            reg_re = re.compile(r"/(?:users?|register|signup|sign-up|registration|accounts?|join)(?:/|$)", re.IGNORECASE)
+            discovered_reg = [
+                endpoint for endpoint in endpoints
+                if _same_origin(endpoint) and "?" not in endpoint and reg_re.search(urlparse(endpoint).path)
+            ]
+            # Only when the app shows a user/registration surface (avoids probing create paths
+            # on every unrelated target). The exact create endpoint is often not extractable
+            # (POST /api/Users in a SPA), so supplement discovery with common registration API
+            # paths — the probe self-registers and skips anything that is not a working create.
+            if active_validation and profile in {"normal", "exploit"} and discovered_reg:
+                origin = f"{urlparse(web_target).scheme}://{urlparse(web_target).netloc}"
+                guessed_reg = [origin + path for path in (
+                    "/api/Users", "/api/users", "/users", "/register", "/signup", "/api/register",
+                )]
+
+                def _reg_priority(endpoint: str) -> int:
+                    # Prime create collections/actions first; bases like /rest/user last so the
+                    # real create endpoint fits in a small, budget-friendly probe set.
+                    segment = urlparse(endpoint).path.lower().rstrip("/").rsplit("/", 1)[-1]
+                    if segment in ("register", "signup", "users", "accounts"):
+                        return 0
+                    if segment in ("user", "account", "join", "registration", "sign-up"):
+                        return 1
+                    return 2
+
+                reg_endpoints = sorted(dict.fromkeys(discovered_reg + guessed_reg), key=_reg_priority)
+                for endpoint in reg_endpoints[:4]:
+                    reg_step = planner_steps.render_step(
+                        "mass_assignment_probe",
+                        endpoint,
+                        {
+                            "method": "POST",
+                            "url": endpoint,
+                            "candidate_bodies": _mass_assignment_registration_bodies(),
+                        },
+                    )
+                    reg_step["planner_source"] = "heuristic"
+                    reg_step["planner_rationale"] = "self-register at create endpoint and test mass assignment"
+                    reg_signature = _step_signature(reg_step)
+                    if reg_signature not in completed and reg_signature not in pending:
+                        next_steps.append(reg_step)
+                        pending.add(reg_signature)
+            if "auth_surface" in obs_types:
+                auth_targets = [endpoint for endpoint in endpoints if any(token in endpoint.lower() for token in ("login", "signin", "auth"))]
+                for endpoint in auth_targets[:2]:
+                    _push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
+            if "wargame" in tags and (
+                "valid_credentials_found" in obs_values
+                or any(value.startswith("login_success:") for value in obs_values)
+            ):
+                for path in self._wargame_probe_paths()[:3]:
+                    _push_http(next_steps, web_target, {"method": "GET", "path": path, "params": {"_sage_auth_probe": "1"}})
+            for form in forms[:3]:
+                fields = [str(field) for field in form.get("fields", []) if isinstance(field, str)]
+                action = str(form.get("action", "") or web_target)
+                method = str(form.get("method", "GET")).upper()
+                if active_validation:
+                    for rationale, payload in planner_payloads.form_payload_variants(form, tags=tags, instruction=instruction)[:3]:
+                        _push_form(
+                            next_steps,
+                            action,
+                            {
+                                "source_url": str(form.get("source_url", web_target)),
+                                "action": action,
+                                "method": method,
+                                "fields": payload,
+                            },
+                        )
+                        if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
+                            break
+                low_fields = [field.lower() for field in fields]
+                if any(name in low_fields for name in ("q", "query", "search", "id")):
+                    submit_fields: dict[str, str] = {}
+                    for field in fields:
+                        lowered = field.lower()
+                        if lowered in {"q", "query", "search"}:
+                            submit_fields[field] = "<sage-test>"
+                        elif lowered == "id":
+                            submit_fields[field] = "1"
+                    if submit_fields:
+                        _push_form(
+                            next_steps,
+                            action,
+                            {
+                                "source_url": str(form.get("source_url", web_target)),
+                                "action": action,
+                                "method": method,
+                                "fields": submit_fields,
+                            },
+                        )
+            if "reflection" in obs_types and "xss" in tags:
+                reflected = next((str(item.get("value", "")) for item in observations if str(item.get("type", "")) == "reflection"), "")
+                if reflected:
+                    _push_http(
+                        next_steps,
+                        web_target,
+                        {"method": "GET", "path": "/", "params": {"q": reflected}},
+                    )
+        elif tool == "mcp_probe":
+            capability_values = {
+                str(item.get("value", ""))
+                for item in observations
+                if str(item.get("type", "")) == "capability"
+            }
+            exposure_values = {
+                str(item.get("value", ""))
+                for item in observations
+                if str(item.get("type", "")) == "exposure"
+            }
+            if "mcp_tools" in capability_values:
+                _push_mcp(next_steps, web_target, "tools/list")
+            if "mcp_resources" in capability_values:
+                _push_mcp(next_steps, web_target, "resources/list")
+            if "mcp_prompts" in capability_values:
+                _push_mcp(next_steps, web_target, "prompts/list")
+            for candidate in _extract_mcp_call_candidates()[:3]:
+                tool_name = str(candidate.get("name", "")).strip()
+                arguments = candidate.get("arguments", {})
+                if tool_name and isinstance(arguments, dict):
+                    _push_mcp(
+                        next_steps,
+                        web_target,
+                        "tools/call",
+                        {"name": tool_name, "arguments": arguments},
+                    )
+            if any(value.startswith("dangerous_tool:") for value in exposure_values):
+                _push(next_steps, "whatweb", web_target)
+                _push(next_steps, "http_request", web_target, {"method": "GET", "path": "/"})
+            if "exposure" in obs_types and scan_mode in {"balanced", "deep"}:
+                _push(next_steps, "katana", web_target)
+        elif tool == "form_submit":
+            if "wargame" in tags and (
+                "valid_credentials_found" in obs_values
+                or any(value.startswith("login_success:") for value in obs_values)
+            ):
+                for path in self._wargame_probe_paths()[:3]:
+                    _push_http(next_steps, web_target, {"method": "GET", "path": path, "params": {"_sage_auth_probe": "1"}})
+            if "reflection" in obs_types and "xss" in tags:
+                _push(next_steps, "dalfox", web_target)
+            if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
+                _push(next_steps, "sqlmap", web_target)
+        elif tool == "browser_visit":
+            endpoints = planner_text.extract_endpoints(observations)
+            browser_templates = planner_text.browser_request_templates(observations)
+            if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
+                _push(next_steps, "katana", web_target)
+            _endpoint_followups(next_steps, endpoints, limit=1 if scan_mode == "quick" else 2)
+            template_limit = {"quick": 4, "balanced": 8, "deep": 16}.get(scan_mode, 8)
+            probe_limit = {"quick": 2, "balanced": 5, "deep": 10}.get(scan_mode, 5)
+            probed = 0
+            for metadata in browser_templates[:template_limit]:
+                template_id = str(metadata["template_id"])
+                method = str(metadata["method"])
+                replayable = bool(metadata.get("replayable", False))
+                active_safe = bool(metadata.get("active_safe", False))
+                if replayable:
+                    replay_step = planner_steps.render_step(
+                        "http_request",
+                        web_target,
+                        {"template_id": template_id, "method": method},
+                    )
+                    replay_step["planner_source"] = "browser_traffic"
+                    replay_step["planner_rationale"] = (
+                        "replay same-origin browser request in captured dependency order"
+                    )
+                    replay_signature = _step_signature(replay_step)
+                    if replay_signature not in completed and replay_signature not in pending:
+                        next_steps.append(replay_step)
+                        pending.add(replay_signature)
+
+                if (
+                    not passive_only
+                    and profile in {"normal", "exploit"}
+                    and os.environ.get("SAGE_AUTHZ_ENABLED", "").strip() == "1"
+                    and bool(metadata.get("expected_private", False))
+                    and (replayable or active_safe)
+                ):
+                    id_fields = [str(value) for value in metadata.get("id_fields", []) or []]
+                    authz_params: dict[str, Any] = {
+                        "template_id": template_id,
+                        "method": method,
+                        "expected_private": True,
+                        "max_identities": 2,
+                    }
+                    if id_fields:
+                        authz_params["param"] = id_fields[0]
+                    authz_step = planner_steps.render_step("authz_probe", web_target, authz_params)
+                    authz_step["planner_source"] = "browser_traffic"
+                    authz_step["planner_rationale"] = (
+                        "replay captured private request as primary, other identities, and anonymous"
+                    )
+                    authz_signature = _step_signature(authz_step)
+                    if authz_signature not in completed and authz_signature not in pending:
+                        next_steps.append(authz_step)
+                        pending.add(authz_signature)
+
+                if (
+                    passive_only
+                    or profile not in {"normal", "exploit"}
+                    or not active_safe
+                ):
+                    continue
+                for point in metadata.get("injection_points", []) or []:
+                    if probed >= probe_limit or not isinstance(point, dict):
+                        break
+                    name = str(point.get("name", "") or "")
+                    location = str(point.get("location", "") or "")
+                    path = list(point.get("path", []) or [name])
+                    if not name or location not in {"query", "data", "json", "path"}:
+                        continue
+                    diff_step = planner_steps.render_step(
+                        "differential_probe",
+                        web_target,
+                        {
+                            "template_id": template_id,
+                            "method": method,
+                            "param": name,
+                            "param_path": path,
+                            "location": location,
+                            "payloads": [],
+                            "adaptive_sql": True,
+                            "marker": planner_payloads.DIFF_MARKER,
+                        },
+                    )
+                    diff_step["planner_source"] = "browser_traffic"
+                    diff_step["planner_rationale"] = (
+                        f"bounded differential probe of captured {location} field {name!r}"
+                    )
+                    diff_signature = _step_signature(diff_step)
+                    if diff_signature in completed or diff_signature in pending:
+                        continue
+                    next_steps.append(diff_step)
+                    pending.add(diff_signature)
+                    probed += 1
+            if "form" in obs_types:
+                _push_form(
+                    next_steps,
+                    current_step_url or web_target,
+                    {
+                        "source_url": current_step_url or web_target,
+                        "form_index": 0,
+                        "fields": {"q": "<sage-browser>"},
+                    },
+                )
+        elif tool == "whatweb":
+            _push(next_steps, "katana", web_target)
+            if "service" in obs_types:
+                _push(next_steps, "ffuf", web_target)
+        elif tool == "katana":
+            endpoints = planner_text.extract_endpoints(observations)
+            if "endpoint" in obs_types:
+                _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
+                if scan_mode in {"balanced", "deep"} and any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
+                    _push(next_steps, "ffuf", web_target)
+                _push(next_steps, "linkfinder", web_target)
+        elif tool == "linkfinder":
+            endpoints = planner_text.extract_endpoints(observations)
+            if "endpoint" in obs_types:
+                _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
+                if scan_mode != "quick" or "xss" in tags:
+                    _push(next_steps, "dalfox", web_target)
+                if scan_mode == "deep":
+                    _push(next_steps, "tplmap", web_target)
+        elif tool == "ffuf":
+            endpoints = planner_text.extract_endpoints(observations)
+            if "endpoint" in obs_types:
+                _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
+                if scan_mode != "quick" or "xss" in tags:
+                    _push(next_steps, "dalfox", web_target)
+                if scan_mode == "deep":
+                    _push(next_steps, "tplmap", web_target)
+        elif tool == "dalfox":
+            if any(str(item.get("value", "")).lower() == "xss" for item in observations):
+                _push(next_steps, "xsstrike", web_target)
+            if "sqli" in tags and profile in {"normal", "exploit"} and scan_mode != "quick":
+                _push(next_steps, "sqlmap", web_target)
+        elif tool == "tplmap":
+            if profile in {"normal", "exploit"}:
+                _push(next_steps, "sqlmap", web_target)
+
+        if tool in {"httpx", "whatweb", "katana", "ffuf"}:
+            _push(next_steps, "testssl", host)
+        deterministic_probes = (
+            diff_probe_steps
+            + oob_probe_steps
+            + misconfig_probe_steps
+            + ssti_probe_steps
+            + nosqli_probe_steps
+            + authz_probe_steps
+            + dom_xss_probe_steps
+            + xss_exfil_steps
+        )
+        merge_limit = 8 + len(deterministic_probes)
+        if llm_suggested:
+            return _merge_steps(llm_suggested, deterministic_probes, limit=merge_limit)
+        return _merge_steps(next_steps, deterministic_probes, limit=merge_limit)
+
+
     def self_correct(
         self,
         step: dict,
@@ -1157,398 +1696,42 @@ class AdaptivePlannerSelfCorrection:
             if item_type and item_value:
                 kg_values_by_type.setdefault(item_type, []).append(item_value)
 
-        def _same_origin(value: str) -> bool:
-            endpoint_host, _, _ = planner_text.normalize_targets(value)
-            return endpoint_host == host
+        followups = WebFollowupBuilder(
+            tool=tool,
+            exit_code=exit_code,
+            host=host,
+            web_target=web_target,
+            profile=profile,
+            scan_mode=scan_mode,
+            focus_path=focus_path,
+            tags=tags,
+            observations=observations,
+            observation_types=obs_types,
+            completed=completed,
+            pending=pending,
+            http_budget_limit=http_budget_limit,
+            kg_values_by_type=kg_values_by_type,
+            endpoint_priority=self._endpoint_priority,
+            burp_enabled=self.burp_enabled,
+        )
+        _same_origin = followups.same_origin
+        _quick_focus = followups.quick_focus
+        _interesting_rank = followups.interesting_rank
 
-        def _quick_focus(value: str) -> bool:
-            if scan_mode != "quick" or focus_path == "/":
-                return True
-            candidate_path = urlparse(value).path.rstrip("/") or "/"
-            return candidate_path == focus_path or candidate_path.startswith(focus_path + "/")
-
-        def _interesting_rank(endpoint: str) -> tuple[int, str]:
-            priority, _, raw = self._endpoint_priority(endpoint)
-            return (priority, raw)
-
-        def _endpoint_followups(next_steps: list[dict], endpoints: list[str], limit: int = 2) -> None:
-            same_origin = [
-                endpoint for endpoint in endpoints
-                if endpoint and _same_origin(endpoint) and _quick_focus(endpoint)
-            ]
-            deduped: list[str] = []
-            seen: set[str] = set()
-            for endpoint in sorted(same_origin, key=_interesting_rank):
-                canonical = planner_text.canonical_endpoint(endpoint)
-                if canonical in seen:
-                    continue
-                seen.add(canonical)
-                lowered = endpoint.lower()
-                if lowered.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".css")):
-                    continue
-                deduped.append(endpoint)
-            for endpoint in deduped[:limit]:
-                _push_http(
-                    next_steps,
-                    endpoint,
-                    {"method": "GET", "url": endpoint},
-                )
-
-        def _endpoint_validation_followups(next_steps: list[dict], endpoints: list[str], forms: list[dict[str, Any]], limit: int = 2) -> None:
-            scheduled = 0
-            for endpoint in sorted(endpoints, key=_interesting_rank):
-                if scheduled >= limit:
-                    break
-                if not _same_origin(endpoint) or not _quick_focus(endpoint):
-                    continue
-                lowered = endpoint.lower()
-                if "graphql" in lowered:
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "POST",
-                            "url": endpoint,
-                            "headers": {"Content-Type": "application/json"},
-                            "json": {"query": "{ __schema { queryType { name } } }"},
-                        },
-                    )
-                    scheduled += 1
-                    continue
-                if any(token in lowered for token in ("login", "signin")) and "next=" not in lowered:
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "GET",
-                            "url": endpoint,
-                            "params": {"next": "https://example.com/sage-open-redirect"},
-                        },
-                    )
-                    scheduled += 1
-                    continue
-                if "sqli" in lowered:
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "GET",
-                            "url": endpoint,
-                            "params": {"q": "' OR '1'='1", "id": "1'"},
-                        },
-                    )
-                    scheduled += 1
-                    continue
-                if "ssti" in lowered:
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "GET",
-                            "url": endpoint,
-                            "params": {"name": "{{7*7}}", "q": "{{7*7}}"},
-                        },
-                    )
-                    scheduled += 1
-                    continue
-                if "lfi" in lowered:
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "GET",
-                            "url": endpoint,
-                            "params": {"file": "../../../../etc/passwd"},
-                        },
-                    )
-                    scheduled += 1
-                    continue
-                if "ssrf" in lowered:
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "GET",
-                            "url": endpoint,
-                            "params": {"url": "http://127.0.0.1:80"},
-                        },
-                    )
-                    scheduled += 1
-                    continue
-                if any(token in lowered for token in ("command", "cmd")):
-                    matched_form = next(
-                        (
-                            form for form in forms
-                            if planner_text.canonical_endpoint(str(form.get("action", ""))) == planner_text.canonical_endpoint(endpoint)
-                            and "host" in [str(field).lower() for field in form.get("fields", []) if isinstance(field, str)]
-                        ),
-                        None,
-                    )
-                    if matched_form is not None:
-                        _push_form(
-                            next_steps,
-                            endpoint,
-                            {
-                                "source_url": str(matched_form.get("source_url", endpoint)),
-                                "action": endpoint,
-                                "method": str(matched_form.get("method", "POST")).upper(),
-                                "fields": {"host": "127.0.0.1"},
-                            },
-                        )
-                        scheduled += 1
-                    continue
-                if "api/docs" in lowered and ("wargame" in tags or profile == "exploit"):
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "GET",
-                            "url": endpoint,
-                            "headers": {"X-User": "admin"},
-                        },
-                    )
-                    scheduled += 1
-                    continue
-                for request_payload in validation_requests_for_endpoint(endpoint, web_target, profile=profile):
-                    if scheduled >= limit:
-                        break
-                    _push_http(next_steps, endpoint, request_payload)
-                    scheduled += 1
-
-        def _source_directed_webdav_followups(next_steps: list[dict]) -> None:
-            wargame.source_directed_webdav_followups(
-                next_steps=next_steps,
-                push_http=_push_http,
-                web_target=web_target,
-                tags=tags,
-                profile=profile,
-                kg_values_by_type=kg_values_by_type,
-            )
-
-        def _privileged_document_followups(next_steps: list[dict]) -> None:
-            wargame.privileged_document_followups(
-                next_steps=next_steps,
-                push_http=_push_http,
-                observations=observations,
-                web_target=web_target,
-                tags=tags,
-                profile=profile,
-            )
-
-        def _step_signature(step_item: dict) -> str:
-            tool_name = str(step_item.get("tool", ""))
-            target_name = str(step_item.get("target", ""))
-            params_value = step_item.get("params", {})
-            if tool_name == "http_request" and isinstance(params_value, dict):
-                method = str(params_value.get("method", "GET")).upper()
-                url = str(params_value.get("url", "") or "").strip()
-                path = str(params_value.get("path", "") or "").strip()
-                if not url and path:
-                    if path.startswith(("http://", "https://")):
-                        url = path
-                    else:
-                        url = urljoin(target_name.rstrip("/") + "/", path.lstrip("/"))
-                if url:
-                    parsed = urlparse(url)
-                    canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
-                    signature_payload = {
-                        "method": method,
-                        "url": canonical_url,
-                        "headers": params_value.get("headers", {}),
-                        "params": params_value.get("params", {}),
-                        "data": params_value.get("data", {}),
-                        "json": params_value.get("json", {}),
-                    }
-                    try:
-                        params_text = json.dumps(signature_payload, sort_keys=True, ensure_ascii=True)
-                    except TypeError:
-                        params_text = str(signature_payload)
-                    return f"{tool_name}|{params_text}"
-            if tool_name == "browser_visit" and isinstance(params_value, dict):
-                url = str(params_value.get("url", "") or "").strip()
-                path = str(params_value.get("path", "") or "").strip()
-                if not url and path:
-                    url = urljoin(target_name.rstrip("/") + "/", path.lstrip("/"))
-                if url:
-                    parsed = urlparse(url)
-                    canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
-                    return f"{tool_name}|{canonical_url}"
-            if tool_name in {"differential_probe", "oob_probe", "misconfig_probe", "ssti_probe", "nosqli_probe", "authz_probe"} and isinstance(params_value, dict):
-                url = str(params_value.get("url", "") or target_name).strip()
-                parsed = urlparse(url)
-                canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}" if parsed.netloc else url.split("?", 1)[0]
-                return f"{tool_name}|{canonical_url}|{str(params_value.get('param', '') or '')}|{str(params_value.get('location', '') or '')}"
-            if tool_name == "dom_xss_probe" and isinstance(params_value, dict):
-                url = str(params_value.get("url", "") or target_name).strip()
-                parsed = urlparse(url)
-                canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
-                actions = params_value.get("actions", [])
-                try:
-                    action_signature = json.dumps(actions, sort_keys=True, ensure_ascii=True) if actions else ""
-                except TypeError:
-                    action_signature = str(actions)
-                return f"{tool_name}|{canonical_url}|{str(params_value.get('param', '') or '')}|{action_signature}"
-            try:
-                params_text = json.dumps(params_value, sort_keys=True, ensure_ascii=True)
-            except TypeError:
-                params_text = str(params_value)
-            return f"{tool_name}|{target_name}|{params_text}"
-
-        def _merge_steps(primary: list[dict], secondary: list[dict], limit: int = 8) -> list[dict]:
-            merged: list[dict] = []
-            seen: set[str] = set()
-            for item in [*primary, *secondary]:
-                signature = _step_signature(item)
-                if signature in seen:
-                    continue
-                seen.add(signature)
-                merged.append(item)
-                if len(merged) >= limit:
-                    break
-            return merged
-
-        def _push(next_steps: list[dict], tool_name: str, target: str, params: dict | None = None) -> None:
-            if tool_name in completed or tool_name in pending:
-                return
-            rendered_step = planner_steps.render_step(tool_name, target, params)
-            rendered_step["planner_source"] = "heuristic"
-            rendered_step["planner_rationale"] = f"follow-up after {tool} exit={exit_code} based on observations: {sorted(obs_types)}"
-            next_steps.append(rendered_step)
-            pending.add(tool_name)
-
-        def _heuristic_budget_remaining(next_steps: list[dict], tool_names: set[str], limit: int) -> bool:
-            used = sum(1 for item in next_steps if str(item.get("tool", "")) in tool_names)
-            return used < limit
-
-        def _push_http(next_steps: list[dict], target: str, request_payload: dict) -> None:
-            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
-                return
-            request_url = str(request_payload.get("url", "") or "")
-            request_path = str(request_payload.get("path", "") or "")
-            if not request_url and request_path:
-                request_url = urljoin(target.rstrip("/") + "/", request_path.lstrip("/"))
-            request_url = request_url or target
-            if not _quick_focus(request_url):
-                return
-            signature_payload = dict(request_payload)
-            if str(signature_payload.get("method", "GET")).upper() == "GET" and signature_payload.get("url"):
-                signature_payload["url"] = planner_text.canonical_endpoint(str(signature_payload.get("url", "")))
-            signature = json.dumps({"tool": "http_request", "target": planner_text.canonical_endpoint(target), "request": signature_payload}, sort_keys=True, ensure_ascii=True)
-            pending_signature = f"http_request:{signature}"
-            if pending_signature in pending:
-                return
-            rendered_step = planner_steps.render_http_request_step(
-                    request_payload=request_payload,
-                    target=target,
-                    host_target=host,
-                    web_target=web_target,
-                )
-            rendered_step["planner_source"] = "heuristic"
-            rendered_step["planner_rationale"] = f"structured HTTP follow-up after {tool} exit={exit_code}"
-            rendered_signature = _step_signature(rendered_step)
-            if rendered_signature in completed or rendered_signature in pending:
-                return
-            next_steps.append(rendered_step)
-            pending.add(pending_signature)
-            pending.add(rendered_signature)
-
-        def _push_mcp(next_steps: list[dict], target: str, method_name: str, params: dict[str, Any] | None = None) -> None:
-            signature = json.dumps(
-                {"tool": "mcp_probe", "target": target, "method": method_name, "params": params or {}},
-                sort_keys=True,
-                ensure_ascii=True,
-            )
-            pending_signature = f"mcp_probe:{signature}"
-            if pending_signature in pending:
-                return
-            rendered_step = planner_steps.render_mcp_probe_step(target=target, method=method_name, params=params)
-            rendered_step["planner_source"] = "heuristic"
-            rendered_step["planner_rationale"] = f"MCP follow-up after {tool} exit={exit_code}"
-            next_steps.append(rendered_step)
-            pending.add(pending_signature)
-
-        def _push_burp(next_steps: list[dict], target: str, request_payload: dict[str, Any]) -> None:
-            if not self.burp_enabled:
-                return
-            rendered_step = planner_steps.render_burp_http_request_step(
-                request_payload=request_payload,
-                target=target,
-                host_target=host,
-                web_target=web_target,
-            )
-            rendered_step["planner_source"] = "heuristic_validation"
-            rendered_step["planner_rationale"] = "bounded Burp MCP replay for an interesting HTTP candidate"
-            rendered_signature = _step_signature(rendered_step)
-            if rendered_signature in completed or rendered_signature in pending:
-                return
-            next_steps.append(rendered_step)
-            pending.add(rendered_signature)
-
-        def _extract_mcp_call_candidates() -> list[dict[str, Any]]:
-            candidates: list[dict[str, Any]] = []
-            for item in observations:
-                if str(item.get("type", "")) != "service":
-                    continue
-                value = str(item.get("value", ""))
-                prefix = "tool_call_candidate:"
-                if not value.startswith(prefix):
-                    continue
-                raw = value[len(prefix) :]
-                parsed = planner_text.safe_json_structure(raw)
-                if isinstance(parsed, dict):
-                    candidates.append(parsed)
-            return candidates
-
-        def _push_form(next_steps: list[dict], target: str, request_payload: dict) -> None:
-            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
-                return
-            action_url = str(request_payload.get("action", "") or target)
-            if not _quick_focus(action_url):
-                return
-            signature = json.dumps({"tool": "form_submit", "target": target, "request": request_payload}, sort_keys=True, ensure_ascii=True)
-            pending_signature = f"form_submit:{signature}"
-            if pending_signature in pending:
-                return
-            rendered_step = planner_steps.render_form_submit_step(
-                    request_payload=request_payload,
-                    target=target,
-                    host_target=host,
-                    web_target=web_target,
-                )
-            rendered_step["planner_source"] = "heuristic"
-            rendered_step["planner_rationale"] = f"form re-submission follow-up after {tool} exit={exit_code}"
-            rendered_signature = _step_signature(rendered_step)
-            if rendered_signature in completed or rendered_signature in pending:
-                return
-            next_steps.append(rendered_step)
-            pending.add(pending_signature)
-            pending.add(rendered_signature)
-
-        def _push_browser(next_steps: list[dict], target: str, request_payload: dict) -> None:
-            if not _heuristic_budget_remaining(next_steps, {"browser_visit"}, limit=1):
-                return
-            browser_url = str(request_payload.get("url", "") or target)
-            if not _quick_focus(browser_url):
-                return
-            signature_payload = {"url": planner_text.canonical_endpoint(browser_url)}
-            signature = json.dumps({"tool": "browser_visit", "target": planner_text.canonical_endpoint(target), "request": signature_payload}, sort_keys=True, ensure_ascii=True)
-            pending_signature = f"browser_visit:{signature}"
-            if pending_signature in pending:
-                return
-            rendered_step = planner_steps.render_browser_visit_step(
-                    request_payload={"url": browser_url},
-                    target=target,
-                    host_target=host,
-                    web_target=web_target,
-                )
-            rendered_step["planner_source"] = "heuristic"
-            rendered_step["planner_rationale"] = f"browser rendering follow-up after {tool} exit={exit_code}"
-            rendered_signature = _step_signature(rendered_step)
-            if rendered_signature in completed or rendered_signature in pending:
-                return
-            next_steps.append(rendered_step)
-            pending.add(pending_signature)
-            pending.add(rendered_signature)
+        _endpoint_followups = followups.endpoint_followups
+        _endpoint_validation_followups = followups.endpoint_validation_followups
+        _source_directed_webdav_followups = followups.source_directed_webdav_followups
+        _privileged_document_followups = followups.privileged_document_followups
+        _step_signature = planner_steps.step_signature
+        _merge_steps = planner_steps.merge_steps
+        _push = followups.push
+        _heuristic_budget_remaining = planner_steps.heuristic_budget_remaining
+        _push_http = followups.push_http
+        _push_mcp = followups.push_mcp
+        _push_burp = followups.push_burp
+        _extract_mcp_call_candidates = followups.extract_mcp_call_candidates
+        _push_form = followups.push_form
+        _push_browser = followups.push_browser
 
         target_for_llm = str(step.get("target", "")) or web_target
         current_step_url = planner_text.step_url(step)
@@ -1584,86 +1767,18 @@ class AdaptivePlannerSelfCorrection:
             if _same_origin(point["url"]) and _quick_focus(point["url"])
         ] if (exit_code == 0 and not passive_only) else []
 
-        def _probe_steps(
-            tool: str,
-            build,
-            rationale,
-            *,
-            limit: int,
-            generic_fallback_limit: int = 0,
-        ) -> list[dict]:
-            steps: list[dict] = []
-            ranked = [
-                (planner_payloads.probe_priority(tool, point, tags), index, point)
-                for index, point in enumerate(inj_points)
-            ]
-            specific = sorted(
-                (item for item in ranked if item[0] > 1),
-                key=lambda item: (-item[0], item[1]),
-            )
-            generic = sorted(
-                (item for item in ranked if item[0] == 1),
-                key=lambda item: item[1],
-            )
-            selected = specific if specific else generic[:generic_fallback_limit]
-            for _, _, point in selected:
-                if len(steps) >= limit:
-                    break
-                params = build(point["url"], point["param"], point["location"], point["baseline_value"], point["method"])
-                if params is None:
-                    continue
-                step_dict = planner_steps.render_step(tool, params["url"], params)
-                step_dict["planner_source"] = "heuristic"
-                step_dict["planner_rationale"] = rationale(point)
-                signature = _step_signature(step_dict)
-                if signature in completed or signature in pending:
-                    continue
-                steps.append(step_dict)
-                pending.add(signature)
-            return steps
-
-        # Differential probes (SQLi/boolean/reflection/traversal) — normal+exploit.
-        def _diff_build(url, param, location, baseline, method):
-            params = planner_payloads.differential_probe_params_at(url, param, location, baseline, method)
-            params["waf_escalate"] = True  # retry blocked payloads with filter-evasion variants
-            return params
-
-        diff_probe_steps = (
-            _probe_steps("differential_probe", _diff_build,
-                         lambda p: f"differential validation probe on '{p['param']}' ({p['location']})", limit=6)
-            if profile in {"normal", "exploit"} else []
+        injection_probe_steps = planner_probe_steps.build_injection_probe_steps(
+            profile=profile,
+            tags=tags,
+            injection_points=inj_points,
+            completed=completed,
+            pending=pending,
         )
-
-        # Out-of-band probes (SSRF/RCE/SQLi/XXE) — exploit-only (high-risk active injection).
-        oob_probe_steps = (
-            _probe_steps("oob_probe", oob_payloads.oob_probe_params_at,
-                         lambda p: f"out-of-band probe on '{p['param']}' ({p['location']})", limit=6)
-            if profile == "exploit" else []
-        )
-
-        # Misconfiguration probes (open redirect / CORS / CRLF / host header) — normal+exploit.
-        misconfig_probe_steps = (
-            _probe_steps("misconfig_probe", probe_scorer.misconfig_probe_params_at,
-                         lambda p: f"misconfiguration probe (redirect/CORS/CRLF) on '{p['param']}'", limit=6)
-            if profile in {"normal", "exploit"} else []
-        )
-
-        # Server-Side Template Injection probes — exploit-only (active injection).
-        ssti_probe_steps = (
-            _probe_steps("ssti_probe", ssti_scorer.ssti_probe_params_at,
-                         lambda p: f"server-side template injection probe on '{p['param']}' ({p['location']})",
-                         limit=6, generic_fallback_limit=1)
-            if profile == "exploit" else []
-        )
-
-        # Mongo-style NoSQL operator injection — exploit-only. The runner confirms only a
-        # literal/$eq/$ne three-way oracle, so reflected bracket names cannot create a hit.
-        nosqli_probe_steps = (
-            _probe_steps("nosqli_probe", nosqli_scorer.nosqli_probe_params_at,
-                         lambda p: f"NoSQL operator injection probe on '{p['param']}' ({p['location']})",
-                         limit=6, generic_fallback_limit=1)
-            if profile == "exploit" else []
-        )
+        diff_probe_steps = injection_probe_steps["differential"]
+        oob_probe_steps = injection_probe_steps["oob"]
+        misconfig_probe_steps = injection_probe_steps["misconfig"]
+        ssti_probe_steps = injection_probe_steps["ssti"]
+        nosqli_probe_steps = injection_probe_steps["nosqli"]
 
         # Deterministic access-control probes — only when the operator configured identities
         # (SAGE_AUTHZ_ENABLED). The runner replays across identities + anonymous; credentials
@@ -1831,495 +1946,27 @@ class AdaptivePlannerSelfCorrection:
                     pending.add(chain_signature)
 
         if exit_code == 0:
-            next_steps: list[dict] = []
-
-            if tool == "subfinder":
-                _push(next_steps, "naabu", host)
-                _push(next_steps, "httpx", web_target)
-            elif tool == "naabu":
-                if "port" in obs_types:
-                    _push(next_steps, "httpx", web_target)
-                if any("443" in str(item.get("value", "")) for item in observations):
-                    _push(next_steps, "testssl", host)
-            elif tool == "httpx":
-                if "service" in obs_types or "endpoint" in obs_types:
-                    _push(next_steps, "whatweb", web_target)
-                    _push(next_steps, "katana", web_target)
-                    _push(next_steps, "http_request", web_target, {"method": "GET", "path": "/"})
-                if scan_mode in {"balanced", "deep"} and ("api" in tags):
-                    _push(next_steps, "inql", web_target)
-                    _push(next_steps, "clairvoyance", web_target)
-                if "mcp" in tags:
-                    _push_mcp(next_steps, web_target, "initialize")
-            elif tool == "http_request":
-                endpoints = planner_text.extract_endpoints(observations)
-                forms = []
-                for item in observations:
-                    if str(item.get("type", "")) != "form":
-                        continue
-                    parsed_form = planner_text.safe_json_structure(item.get("value", ""))
-                    if isinstance(parsed_form, dict):
-                        forms.append(parsed_form)
-                _source_directed_webdav_followups(next_steps)
-                _privileged_document_followups(next_steps)
-                _endpoint_followups(next_steps, endpoints, limit=1)
-                _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
-                # GET discovered API collection endpoints (/api//rest/ without a query) so their
-                # JSON record schema becomes POST-body injection points (see core.api_schema).
-                api_endpoints = [
-                    endpoint for endpoint in endpoints
-                    if _same_origin(endpoint)
-                    and "?" not in endpoint
-                    and re.search(r"/(?:api|rest)/", urlparse(endpoint).path)
-                ]
-                api_get_limit = {"quick": 4, "balanced": 10, "deep": 20}.get(scan_mode, 10)
-                for endpoint in api_endpoints[:api_get_limit]:
-                    _push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
-                    if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
-                        break
-                request_params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
-                burp_worthy = bool(obs_types & {"reflection", "vuln", "api_finding", "auth_signal"})
-                if burp_worthy:
-                    _push_burp(next_steps, current_step_url or web_target, request_params)
-                if active_validation:
-                    for endpoint in endpoints[:5]:
-                        if not _same_origin(endpoint) or not _quick_focus(endpoint):
-                            continue
-                        for rationale, payload in planner_payloads.query_payload_variants(endpoint, tags=tags, instruction=instruction)[:2]:
-                            _push_http(
-                                next_steps,
-                                endpoint,
-                                {
-                                    "method": "GET",
-                                    "url": endpoint,
-                                    "params": payload,
-                                },
-                            )
-                            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
-                                break
-                if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
-                    _push(next_steps, "katana", web_target)
-                    if any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
-                        _push(next_steps, "ffuf", web_target)
-                if self._should_schedule_browser(observations, scan_mode, tags) and (
-                    "form" in obs_types
-                    or "auth_surface" in obs_types
-                    or any("graphql" in endpoint.lower() for endpoint in endpoints[:2])
-                ):
-                    _push_browser(next_steps, current_step_url or web_target, {"url": current_step_url or web_target})
-                if "parameter" in obs_types and "xss" in tags:
-                    _push(next_steps, "dalfox", web_target)
-                if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
-                    _push(next_steps, "sqlmap", web_target)
-                if "api_finding" in obs_types:
-                    graphql_targets = [endpoint for endpoint in endpoints if "graphql" in endpoint.lower()]
-                    for endpoint in graphql_targets[:2]:
-                        _push_http(
-                            next_steps,
-                            endpoint,
-                            {
-                                "method": "POST",
-                                "url": endpoint,
-                                "headers": {"Content-Type": "application/json"},
-                                "json": {"query": graphql_ingest.INTROSPECTION_QUERY},
-                            },
-                        )
-                    _push(next_steps, "inql", web_target)
-                    _push(next_steps, "clairvoyance", web_target)
-                # A parsed introspection result yields one exercisable request per root
-                # operation; call each so its response is scored (authz/info-disclosure/errors).
-                if "graphql_operation" in obs_types:
-                    op_limit = 12 if scan_mode in {"balanced", "deep"} else 5
-                    for op in graphql_ingest.operation_requests(observations)[:op_limit]:
-                        if not _same_origin(op["endpoint"]):
-                            continue
-                        _push_http(
-                            next_steps,
-                            op["endpoint"],
-                            {
-                                "method": "POST",
-                                "url": op["endpoint"],
-                                "headers": {"Content-Type": "application/json"},
-                                "json": op["request"],
-                            },
-                        )
-                        # Argument-level injection: mutate each scalar variable through the
-                        # differential oracle (SQLi/boolean/traversal), keeping the query intact.
-                        if active_validation and profile in {"normal", "exploit"}:
-                            variables = op["request"].get("variables", {}) if isinstance(op["request"], dict) else {}
-                            for arg_name in list(variables)[:3]:
-                                gql_step = planner_steps.render_step(
-                                    "differential_probe",
-                                    op["endpoint"],
-                                    {
-                                        "method": "POST",
-                                        "url": op["endpoint"],
-                                        "location": "json",
-                                        "param": arg_name,
-                                        "param_path": ["variables", arg_name],
-                                        "json_template": op["request"],
-                                        "baseline_value": str(variables[arg_name]),
-                                        "headers": {"Content-Type": "application/json"},
-                                        "adaptive_sql": True,
-                                        "marker": planner_payloads.DIFF_MARKER,
-                                    },
-                                )
-                                gql_step["planner_source"] = "heuristic"
-                                gql_step["planner_rationale"] = f"GraphQL variable injection on '{arg_name}'"
-                                gql_signature = _step_signature(gql_step)
-                                if gql_signature in completed or gql_signature in pending:
-                                    continue
-                                next_steps.append(gql_step)
-                                pending.add(gql_signature)
-                        if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
-                            break
-                # API request-body injection: each field of a discovered JSON collection is
-                # mutated through the differential oracle inside a full sample body (SQLi/NoSQLi).
-                if "api_form" in obs_types and active_validation and profile in {"normal", "exploit"}:
-                    for target in api_schema.api_form_targets(observations)[:4]:
-                        if not _same_origin(target["endpoint"]):
-                            continue
-                        sample = target.get("sample", {}) if isinstance(target.get("sample"), dict) else {}
-                        # Business logic: does the create/update body accept privileged fields?
-                        ma_step = planner_steps.render_step(
-                            "mass_assignment_probe",
-                            target["endpoint"],
-                            {
-                                "method": str(target.get("method", "POST")).upper(),
-                                "url": target["endpoint"],
-                                "json_template": sample,
-                            },
-                        )
-                        ma_step["planner_source"] = "heuristic"
-                        ma_step["planner_rationale"] = "mass-assignment: inject privileged fields into create body"
-                        ma_signature = _step_signature(ma_step)
-                        if ma_signature not in completed and ma_signature not in pending:
-                            next_steps.append(ma_step)
-                            pending.add(ma_signature)
-                        for field_name in list(sample)[:4]:
-                            api_step = planner_steps.render_step(
-                                "differential_probe",
-                                target["endpoint"],
-                                {
-                                    "method": str(target.get("method", "POST")).upper(),
-                                    "url": target["endpoint"],
-                                    "location": "json",
-                                    "param": field_name,
-                                    "param_path": [field_name],
-                                    "json_template": sample,
-                                    "baseline_value": str(sample[field_name]),
-                                    "headers": {"Content-Type": "application/json"},
-                                    "adaptive_sql": True,
-                                    "marker": planner_payloads.DIFF_MARKER,
-                                },
-                            )
-                            api_step["planner_source"] = "heuristic"
-                            api_step["planner_rationale"] = f"API body injection on '{field_name}'"
-                            api_signature = _step_signature(api_step)
-                            if api_signature in completed or api_signature in pending:
-                                continue
-                            next_steps.append(api_step)
-                            pending.add(api_signature)
-                            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
-                                break
-                # Business logic: self-register a throwaway account at user-creation endpoints and
-                # test mass assignment (does the create accept a client-controlled role/privilege?).
-                reg_re = re.compile(r"/(?:users?|register|signup|sign-up|registration|accounts?|join)(?:/|$)", re.IGNORECASE)
-                discovered_reg = [
-                    endpoint for endpoint in endpoints
-                    if _same_origin(endpoint) and "?" not in endpoint and reg_re.search(urlparse(endpoint).path)
-                ]
-                # Only when the app shows a user/registration surface (avoids probing create paths
-                # on every unrelated target). The exact create endpoint is often not extractable
-                # (POST /api/Users in a SPA), so supplement discovery with common registration API
-                # paths — the probe self-registers and skips anything that is not a working create.
-                if active_validation and profile in {"normal", "exploit"} and discovered_reg:
-                    origin = f"{urlparse(web_target).scheme}://{urlparse(web_target).netloc}"
-                    guessed_reg = [origin + path for path in (
-                        "/api/Users", "/api/users", "/users", "/register", "/signup", "/api/register",
-                    )]
-
-                    def _reg_priority(endpoint: str) -> int:
-                        # Prime create collections/actions first; bases like /rest/user last so the
-                        # real create endpoint fits in a small, budget-friendly probe set.
-                        segment = urlparse(endpoint).path.lower().rstrip("/").rsplit("/", 1)[-1]
-                        if segment in ("register", "signup", "users", "accounts"):
-                            return 0
-                        if segment in ("user", "account", "join", "registration", "sign-up"):
-                            return 1
-                        return 2
-
-                    reg_endpoints = sorted(dict.fromkeys(discovered_reg + guessed_reg), key=_reg_priority)
-                    for endpoint in reg_endpoints[:4]:
-                        reg_step = planner_steps.render_step(
-                            "mass_assignment_probe",
-                            endpoint,
-                            {
-                                "method": "POST",
-                                "url": endpoint,
-                                "candidate_bodies": _mass_assignment_registration_bodies(),
-                            },
-                        )
-                        reg_step["planner_source"] = "heuristic"
-                        reg_step["planner_rationale"] = "self-register at create endpoint and test mass assignment"
-                        reg_signature = _step_signature(reg_step)
-                        if reg_signature not in completed and reg_signature not in pending:
-                            next_steps.append(reg_step)
-                            pending.add(reg_signature)
-                if "auth_surface" in obs_types:
-                    auth_targets = [endpoint for endpoint in endpoints if any(token in endpoint.lower() for token in ("login", "signin", "auth"))]
-                    for endpoint in auth_targets[:2]:
-                        _push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
-                if "wargame" in tags and (
-                    "valid_credentials_found" in obs_values
-                    or any(value.startswith("login_success:") for value in obs_values)
-                ):
-                    for path in self._wargame_probe_paths()[:3]:
-                        _push_http(next_steps, web_target, {"method": "GET", "path": path, "params": {"_sage_auth_probe": "1"}})
-                for form in forms[:3]:
-                    fields = [str(field) for field in form.get("fields", []) if isinstance(field, str)]
-                    action = str(form.get("action", "") or web_target)
-                    method = str(form.get("method", "GET")).upper()
-                    if active_validation:
-                        for rationale, payload in planner_payloads.form_payload_variants(form, tags=tags, instruction=instruction)[:3]:
-                            _push_form(
-                                next_steps,
-                                action,
-                                {
-                                    "source_url": str(form.get("source_url", web_target)),
-                                    "action": action,
-                                    "method": method,
-                                    "fields": payload,
-                                },
-                            )
-                            if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
-                                break
-                    low_fields = [field.lower() for field in fields]
-                    if any(name in low_fields for name in ("q", "query", "search", "id")):
-                        submit_fields: dict[str, str] = {}
-                        for field in fields:
-                            lowered = field.lower()
-                            if lowered in {"q", "query", "search"}:
-                                submit_fields[field] = "<sage-test>"
-                            elif lowered == "id":
-                                submit_fields[field] = "1"
-                        if submit_fields:
-                            _push_form(
-                                next_steps,
-                                action,
-                                {
-                                    "source_url": str(form.get("source_url", web_target)),
-                                    "action": action,
-                                    "method": method,
-                                    "fields": submit_fields,
-                                },
-                            )
-                if "reflection" in obs_types and "xss" in tags:
-                    reflected = next((str(item.get("value", "")) for item in observations if str(item.get("type", "")) == "reflection"), "")
-                    if reflected:
-                        _push_http(
-                            next_steps,
-                            web_target,
-                            {"method": "GET", "path": "/", "params": {"q": reflected}},
-                        )
-            elif tool == "mcp_probe":
-                capability_values = {
-                    str(item.get("value", ""))
-                    for item in observations
-                    if str(item.get("type", "")) == "capability"
-                }
-                exposure_values = {
-                    str(item.get("value", ""))
-                    for item in observations
-                    if str(item.get("type", "")) == "exposure"
-                }
-                if "mcp_tools" in capability_values:
-                    _push_mcp(next_steps, web_target, "tools/list")
-                if "mcp_resources" in capability_values:
-                    _push_mcp(next_steps, web_target, "resources/list")
-                if "mcp_prompts" in capability_values:
-                    _push_mcp(next_steps, web_target, "prompts/list")
-                for candidate in _extract_mcp_call_candidates()[:3]:
-                    tool_name = str(candidate.get("name", "")).strip()
-                    arguments = candidate.get("arguments", {})
-                    if tool_name and isinstance(arguments, dict):
-                        _push_mcp(
-                            next_steps,
-                            web_target,
-                            "tools/call",
-                            {"name": tool_name, "arguments": arguments},
-                        )
-                if any(value.startswith("dangerous_tool:") for value in exposure_values):
-                    _push(next_steps, "whatweb", web_target)
-                    _push(next_steps, "http_request", web_target, {"method": "GET", "path": "/"})
-                if "exposure" in obs_types and scan_mode in {"balanced", "deep"}:
-                    _push(next_steps, "katana", web_target)
-            elif tool == "form_submit":
-                if "wargame" in tags and (
-                    "valid_credentials_found" in obs_values
-                    or any(value.startswith("login_success:") for value in obs_values)
-                ):
-                    for path in self._wargame_probe_paths()[:3]:
-                        _push_http(next_steps, web_target, {"method": "GET", "path": path, "params": {"_sage_auth_probe": "1"}})
-                if "reflection" in obs_types and "xss" in tags:
-                    _push(next_steps, "dalfox", web_target)
-                if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
-                    _push(next_steps, "sqlmap", web_target)
-            elif tool == "browser_visit":
-                endpoints = planner_text.extract_endpoints(observations)
-                browser_templates = planner_text.browser_request_templates(observations)
-                if "endpoint" in obs_types and scan_mode in {"balanced", "deep"}:
-                    _push(next_steps, "katana", web_target)
-                _endpoint_followups(next_steps, endpoints, limit=1 if scan_mode == "quick" else 2)
-                template_limit = {"quick": 4, "balanced": 8, "deep": 16}.get(scan_mode, 8)
-                probe_limit = {"quick": 2, "balanced": 5, "deep": 10}.get(scan_mode, 5)
-                probed = 0
-                for metadata in browser_templates[:template_limit]:
-                    template_id = str(metadata["template_id"])
-                    method = str(metadata["method"])
-                    replayable = bool(metadata.get("replayable", False))
-                    active_safe = bool(metadata.get("active_safe", False))
-                    if replayable:
-                        replay_step = planner_steps.render_step(
-                            "http_request",
-                            web_target,
-                            {"template_id": template_id, "method": method},
-                        )
-                        replay_step["planner_source"] = "browser_traffic"
-                        replay_step["planner_rationale"] = (
-                            "replay same-origin browser request in captured dependency order"
-                        )
-                        replay_signature = _step_signature(replay_step)
-                        if replay_signature not in completed and replay_signature not in pending:
-                            next_steps.append(replay_step)
-                            pending.add(replay_signature)
-
-                    if (
-                        not passive_only
-                        and profile in {"normal", "exploit"}
-                        and os.environ.get("SAGE_AUTHZ_ENABLED", "").strip() == "1"
-                        and bool(metadata.get("expected_private", False))
-                        and (replayable or active_safe)
-                    ):
-                        id_fields = [str(value) for value in metadata.get("id_fields", []) or []]
-                        authz_params: dict[str, Any] = {
-                            "template_id": template_id,
-                            "method": method,
-                            "expected_private": True,
-                            "max_identities": 2,
-                        }
-                        if id_fields:
-                            authz_params["param"] = id_fields[0]
-                        authz_step = planner_steps.render_step("authz_probe", web_target, authz_params)
-                        authz_step["planner_source"] = "browser_traffic"
-                        authz_step["planner_rationale"] = (
-                            "replay captured private request as primary, other identities, and anonymous"
-                        )
-                        authz_signature = _step_signature(authz_step)
-                        if authz_signature not in completed and authz_signature not in pending:
-                            next_steps.append(authz_step)
-                            pending.add(authz_signature)
-
-                    if (
-                        passive_only
-                        or profile not in {"normal", "exploit"}
-                        or not active_safe
-                    ):
-                        continue
-                    for point in metadata.get("injection_points", []) or []:
-                        if probed >= probe_limit or not isinstance(point, dict):
-                            break
-                        name = str(point.get("name", "") or "")
-                        location = str(point.get("location", "") or "")
-                        path = list(point.get("path", []) or [name])
-                        if not name or location not in {"query", "data", "json", "path"}:
-                            continue
-                        diff_step = planner_steps.render_step(
-                            "differential_probe",
-                            web_target,
-                            {
-                                "template_id": template_id,
-                                "method": method,
-                                "param": name,
-                                "param_path": path,
-                                "location": location,
-                                "payloads": [],
-                                "adaptive_sql": True,
-                                "marker": planner_payloads.DIFF_MARKER,
-                            },
-                        )
-                        diff_step["planner_source"] = "browser_traffic"
-                        diff_step["planner_rationale"] = (
-                            f"bounded differential probe of captured {location} field {name!r}"
-                        )
-                        diff_signature = _step_signature(diff_step)
-                        if diff_signature in completed or diff_signature in pending:
-                            continue
-                        next_steps.append(diff_step)
-                        pending.add(diff_signature)
-                        probed += 1
-                if "form" in obs_types:
-                    _push_form(
-                        next_steps,
-                        current_step_url or web_target,
-                        {
-                            "source_url": current_step_url or web_target,
-                            "form_index": 0,
-                            "fields": {"q": "<sage-browser>"},
-                        },
-                    )
-            elif tool == "whatweb":
-                _push(next_steps, "katana", web_target)
-                if "service" in obs_types:
-                    _push(next_steps, "ffuf", web_target)
-            elif tool == "katana":
-                endpoints = planner_text.extract_endpoints(observations)
-                if "endpoint" in obs_types:
-                    _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
-                    if scan_mode in {"balanced", "deep"} and any(self._endpoint_priority(endpoint)[0] <= -4 for endpoint in endpoints):
-                        _push(next_steps, "ffuf", web_target)
-                    _push(next_steps, "linkfinder", web_target)
-            elif tool == "linkfinder":
-                endpoints = planner_text.extract_endpoints(observations)
-                if "endpoint" in obs_types:
-                    _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
-                    if scan_mode != "quick" or "xss" in tags:
-                        _push(next_steps, "dalfox", web_target)
-                    if scan_mode == "deep":
-                        _push(next_steps, "tplmap", web_target)
-            elif tool == "ffuf":
-                endpoints = planner_text.extract_endpoints(observations)
-                if "endpoint" in obs_types:
-                    _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
-                    if scan_mode != "quick" or "xss" in tags:
-                        _push(next_steps, "dalfox", web_target)
-                    if scan_mode == "deep":
-                        _push(next_steps, "tplmap", web_target)
-            elif tool == "dalfox":
-                if any(str(item.get("value", "")).lower() == "xss" for item in observations):
-                    _push(next_steps, "xsstrike", web_target)
-                if "sqli" in tags and profile in {"normal", "exploit"} and scan_mode != "quick":
-                    _push(next_steps, "sqlmap", web_target)
-            elif tool == "tplmap":
-                if profile in {"normal", "exploit"}:
-                    _push(next_steps, "sqlmap", web_target)
-
-            if tool in {"httpx", "whatweb", "katana", "ffuf"}:
-                _push(next_steps, "testssl", host)
-            deterministic_probes = (
-                diff_probe_steps
-                + oob_probe_steps
-                + misconfig_probe_steps
-                + ssti_probe_steps
-                + nosqli_probe_steps
-                + authz_probe_steps
-                + dom_xss_probe_steps
-                + xss_exfil_steps
+            return self._successful_web_followups(
+                step=step,
+                result=result,
+                instruction=instruction,
+                active_validation=active_validation,
+                passive_only=passive_only,
+                current_step_url=current_step_url,
+                observation_values=obs_values,
+                followups=followups,
+                llm_suggested=llm_suggested,
+                deterministic={
+                    "differential": diff_probe_steps,
+                    "oob": oob_probe_steps,
+                    "misconfig": misconfig_probe_steps,
+                    "ssti": ssti_probe_steps,
+                    "nosqli": nosqli_probe_steps,
+                    "authz": authz_probe_steps,
+                    "dom_xss": dom_xss_probe_steps,
+                    "xss_exfil": xss_exfil_steps,
+                },
             )
-            merge_limit = 8 + len(deterministic_probes)
-            if llm_suggested:
-                return _merge_steps(llm_suggested, deterministic_probes, limit=merge_limit)
-            return _merge_steps(next_steps, deterministic_probes, limit=merge_limit)
 
         retry_count = self._retry_count.get(tool, 0)
         if retry_count >= self.max_retries_per_tool:

@@ -14,10 +14,113 @@ from pathlib import Path
 import shlex
 import textwrap
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 from sage.codeintel.indexer import SCAN_FILE_NAMES, SCAN_SUFFIXES, SKIP_DIRS
 from sage.core import planner_commands
 from sage.targets import detect_target_spec
+
+
+_ROUTE_SCOPED_PROBES = frozenset(
+    {
+        "differential_probe",
+        "oob_probe",
+        "misconfig_probe",
+        "ssti_probe",
+        "nosqli_probe",
+        "authz_probe",
+    }
+)
+
+
+def step_signature(step_item: dict[str, Any]) -> str:
+    """Return the canonical identity used to deduplicate planned work."""
+    tool_name = str(step_item.get("tool", ""))
+    target_name = str(step_item.get("target", ""))
+    params_value = step_item.get("params", {})
+    if tool_name == "http_request" and isinstance(params_value, dict):
+        method = str(params_value.get("method", "GET")).upper()
+        url = str(params_value.get("url", "") or "").strip()
+        path = str(params_value.get("path", "") or "").strip()
+        if not url and path:
+            url = path if path.startswith(("http://", "https://")) else urljoin(
+                target_name.rstrip("/") + "/", path.lstrip("/")
+            )
+        if url:
+            parsed = urlparse(url)
+            canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+            signature_payload = {
+                "method": method,
+                "url": canonical_url,
+                "headers": params_value.get("headers", {}),
+                "params": params_value.get("params", {}),
+                "data": params_value.get("data", {}),
+                "json": params_value.get("json", {}),
+            }
+            try:
+                params_text = json.dumps(signature_payload, sort_keys=True, ensure_ascii=True)
+            except TypeError:
+                params_text = str(signature_payload)
+            return f"{tool_name}|{params_text}"
+    if tool_name == "browser_visit" and isinstance(params_value, dict):
+        url = str(params_value.get("url", "") or "").strip()
+        path = str(params_value.get("path", "") or "").strip()
+        if not url and path:
+            url = urljoin(target_name.rstrip("/") + "/", path.lstrip("/"))
+        if url:
+            parsed = urlparse(url)
+            canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+            return f"{tool_name}|{canonical_url}"
+    if tool_name in _ROUTE_SCOPED_PROBES and isinstance(params_value, dict):
+        url = str(params_value.get("url", "") or target_name).strip()
+        parsed = urlparse(url)
+        canonical_url = (
+            f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+            if parsed.netloc
+            else url.split("?", 1)[0]
+        )
+        return (
+            f"{tool_name}|{canonical_url}|{str(params_value.get('param', '') or '')}|"
+            f"{str(params_value.get('location', '') or '')}"
+        )
+    if tool_name == "dom_xss_probe" and isinstance(params_value, dict):
+        url = str(params_value.get("url", "") or target_name).strip()
+        parsed = urlparse(url)
+        canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+        actions = params_value.get("actions", [])
+        try:
+            action_signature = json.dumps(actions, sort_keys=True, ensure_ascii=True) if actions else ""
+        except TypeError:
+            action_signature = str(actions)
+        return (
+            f"{tool_name}|{canonical_url}|{str(params_value.get('param', '') or '')}|"
+            f"{action_signature}"
+        )
+    try:
+        params_text = json.dumps(params_value, sort_keys=True, ensure_ascii=True)
+    except TypeError:
+        params_text = str(params_value)
+    return f"{tool_name}|{target_name}|{params_text}"
+
+
+def merge_steps(primary: list[dict], secondary: list[dict], limit: int = 8) -> list[dict]:
+    """Merge ordered planner results while retaining the first canonical occurrence."""
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for item in [*primary, *secondary]:
+        signature = step_signature(item)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        merged.append(item)
+        if len(merged) >= limit:
+            break
+    return merged
+
+
+def heuristic_budget_remaining(next_steps: list[dict], tool_names: set[str], limit: int) -> bool:
+    used = sum(1 for item in next_steps if str(item.get("tool", "")) in tool_names)
+    return used < limit
 
 
 def default_wordlist() -> str:

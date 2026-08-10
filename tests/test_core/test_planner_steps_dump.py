@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import subprocess
 
-from sage.core.planner_steps import repo_recursive_dump_command
+from sage.core.planner_steps import merge_steps, repo_recursive_dump_command, step_signature
 
 
 def test_repo_dump_is_allowlisted_pruned_and_byte_bounded(tmp_path: Path):
@@ -45,3 +45,29 @@ def test_repo_dump_never_exceeds_tiny_budget(tmp_path: Path):
     completed = subprocess.run(["sh", "-lc", command], capture_output=True, check=True)
 
     assert len(completed.stdout) == 31
+
+
+def test_step_signature_canonicalizes_get_query_values_but_keeps_request_params():
+    first = {
+        "tool": "http_request",
+        "target": "http://example.com",
+        "params": {"method": "GET", "url": "http://example.com/items?id=1"},
+    }
+    second = {
+        "tool": "http_request",
+        "target": "http://example.com",
+        "params": {"method": "GET", "url": "http://example.com/items?id=2"},
+    }
+    posted = {
+        "tool": "http_request",
+        "target": "http://example.com",
+        "params": {
+            "method": "POST",
+            "url": "http://example.com/items?id=2",
+            "json": {"id": 2},
+        },
+    }
+
+    assert step_signature(first) == step_signature(second)
+    assert step_signature(first) != step_signature(posted)
+    assert merge_steps([first], [second, posted]) == [first, posted]
