@@ -19,8 +19,8 @@ import os
 from pathlib import Path
 import time
 from typing import Callable
-from urllib.parse import urlparse
 
+from sage.core.execution_pruning import ConfirmationPruner
 from sage.core import planner_text
 from sage.handoff.step_schema import ExecutionStepPacket
 from sage.utils.io import write_text
@@ -123,98 +123,24 @@ class PlanExecutor:
         def add_metric(name: str, value: float | int) -> None:
             state.metrics[name] = state.metrics.get(name, 0) + value
 
-        family_by_finding = {
-            "booleaninjection": "sqli",
-            "sqli": "sqli",
-            "reflectedxss": "xss",
-            "xss": "xss",
-            "ssti": "ssti",
-            "nosqli": "nosqli",
-            "ssrf": "ssrf",
-            "rce": "rce",
-            "xxe": "xxe",
-            "openredirect": "misconfig",
-            "corsmisconfiguration": "misconfig",
-            "crlfinjection": "misconfig",
-            "hostheaderinjection": "misconfig",
-            "idor": "idor",
-            "brokenaccesscontrol": "idor",
-        }
-        family_by_tool = {
-            "differential_probe": "sqli",
-            "dom_xss_probe": "xss",
-            "xss_exfil_probe": "xss",
-            "ssti_probe": "ssti",
-            "nosqli_probe": "nosqli",
-            "misconfig_probe": "misconfig",
-            "authz_probe": "idor",
-        }
         targeted_families = planner_text.instruction_tags(effective_instruction()) & {
             "sqli", "xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig", "idor"
         }
-
-        def step_family(step: dict) -> str:
-            tool_name = str(step.get("tool", "") or "")
-            family = family_by_tool.get(tool_name, "")
-            if family or tool_name != "oob_probe":
-                return family
-            params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
-            families = [str(item).lower() for item in params.get("families", []) if str(item)]
-            return next((item for item in families if item in {"ssrf", "rce", "xxe", "sqli"}), "ssrf")
-
-        def probe_key(step: dict, family: str | None = None) -> tuple[str, str, str]:
-            params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
-            raw_url = str(params.get("url", "") or step.get("target", "") or "")
-            parsed = urlparse(raw_url)
-            surface = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}" if parsed.netloc else raw_url.split("?", 1)[0]
-            return (family or step_family(step), surface.rstrip("/") or surface, str(params.get("param", "") or ""))
-
-        def remember_confirmations(step: dict, observations: list[dict]) -> int:
-            added = 0
-            for item in observations:
-                if str(item.get("type", "")) != "diff_finding" or str(item.get("status", "")).lower() != "confirmed":
-                    continue
-                family = family_by_finding.get(str(item.get("value", "")).replace("_", "").lower(), "")
-                if not family:
-                    continue
-                if family not in state.confirmed_families:
-                    added += 1
-                state.confirmed_families.add(family)
-                state.confirmed_probe_keys.add(probe_key(step, family))
-            return added
-
-        def should_prune(step: dict, *, budget_exhausted: bool = False) -> bool:
-            target_satisfied = bool(cfg.stop_on_confirmed and targeted_families & state.confirmed_families)
-            if budget_exhausted or target_satisfied:
-                target = str(step.get("target", "") or "")
-                params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
-                return target.startswith(("http://", "https://")) or str(params.get("url", "")).startswith(("http://", "https://"))
-            family = step_family(step)
-            if not family:
-                return False
-            if probe_key(step, family) in state.confirmed_probe_keys:
-                return True
-            return bool(cfg.stop_on_confirmed and family in targeted_families and family in state.confirmed_families)
+        pruner = ConfirmationPruner(
+            state=state,
+            stop_on_confirmed=bool(cfg.stop_on_confirmed),
+            targeted_families=targeted_families,
+            step_signature=self._step_signature,
+        )
+        remember_confirmations = pruner.remember_confirmations
+        should_prune = pruner.should_prune
 
         def prune_pending(*, budget_exhausted: bool = False) -> int:
-            kept = deque()
-            pruned: list[dict] = []
-            while state.plan:
-                candidate = state.plan.popleft()
-                if should_prune(candidate, budget_exhausted=budget_exhausted):
-                    pruned.append(candidate)
-                else:
-                    kept.append(candidate)
-            state.plan.extend(kept)
-            for candidate in pruned:
-                queued_at.pop(id(candidate), None)
-                tool_name = str(candidate.get("tool", "") or "")
-                state.pending_step_signatures.discard(self._step_signature(candidate))
-                if tool_name and not any(str(item.get("tool", "") or "") == tool_name for item in state.plan):
-                    state.pending_tools.discard(tool_name)
-            if pruned:
-                add_metric("steps_pruned", len(pruned))
-            return len(pruned)
+            return pruner.prune_pending(
+                queued_at=queued_at,
+                add_metric=add_metric,
+                budget_exhausted=budget_exhausted,
+            )
 
         def checkpoint(in_flight: dict, *, force: bool = False) -> None:
             nonlocal completed_since_checkpoint, last_checkpoint

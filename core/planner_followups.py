@@ -1,0 +1,380 @@
+"""Stateful step accumulation for web planner self-correction.
+
+This module owns canonical deduplication, per-channel budgets, focus filtering, and
+rendering of heuristic follow-up steps. Keeping these mechanics out of the decision
+tree makes the planner's vulnerability-routing logic easier to audit without changing
+the order in which steps are produced.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from typing import Any, Callable
+from urllib.parse import urljoin, urlparse
+
+from sage.core import planner_steps, planner_text, wargame
+from sage.core.deterministic import validation_requests_for_endpoint
+
+
+EndpointPriority = Callable[[str], tuple[int, int, str]]
+
+
+@dataclass
+class WebFollowupBuilder:
+    tool: str
+    exit_code: int
+    host: str
+    web_target: str
+    profile: str
+    scan_mode: str
+    focus_path: str
+    tags: set[str]
+    observations: list[dict]
+    observation_types: set[str]
+    completed: set[str]
+    pending: set[str]
+    http_budget_limit: int
+    kg_values_by_type: dict[str, list[str]]
+    endpoint_priority: EndpointPriority
+    burp_enabled: bool = False
+
+    def same_origin(self, value: str) -> bool:
+        endpoint_host, _, _ = planner_text.normalize_targets(value)
+        return endpoint_host == self.host
+
+    def quick_focus(self, value: str) -> bool:
+        if self.scan_mode != "quick" or self.focus_path == "/":
+            return True
+        candidate_path = urlparse(value).path.rstrip("/") or "/"
+        return candidate_path == self.focus_path or candidate_path.startswith(self.focus_path + "/")
+
+    def interesting_rank(self, endpoint: str) -> tuple[int, str]:
+        priority, _, raw = self.endpoint_priority(endpoint)
+        return (priority, raw)
+
+    def endpoint_followups(self, next_steps: list[dict], endpoints: list[str], limit: int = 2) -> None:
+        same_origin = [
+            endpoint
+            for endpoint in endpoints
+            if endpoint and self.same_origin(endpoint) and self.quick_focus(endpoint)
+        ]
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for endpoint in sorted(same_origin, key=self.interesting_rank):
+            canonical = planner_text.canonical_endpoint(endpoint)
+            if canonical in seen:
+                continue
+            seen.add(canonical)
+            lowered = endpoint.lower()
+            if lowered.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".css")):
+                continue
+            deduped.append(endpoint)
+        for endpoint in deduped[:limit]:
+            self.push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
+
+    def endpoint_validation_followups(
+        self,
+        next_steps: list[dict],
+        endpoints: list[str],
+        forms: list[dict[str, Any]],
+        limit: int = 2,
+    ) -> None:
+        scheduled = 0
+        for endpoint in sorted(endpoints, key=self.interesting_rank):
+            if scheduled >= limit:
+                break
+            if not self.same_origin(endpoint) or not self.quick_focus(endpoint):
+                continue
+            lowered = endpoint.lower()
+            request_payload: dict[str, Any] | None = None
+            if "graphql" in lowered:
+                request_payload = {
+                    "method": "POST",
+                    "url": endpoint,
+                    "headers": {"Content-Type": "application/json"},
+                    "json": {"query": "{ __schema { queryType { name } } }"},
+                }
+            elif any(token in lowered for token in ("login", "signin")) and "next=" not in lowered:
+                request_payload = {
+                    "method": "GET",
+                    "url": endpoint,
+                    "params": {"next": "https://example.com/sage-open-redirect"},
+                }
+            elif "sqli" in lowered:
+                request_payload = {
+                    "method": "GET",
+                    "url": endpoint,
+                    "params": {"q": "' OR '1'='1", "id": "1'"},
+                }
+            elif "ssti" in lowered:
+                request_payload = {
+                    "method": "GET",
+                    "url": endpoint,
+                    "params": {"name": "{{7*7}}", "q": "{{7*7}}"},
+                }
+            elif "lfi" in lowered:
+                request_payload = {
+                    "method": "GET",
+                    "url": endpoint,
+                    "params": {"file": "../../../../etc/passwd"},
+                }
+            elif "ssrf" in lowered:
+                request_payload = {
+                    "method": "GET",
+                    "url": endpoint,
+                    "params": {"url": "http://127.0.0.1:80"},
+                }
+
+            if request_payload is not None:
+                self.push_http(next_steps, endpoint, request_payload)
+                scheduled += 1
+                continue
+
+            if any(token in lowered for token in ("command", "cmd")):
+                matched_form = next(
+                    (
+                        form
+                        for form in forms
+                        if planner_text.canonical_endpoint(str(form.get("action", "")))
+                        == planner_text.canonical_endpoint(endpoint)
+                        and "host"
+                        in [str(field).lower() for field in form.get("fields", []) if isinstance(field, str)]
+                    ),
+                    None,
+                )
+                if matched_form is not None:
+                    self.push_form(
+                        next_steps,
+                        endpoint,
+                        {
+                            "source_url": str(matched_form.get("source_url", endpoint)),
+                            "action": endpoint,
+                            "method": str(matched_form.get("method", "POST")).upper(),
+                            "fields": {"host": "127.0.0.1"},
+                        },
+                    )
+                    scheduled += 1
+                continue
+
+            if "api/docs" in lowered and ("wargame" in self.tags or self.profile == "exploit"):
+                self.push_http(
+                    next_steps,
+                    endpoint,
+                    {"method": "GET", "url": endpoint, "headers": {"X-User": "admin"}},
+                )
+                scheduled += 1
+                continue
+
+            for payload in validation_requests_for_endpoint(
+                endpoint, self.web_target, profile=self.profile
+            ):
+                if scheduled >= limit:
+                    break
+                self.push_http(next_steps, endpoint, payload)
+                scheduled += 1
+
+    def source_directed_webdav_followups(self, next_steps: list[dict]) -> None:
+        wargame.source_directed_webdav_followups(
+            next_steps=next_steps,
+            push_http=self.push_http,
+            web_target=self.web_target,
+            tags=self.tags,
+            profile=self.profile,
+            kg_values_by_type=self.kg_values_by_type,
+        )
+
+    def privileged_document_followups(self, next_steps: list[dict]) -> None:
+        wargame.privileged_document_followups(
+            next_steps=next_steps,
+            push_http=self.push_http,
+            observations=self.observations,
+            web_target=self.web_target,
+            tags=self.tags,
+            profile=self.profile,
+        )
+
+    def push(self, next_steps: list[dict], tool_name: str, target: str, params: dict | None = None) -> None:
+        if tool_name in self.completed or tool_name in self.pending:
+            return
+        rendered_step = planner_steps.render_step(tool_name, target, params)
+        rendered_step["planner_source"] = "heuristic"
+        rendered_step["planner_rationale"] = (
+            f"follow-up after {self.tool} exit={self.exit_code} based on observations: "
+            f"{sorted(self.observation_types)}"
+        )
+        next_steps.append(rendered_step)
+        self.pending.add(tool_name)
+
+    def push_http(self, next_steps: list[dict], target: str, request_payload: dict) -> None:
+        if not planner_steps.heuristic_budget_remaining(
+            next_steps, {"http_request", "form_submit"}, limit=self.http_budget_limit
+        ):
+            return
+        request_url = str(request_payload.get("url", "") or "")
+        request_path = str(request_payload.get("path", "") or "")
+        if not request_url and request_path:
+            request_url = urljoin(target.rstrip("/") + "/", request_path.lstrip("/"))
+        request_url = request_url or target
+        if not self.quick_focus(request_url):
+            return
+        signature_payload = dict(request_payload)
+        if str(signature_payload.get("method", "GET")).upper() == "GET" and signature_payload.get("url"):
+            signature_payload["url"] = planner_text.canonical_endpoint(
+                str(signature_payload.get("url", ""))
+            )
+        signature = json.dumps(
+            {
+                "tool": "http_request",
+                "target": planner_text.canonical_endpoint(target),
+                "request": signature_payload,
+            },
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        pending_signature = f"http_request:{signature}"
+        if pending_signature in self.pending:
+            return
+        rendered_step = planner_steps.render_http_request_step(
+            request_payload=request_payload,
+            target=target,
+            host_target=self.host,
+            web_target=self.web_target,
+        )
+        rendered_step["planner_source"] = "heuristic"
+        rendered_step["planner_rationale"] = (
+            f"structured HTTP follow-up after {self.tool} exit={self.exit_code}"
+        )
+        rendered_signature = planner_steps.step_signature(rendered_step)
+        if rendered_signature in self.completed or rendered_signature in self.pending:
+            return
+        next_steps.append(rendered_step)
+        self.pending.add(pending_signature)
+        self.pending.add(rendered_signature)
+
+    def push_mcp(
+        self,
+        next_steps: list[dict],
+        target: str,
+        method_name: str,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        signature = json.dumps(
+            {"tool": "mcp_probe", "target": target, "method": method_name, "params": params or {}},
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        pending_signature = f"mcp_probe:{signature}"
+        if pending_signature in self.pending:
+            return
+        rendered_step = planner_steps.render_mcp_probe_step(
+            target=target, method=method_name, params=params
+        )
+        rendered_step["planner_source"] = "heuristic"
+        rendered_step["planner_rationale"] = (
+            f"MCP follow-up after {self.tool} exit={self.exit_code}"
+        )
+        next_steps.append(rendered_step)
+        self.pending.add(pending_signature)
+
+    def push_burp(self, next_steps: list[dict], target: str, request_payload: dict[str, Any]) -> None:
+        if not self.burp_enabled:
+            return
+        rendered_step = planner_steps.render_burp_http_request_step(
+            request_payload=request_payload,
+            target=target,
+            host_target=self.host,
+            web_target=self.web_target,
+        )
+        rendered_step["planner_source"] = "heuristic_validation"
+        rendered_step["planner_rationale"] = (
+            "bounded Burp MCP replay for an interesting HTTP candidate"
+        )
+        rendered_signature = planner_steps.step_signature(rendered_step)
+        if rendered_signature in self.completed or rendered_signature in self.pending:
+            return
+        next_steps.append(rendered_step)
+        self.pending.add(rendered_signature)
+
+    def extract_mcp_call_candidates(self) -> list[dict[str, Any]]:
+        candidates: list[dict[str, Any]] = []
+        for item in self.observations:
+            if str(item.get("type", "")) != "service":
+                continue
+            value = str(item.get("value", ""))
+            prefix = "tool_call_candidate:"
+            if not value.startswith(prefix):
+                continue
+            parsed = planner_text.safe_json_structure(value[len(prefix) :])
+            if isinstance(parsed, dict):
+                candidates.append(parsed)
+        return candidates
+
+    def push_form(self, next_steps: list[dict], target: str, request_payload: dict) -> None:
+        if not planner_steps.heuristic_budget_remaining(
+            next_steps, {"http_request", "form_submit"}, limit=self.http_budget_limit
+        ):
+            return
+        action_url = str(request_payload.get("action", "") or target)
+        if not self.quick_focus(action_url):
+            return
+        signature = json.dumps(
+            {"tool": "form_submit", "target": target, "request": request_payload},
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        pending_signature = f"form_submit:{signature}"
+        if pending_signature in self.pending:
+            return
+        rendered_step = planner_steps.render_form_submit_step(
+            request_payload=request_payload,
+            target=target,
+            host_target=self.host,
+            web_target=self.web_target,
+        )
+        rendered_step["planner_source"] = "heuristic"
+        rendered_step["planner_rationale"] = (
+            f"form re-submission follow-up after {self.tool} exit={self.exit_code}"
+        )
+        rendered_signature = planner_steps.step_signature(rendered_step)
+        if rendered_signature in self.completed or rendered_signature in self.pending:
+            return
+        next_steps.append(rendered_step)
+        self.pending.add(pending_signature)
+        self.pending.add(rendered_signature)
+
+    def push_browser(self, next_steps: list[dict], target: str, request_payload: dict) -> None:
+        if not planner_steps.heuristic_budget_remaining(next_steps, {"browser_visit"}, limit=1):
+            return
+        browser_url = str(request_payload.get("url", "") or target)
+        if not self.quick_focus(browser_url):
+            return
+        signature_payload = {"url": planner_text.canonical_endpoint(browser_url)}
+        signature = json.dumps(
+            {
+                "tool": "browser_visit",
+                "target": planner_text.canonical_endpoint(target),
+                "request": signature_payload,
+            },
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        pending_signature = f"browser_visit:{signature}"
+        if pending_signature in self.pending:
+            return
+        rendered_step = planner_steps.render_browser_visit_step(
+            request_payload={"url": browser_url},
+            target=target,
+            host_target=self.host,
+            web_target=self.web_target,
+        )
+        rendered_step["planner_source"] = "heuristic"
+        rendered_step["planner_rationale"] = (
+            f"browser rendering follow-up after {self.tool} exit={self.exit_code}"
+        )
+        rendered_signature = planner_steps.step_signature(rendered_step)
+        if rendered_signature in self.completed or rendered_signature in self.pending:
+            return
+        next_steps.append(rendered_step)
+        self.pending.add(pending_signature)
+        self.pending.add(rendered_signature)
