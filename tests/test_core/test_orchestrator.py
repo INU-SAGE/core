@@ -545,6 +545,46 @@ def test_verification_followup_instruction_includes_structured_handoff():
     assert steps == []
 
 
+def test_verification_handoff_preserves_structured_blackbox_probes():
+    orchestrator = SAGECoreOrchestrator(profile="safe")
+    verification = {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "Reflection needs an execution control",
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+            {
+                "candidate_id": "candidate-xss",
+                "verdict": "inconclusive",
+                "evidence_basis": ["marker reflected"],
+                "contradictions": ["execution not observed"],
+                "exploit_conditions": ["HTML context must be executable"],
+                "missing_evidence": ["browser execution"],
+            }
+        ],
+        "probe_recommendations": [
+            {
+                "goal": "Check whether the reflected marker executes in a browser",
+                "tool": "dom_xss_probe",
+                "target": "same",
+                "params": {"url": "http://example.com/search?q={{payload}}"},
+                "success_criteria": "browser callback or controlled DOM marker",
+                "safety": "non-destructive marker only",
+            }
+        ],
+    }
+
+    handoff = orchestrator._verification_handoff_payload(verification)
+    instruction = orchestrator._verification_followup_instruction(verification)
+
+    assert handoff["analysis_mode"] == "blackbox"
+    assert handoff["candidate_assessments"][0]["candidate_id"] == "candidate-xss"
+    assert handoff["probe_recommendations"][0]["tool"] == "dom_xss_probe"
+    assert "Structured probe recommendations" in instruction
+    assert "dom_xss_probe" in instruction
+    assert orchestrator._should_continue_from_verification(verification, loop_index=0) is True
+
+
 def test_orchestrator_writes_candidate_driven_crs_candidates(monkeypatch, tmp_path):
     monkeypatch.setattr("sage.core.orchestrator.load_tools_manifest", lambda: {"tools": {"http_request": {"outputs": [], "policy": {}}}, "settings": {"safety": {"allowlist": [], "max_concurrency": 1}}})
     monkeypatch.setattr(SAGECoreOrchestrator, "_target_root_dir", classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "target"))

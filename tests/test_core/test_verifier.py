@@ -1,3 +1,5 @@
+import json
+
 from sage.core.verifier import VerificationJudge
 from sage.llm.client import LLMClientError
 from sage.memory.evidence_store import EvidenceStore
@@ -450,6 +452,141 @@ def test_summarizer_prompts_include_raw_stdout_for_evidence():
     assert "raw_evidence" in user_prompt
     assert "stdout" in user_prompt
     assert "uid=1000(user)" in user_prompt
+
+
+def test_blackbox_stage_prompt_contains_causal_evidence_and_probe_contract():
+    judge = VerificationJudge()
+    evidence = EvidenceStore()
+    evidence.add(
+        step={
+            "tool": "differential_probe",
+            "target": "http://example.com/search",
+            "params": {"param": "q", "location": "query", "baseline_value": "safe"},
+        },
+        result={
+            "runner": "builtin",
+            "exit_code": 0,
+            "stdout": "baseline q='safe' -> 200\ntest q=\"'\" -> 500",
+            "stderr": "",
+        },
+        observations=[
+            {
+                "type": "diff_finding",
+                "value": "SQLi",
+                "confidence": 0.72,
+                "status": "likely",
+                "why": "SQL error appeared only for crafted input",
+                "proof": {"baseline_status": 200, "test_status": 500},
+            }
+        ],
+    )
+
+    system_prompt, user_prompt = judge._build_stage_prompts(
+        stage_name="triage",
+        stage_goal="Review black-box evidence.",
+        target="http://example.com/search",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+        prior_stages=[],
+    )
+    payload = json.loads(user_prompt)
+    focus = payload["offline_focus"]
+
+    assert "black-box vulnerability analyst" in system_prompt
+    assert "probe_recommendations" in system_prompt
+    assert focus["analysis_mode"] == "blackbox"
+    assert focus["blackbox_evidence_quality"]["has_baseline_test_pair"] is True
+    proof = focus["candidates"][0]["evidence_slices"][0]["observations"][0]["proof"]
+    assert proof == {"baseline_status": 200, "test_status": 500}
+
+
+def test_probe_recommendations_become_backward_compatible_next_actions():
+    result = VerificationJudge._normalize_verification_result(
+        {
+            "verdict": "fail",
+            "final_score": 55,
+            "reason": "Needs a negative control",
+            "probe_recommendations": [
+                {
+                    "goal": "Compare tautology and contradiction responses twice",
+                    "tool": "differential_probe",
+                    "target": "same",
+                    "params": {"param": "id"},
+                    "success_criteria": "stable response split",
+                    "safety": "read-only payloads",
+                }
+            ],
+        }
+    )
+
+    assert VerificationJudge._is_valid_verification_result(result)
+    assert result["probe_recommendations"][0]["tool"] == "differential_probe"
+    assert "stable response split" in result["next_actions"][0]
+
+
+def test_pipeline_preserves_claude_blackbox_analysis_for_poc_stage(monkeypatch):
+    monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "claude-stage")
+    monkeypatch.delenv("SAGE_REVIEW_SECONDARY_LLM_MODEL", raising=False)
+    monkeypatch.setenv("SAGE_POC_LLM_MODEL", "codex-stage")
+
+    class _ClaudeTriage:
+        def generate_json(self, system_prompt: str, user_prompt: str):
+            return {
+                "verdict": "fail",
+                "final_score": 60,
+                "reason": "A paired control is still required",
+                "analysis_mode": "blackbox",
+                "candidate_assessments": [
+                    {
+                        "candidate_id": "candidate-sqli",
+                        "verdict": "inconclusive",
+                        "evidence_basis": ["crafted input caused an SQL error"],
+                        "contradictions": [],
+                        "exploit_conditions": ["input reaches a query"],
+                        "missing_evidence": ["paired boolean control"],
+                    }
+                ],
+                "probe_recommendations": [
+                    {
+                        "goal": "Run a paired boolean control",
+                        "tool": "differential_probe",
+                        "target": "same",
+                        "params": {"param": "id"},
+                        "success_criteria": "repeatable true/false split",
+                        "safety": "read-only",
+                    }
+                ],
+            }
+
+    class _CodexPocReview:
+        def generate_json(self, system_prompt: str, user_prompt: str):
+            return {"verdict": "fail", "final_score": 65, "reason": "PoC not complete"}
+
+    def _fake_from_env(prefix: str):
+        return _ClaudeTriage() if prefix == "SAGE_REVIEW_PRIMARY_LLM" else _CodexPocReview()
+
+    monkeypatch.setattr("sage.core.verifier.LLMClient.from_env", _fake_from_env)
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "http_request", "target": "http://example.com", "params": {}},
+        result={"runner": "builtin", "exit_code": 0, "stdout": "Status: 500", "stderr": ""},
+        observations=[{"type": "candidate_signal", "value": "SQLi:/item?id=1", "confidence": 0.6}],
+    )
+
+    result = VerificationJudge().evaluate(
+        target="http://example.com",
+        profile="safe",
+        report_md="# SAGE Report\n## Summary\n## Evidence",
+        evidence=evidence,
+        kg=KnowledgeGraph(),
+    )
+
+    assert result["analysis_mode"] == "blackbox"
+    assert result["candidate_assessments"][0]["verdict"] == "inconclusive"
+    assert result["probe_recommendations"][0]["tool"] == "differential_probe"
+    assert result["next_actions"]
 
 
 def test_build_stage_prompts_use_summarized_evidence_only():

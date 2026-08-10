@@ -182,6 +182,15 @@ Recommended `Codex -> Claude -> Codex` split:
 - leave `SAGE_REVIEW_SECONDARY_LLM_*` unset
 - `SAGE_POC_LLM_*`: Codex
 
+When source code is unavailable, the Claude review stage receives a structured black-box
+evidence bundle rather than only a report excerpt. The bundle retains request surfaces,
+benign baselines, crafted-input results, deterministic status/proof metadata, evidence gaps,
+and whether code context was present. Claude can return candidate-level assessments plus
+bounded `probe_recommendations` with a tool, target, parameters, success criteria, and safety
+constraints. Failed or inconclusive verification feeds those recommendations back to the
+Codex planner for the next verification loop. Reflection, parser errors, response divergence,
+and latency changes are treated as hypotheses until suitable controls establish causality.
+
 Start from the included template:
 
 ```bash
