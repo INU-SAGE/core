@@ -555,6 +555,9 @@ class SAGECoreOrchestrator:
     @staticmethod
     def _verification_followup_instruction(verification: dict) -> str:
         next_actions = [str(item).strip() for item in (verification.get("next_actions", []) or []) if str(item).strip()]
+        probe_recommendations = [
+            item for item in (verification.get("probe_recommendations", []) or []) if isinstance(item, dict)
+        ][:5]
         reason = str(verification.get("reason", "") or "").strip()
         parts = ["Use verification feedback to plan the next highest-signal validation steps."]
         if reason:
@@ -562,6 +565,9 @@ class SAGECoreOrchestrator:
         if next_actions:
             parts.append("Required follow-up actions:")
             parts.extend(f"- {item}" for item in next_actions[:5])
+        if probe_recommendations:
+            parts.append("Structured probe recommendations (preserve tool, target, params, success criteria, and safety constraints):")
+            parts.append(json.dumps(probe_recommendations, ensure_ascii=True))
         return "\n".join(parts)
 
     @staticmethod
@@ -631,6 +637,13 @@ class SAGECoreOrchestrator:
             "execution_required": True,
             "reason": str(verification.get("reason", "") or "").strip(),
             "next_actions": [str(item).strip() for item in (verification.get("next_actions", []) or []) if str(item).strip()][:6],
+            "analysis_mode": str(verification.get("analysis_mode", "") or "").strip(),
+            "candidate_assessments": [
+                item for item in (verification.get("candidate_assessments", []) or []) if isinstance(item, dict)
+            ][:8],
+            "probe_recommendations": [
+                item for item in (verification.get("probe_recommendations", []) or []) if isinstance(item, dict)
+            ][:8],
             "known_values": self._extract_known_values(self.evidence),
             "must_not_stop_at_static_analysis": True,
         }
@@ -1078,6 +1091,8 @@ class SAGECoreOrchestrator:
                     "score": verification.get("final_score"),
                     "reason": verification.get("reason", ""),
                     "next_actions": verification.get("next_actions", []),
+                    "candidate_assessments": verification.get("candidate_assessments", []),
+                    "probe_recommendations": verification.get("probe_recommendations", []),
                     "handoff": handoff,
                 },
                 ensure_ascii=True,
@@ -1103,7 +1118,11 @@ class SAGECoreOrchestrator:
         if str(verification.get("verdict", "")).strip().lower() == "pass":
             return False
         next_actions = verification.get("next_actions", []) or []
-        return any(str(item).strip() for item in next_actions)
+        probe_recommendations = verification.get("probe_recommendations", []) or []
+        return any(str(item).strip() for item in next_actions) or any(
+            isinstance(item, dict) and str(item.get("goal", "") or "").strip()
+            for item in probe_recommendations
+        )
 
     @staticmethod
     def _summarize_run_logs(run_logs: list[dict]) -> str:

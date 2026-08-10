@@ -401,6 +401,7 @@ class AdaptivePlannerSelfCorrection:
             "If the observations, stdout/stderr, source snippets, or instruction suggest crypto-oracle behavior, credential recovery, or a likely flag/challenge secret, "
             "prefer concrete extraction and proof over more reconnaissance, and treat recovered flag-like values as the primary goal. "
             "If the instruction contains VERIFICATION_HANDOFF_JSON, treat it as authoritative Claude review state: continue from its phase, execute its next actions, and do not stop at explanation. "
+            "When that handoff contains probe_recommendations, translate each bounded recommendation into the matching available tool action, preserve its target/params and safety constraints, and use its success_criteria to choose the highest-signal probe first. "
             "If the instruction indicates wargame mode, prioritize credentials, secrets, flags, flag.txt, and shortest exploit path over generic enumeration. "
             "When MCP observations are present, prefer mcp_call actions for initialize, tools/list, resources/list, prompts/list, "
             "and safe read-only tools/call follow-ups over generic web crawling. "

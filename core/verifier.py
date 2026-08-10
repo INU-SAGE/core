@@ -162,6 +162,28 @@ class VerificationJudge:
                     reason = f"Model returned {verdict} with score {normalized.get('final_score')}."
         if reason:
             normalized["reason"] = reason
+        recommendations = normalized.get("probe_recommendations")
+        if isinstance(recommendations, list):
+            normalized["probe_recommendations"] = [
+                item for item in recommendations[:8] if isinstance(item, dict)
+            ]
+            next_actions = normalized.get("next_actions")
+            if not isinstance(next_actions, list):
+                next_actions = []
+            for recommendation in normalized["probe_recommendations"]:
+                goal = str(recommendation.get("goal", "") or "").strip()
+                tool = str(recommendation.get("tool", "") or "").strip()
+                success = str(recommendation.get("success_criteria", "") or "").strip()
+                if not goal:
+                    continue
+                action = goal
+                if tool:
+                    action += f" using {tool}"
+                if success:
+                    action += f"; success criteria: {success}"
+                if action not in next_actions:
+                    next_actions.append(action)
+            normalized["next_actions"] = next_actions[:12]
         return normalized
 
     @staticmethod
@@ -184,6 +206,12 @@ class VerificationJudge:
         for key in ("strengths", "risks", "next_actions"):
             value = result.get(key)
             if value is not None and not isinstance(value, list):
+                return False
+        for key in ("candidate_assessments", "probe_recommendations"):
+            value = result.get(key)
+            if value is not None and (
+                not isinstance(value, list) or any(not isinstance(item, dict) for item in value)
+            ):
                 return False
         return True
 
@@ -309,7 +337,18 @@ class VerificationJudge:
 
     @staticmethod
     def _verification_json_contract(extra_keys: list[str] | None = None) -> str:
-        allowed = ["verdict", "final_score", "reason", "dimension_scores", "strengths", "risks", "next_actions"]
+        allowed = [
+            "verdict",
+            "final_score",
+            "reason",
+            "dimension_scores",
+            "strengths",
+            "risks",
+            "next_actions",
+            "analysis_mode",
+            "candidate_assessments",
+            "probe_recommendations",
+        ]
         if extra_keys:
             allowed.extend(extra_keys)
         allowed_text = ", ".join(allowed)
@@ -325,6 +364,11 @@ class VerificationJudge:
             "dimension_scores, strengths, risks, next_actions are optional. "
             "If dimension_scores is present, it should contain integer values. "
             "If strengths, risks, or next_actions are present, each must be a JSON array of short strings. "
+            "analysis_mode, when present, must be 'blackbox', 'hybrid', or 'code'. "
+            "candidate_assessments, when present, must be an array of objects with candidate_id, verdict, evidence_basis, "
+            "contradictions, exploit_conditions, and missing_evidence. "
+            "probe_recommendations, when present, must be an array of objects with goal, tool, target, params, "
+            "success_criteria, and safety. Use only tools present in the supplied evidence or planner tool vocabulary. "
             "If unsure, still return valid JSON in the required schema. "
             "Example valid response: "
             "{\"verdict\":\"pass\",\"final_score\":82,\"reason\":\"Evidence is consistent and sufficient for a passing run.\","
@@ -403,6 +447,11 @@ class VerificationJudge:
             "You are a strict verification judge for a security orchestration run. "
             "You validate the provided finding evidence; do not perform PoC execution. "
             "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
+            "When code_context_present is false, act as a black-box vulnerability analyst: reconstruct the tested request surface, "
+            "separate observations from causal proof, compare benign baselines with crafted inputs and negative controls, check repeatability, "
+            "and identify contradictions or alternate explanations. Reflection, parser errors, status changes, latency changes, and scanner labels "
+            "alone do not prove exploitability. Authorization findings require an identity/object boundary; time-based findings require repeated controls; "
+            "blind findings require a correlated callback. Return candidate_assessments and concrete, bounded probe_recommendations for unresolved candidates. "
             + self._verification_json_contract()
         )
         if is_mcp_audit:
@@ -452,6 +501,9 @@ class VerificationJudge:
             "You are a strict verification judge for a security orchestration run. "
             "You validate the provided finding evidence; do not perform PoC execution. "
             "Judge only from Codex-provided evidence, use likely or inconclusive when evidence is incomplete, and include exploitability conditions, blockers, missing evidence, and safe PoC constraints when possible. "
+            "When code_context_present is false, act as a black-box vulnerability analyst: build an evidence chain from request surface to baseline, crafted input, negative control, repeated result, and impact. "
+            "Treat reflection, error messages, response divergence, latency, and tool labels as hypotheses unless causal controls support them. "
+            "For every unresolved candidate, return a structured candidate_assessment and the smallest safe probe_recommendation that could confirm or reject it. "
             f"Stage={stage_name}. {stage_goal} "
             + self._verification_json_contract(extra_keys=["approved", "needs_poc", "poc_focus", "rationale"])
             + " approved must be a boolean. needs_poc must be a boolean. poc_focus must be a short string. rationale must be a short string."
@@ -606,6 +658,15 @@ class VerificationJudge:
                         llm_result = recovered
                 if not self._is_valid_verification_result(llm_result):
                     raise LLMClientError(f"invalid verification schema from {env_prefix}")
+                if last_success is not None:
+                    # Claude triage often supplies the detailed black-box reasoning while a
+                    # later PoC judge returns only the final score. Keep the richer analysis
+                    # available to the orchestrator instead of burying it in stage history.
+                    for key in ("analysis_mode", "candidate_assessments", "probe_recommendations"):
+                        if not llm_result.get(key) and last_success.get(key):
+                            llm_result[key] = last_success[key]
+                    if not llm_result.get("next_actions") and last_success.get("next_actions"):
+                        llm_result["next_actions"] = last_success["next_actions"]
                 stages.append(
                     {
                         "stage": stage_name,

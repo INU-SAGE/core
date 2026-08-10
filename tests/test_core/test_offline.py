@@ -33,6 +33,49 @@ def test_build_offline_focus_bundle_contains_compact_candidate_evidence():
     assert "stdout_excerpt" in bundle["candidates"][0]["evidence_slices"][0]
 
 
+def test_offline_focus_preserves_blackbox_causal_proof_and_quality():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={
+            "tool": "differential_probe",
+            "target": "http://example.com/item",
+            "params": {"param": "id", "location": "query", "baseline_value": "1"},
+        },
+        result={
+            "runner": "builtin",
+            "exit_code": 0,
+            "stdout": "baseline id='1' -> 200\ntest id=\"1'\" -> 500",
+            "stderr": "",
+        },
+        observations=[
+            {
+                "type": "diff_finding",
+                "value": "SQLi",
+                "confidence": 0.9,
+                "status": "confirmed",
+                "why": "Repeated true/false responses diverged",
+                "proof": {
+                    "mode": "paired",
+                    "true": "1 AND 1=1",
+                    "false": "1 AND 1=2",
+                },
+            }
+        ],
+    )
+
+    bundle = build_offline_focus_bundle("http://example.com", evidence)
+    quality = bundle["blackbox_evidence_quality"]
+    observation = bundle["candidates"][0]["evidence_slices"][0]["observations"][0]
+
+    assert bundle["analysis_mode"] == "blackbox"
+    assert quality["has_baseline_test_pair"] is True
+    assert quality["proof_backed_signal_count"] == 1
+    assert quality["confirmed_signal_count"] == 1
+    assert observation["status"] == "confirmed"
+    assert observation["proof"]["mode"] == "paired"
+    assert observation["why"] == "Repeated true/false responses diverged"
+
+
 def test_write_candidate_files_splits_findings_by_candidate(tmp_path):
     evidence = EvidenceStore()
     evidence.add(

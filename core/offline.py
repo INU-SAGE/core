@@ -5,7 +5,7 @@ from pathlib import Path
 import json
 
 from sage.core.candidates import CandidateQueue
-from sage.memory.evidence_store import EvidenceStore
+from sage.memory.evidence_store import EvidenceStore, redact_sensitive_text
 from sage.utils.io import write_text
 
 
@@ -14,6 +14,97 @@ def _compact_text(text: str, limit: int = 700) -> str:
     if len(compact) <= limit:
         return compact
     return compact[: max(0, limit - 3)].rstrip() + "..."
+
+
+def _bounded_structure(value: Any, *, depth: int = 0) -> Any:
+    """Keep proof metadata useful to a verifier without forwarding unbounded output."""
+    if depth >= 4:
+        return _compact_text(redact_sensitive_text(value), limit=240)
+    if isinstance(value, dict):
+        return {
+            str(key)[:80]: _bounded_structure(item, depth=depth + 1)
+            for key, item in list(value.items())[:24]
+        }
+    if isinstance(value, (list, tuple)):
+        return [_bounded_structure(item, depth=depth + 1) for item in list(value)[:16]]
+    if isinstance(value, str):
+        return _compact_text(redact_sensitive_text(value), limit=500)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return _compact_text(redact_sensitive_text(value), limit=240)
+
+
+def _observation_slice(observation: dict[str, Any]) -> dict[str, Any]:
+    sliced = {
+        "type": observation.get("type"),
+        "value": _bounded_structure(observation.get("value")),
+        "confidence": observation.get("confidence"),
+    }
+    # Differential/OOB/auth probes already produce causal proof here. Preserve it for
+    # black-box review instead of reducing every observation to a label and confidence.
+    for key in ("status", "why", "markers", "proof", "source"):
+        if observation.get(key) is not None:
+            sliced[key] = _bounded_structure(observation.get(key))
+    return sliced
+
+
+def blackbox_quality_summary(evidence: EvidenceStore) -> dict[str, Any]:
+    records = evidence.to_list()
+    observations = [obs for item in records for obs in (item.get("observations", []) or [])]
+    observation_types = {str(obs.get("type", "") or "") for obs in observations}
+    dynamic_tools = {
+        "http_request",
+        "form_submit",
+        "browser_visit",
+        "differential_probe",
+        "authz_probe",
+        "oob_probe",
+        "dom_xss_probe",
+        "xss_exfil_probe",
+        "ssti_probe",
+        "nosqli_probe",
+        "mass_assignment_probe",
+        "misconfig_probe",
+        "mcp_probe",
+    }
+    dynamic_records = [
+        item for item in records if str((item.get("step", {}) or {}).get("tool", "")) in dynamic_tools
+    ]
+    proof_backed = [obs for obs in observations if isinstance(obs.get("proof"), dict) and obs.get("proof")]
+    confirmed = [obs for obs in observations if str(obs.get("status", "")).lower() == "confirmed"]
+    differential = [obs for obs in observations if str(obs.get("type", "")) == "diff_finding"]
+    code_context_present = bool(observation_types.intersection({"code_snippet", "symbol_match", "risky_symbol"}))
+    has_baseline_pair = any(
+        str((item.get("step", {}) or {}).get("tool", "")) == "differential_probe"
+        or ("baseline" in str(item.get("stdout", "")).lower() and "test" in str(item.get("stdout", "")).lower())
+        for item in records
+    )
+    failed_records = sum(1 for item in records if int(item.get("exit_code") or 0) != 0)
+
+    gaps: list[str] = []
+    if dynamic_records and not has_baseline_pair:
+        gaps.append("No explicit benign baseline versus crafted-input comparison was recorded")
+    if differential and not proof_backed:
+        gaps.append("Differential findings lack structured causal proof metadata")
+    if observations and not confirmed:
+        gaps.append("No observation is marked confirmed by a deterministic probe")
+    if failed_records:
+        gaps.append(f"{failed_records} evidence-producing step(s) failed and may weaken coverage")
+    if not dynamic_records:
+        gaps.append("No dynamic request, browser, differential, authorization, or OOB evidence was recorded")
+
+    return {
+        "analysis_mode": "hybrid" if code_context_present else "blackbox",
+        "code_context_present": code_context_present,
+        "dynamic_record_count": len(dynamic_records),
+        "observation_count": len(observations),
+        "confirmed_signal_count": len(confirmed),
+        "differential_signal_count": len(differential),
+        "proof_backed_signal_count": len(proof_backed),
+        "has_baseline_test_pair": has_baseline_pair,
+        "failed_record_count": failed_records,
+        "evidence_gaps": gaps[:6],
+    }
 
 
 def evidence_record_score(item: dict[str, Any]) -> dict[str, Any]:
@@ -66,14 +157,15 @@ def evidence_slice(item: dict[str, Any]) -> dict[str, Any]:
             "url": params.get("url"),
             "path": params.get("path"),
             "params": params.get("params"),
+            "parameter": params.get("param"),
+            "location": params.get("location"),
+            "baseline_value": _bounded_structure(params.get("baseline_value")),
+            "template_id": params.get("template_id"),
             "data_keys": sorted(list((params.get("data") or {}).keys())) if isinstance(params.get("data"), dict) else [],
             "json_keys": sorted(list((params.get("json") or {}).keys())) if isinstance(params.get("json"), dict) else [],
         },
         "exit_code": item.get("exit_code"),
-        "observations": [
-            {"type": obs.get("type"), "value": obs.get("value"), "confidence": obs.get("confidence")}
-            for obs in (item.get("observations", []) or [])[:12]
-        ],
+        "observations": [_observation_slice(obs) for obs in (item.get("observations", []) or [])[:12]],
         "stdout_excerpt": _compact_text(str(item.get("stdout", "") or "")),
         "stderr_excerpt": _compact_text(str(item.get("stderr", "") or ""), limit=300),
         "deterministic_score": scored["score"],
@@ -105,11 +197,14 @@ def build_offline_focus_bundle(
                 "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe.",
             }
         )
+    quality = blackbox_quality_summary(evidence)
     return {
         "mode": "offline_zap_style",
+        "analysis_mode": quality["analysis_mode"],
         "target": target,
         "candidate_count": len(candidates),
         "candidates": candidates,
+        "blackbox_evidence_quality": quality,
         "checks": {
             "remote_llm_required": False,
             "planner_strategy": "deterministic_passive_plus_scoped_active_probes",
