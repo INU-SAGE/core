@@ -86,3 +86,7 @@ def test_verifier_attaches_confirmations():
     )
     assert result["confirmation_summary"]["confirmed"] == 1
     assert any(f["vuln_class"] == "RCE" for f in result["confirmations"])
+    assert result["finding_verdict"] == "confirmed"
+    assert result["finding_decision_policy"]["llm_can_override"] is False
+    assert all(f["authority"] == "deterministic_confirmation" for f in result["confirmations"])
+    assert all(f["llm_overridable"] is False for f in result["confirmations"])

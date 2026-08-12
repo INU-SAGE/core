@@ -27,6 +27,31 @@ def test_candidate_queue_ranks_and_deduplicates_evidence():
     assert queue.candidates[0].score == 1.0
     assert len(queue.candidates) == 2
     assert queue.candidates[1].vuln_class == "XSS"
+    assert queue.candidates[1].support_count == 2
+    assert queue.candidates[1].source_tools == ["http_request"]
+    assert queue.candidates[1].signal_types == ["reflection"]
+
+
+def test_candidate_queue_rewards_independent_tool_and_signal_corroboration():
+    evidence = EvidenceStore()
+    evidence.add(
+        step={"tool": "symbol_search", "target": "http://example.com/search", "params": {"query": "innerHTML"}},
+        result={"runner": "builtin_code", "exit_code": 0, "stdout": "xss sink", "stderr": ""},
+        observations=[{"type": "risky_symbol", "value": "xss sink innerHTML", "confidence": 0.7}],
+    )
+    evidence.add(
+        step={"tool": "http_request", "target": "http://example.com/search", "params": {}},
+        result={"runner": "builtin", "exit_code": 0, "stdout": "reflected marker", "stderr": ""},
+        observations=[{"type": "reflection", "value": "xss marker", "confidence": 0.7}],
+    )
+
+    candidate = CandidateQueue.from_evidence("http://example.com", evidence).candidates[0]
+
+    assert candidate.vuln_class == "XSS"
+    assert candidate.support_count == 2
+    assert candidate.score > CandidateQueue._score_signal("reflection", "xss marker", 0.7, "http_request", "reflected marker")
+    assert candidate.source_tools == ["http_request", "symbol_search"]
+    assert candidate.signal_types == ["reflection", "risky_symbol"]
 
 
 def test_candidate_queue_limit_keeps_top_k():

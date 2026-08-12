@@ -12,6 +12,7 @@ from typing import Any
 
 from sage.core import planner_commands
 from sage.core import planner_steps
+from sage.memory.evidence_store import redact_sensitive_text
 from sage.targets import detect_target_spec
 
 
@@ -51,6 +52,7 @@ def normalize_llm_steps(
     planner_source: str = "agentic_primary",
     planner_rationale: str = "",
     planner_review_rationale: str = "",
+    available_evidence_ids: set[str] | None = None,
 ) -> list[dict]:
     next_steps = llm_result.get("next_steps", [])
     if not isinstance(next_steps, list):
@@ -62,6 +64,7 @@ def normalize_llm_steps(
     normalized: list[dict] = []
     temp_pending = set(pending_tools)
     temp_pending_step_signatures: set[str] = set()
+    available_refs = {str(ref).strip() for ref in (available_evidence_ids or set()) if str(ref).strip()}
 
     def _step_signature(step_item: dict) -> str:
         try:
@@ -73,6 +76,51 @@ def normalize_llm_steps(
     for item in next_steps[: max_llm_steps]:
         if not isinstance(item, dict):
             continue
+        raw_refs = item.get("evidence_refs", [])
+        if not isinstance(raw_refs, list):
+            continue
+        proposed_refs = [str(ref).strip() for ref in raw_refs if str(ref).strip()]
+        if available_refs and (not proposed_refs or any(ref not in available_refs for ref in proposed_refs)):
+            # Once evidence exists, every model-originated action must cite only real ledger ids.
+            continue
+        valid_evidence_refs = proposed_refs if available_refs else []
+
+        raw_preconditions = item.get("preconditions", [])
+        raw_expected = item.get("expected_observations", [])
+        preconditions = (
+            [redact_sensitive_text(value)[:300] for value in raw_preconditions[:10]]
+            if isinstance(raw_preconditions, list)
+            else []
+        )
+        expected_observations = (
+            [redact_sensitive_text(value)[:300] for value in raw_expected[:10]]
+            if isinstance(raw_expected, list)
+            else []
+        )
+        hypothesis = redact_sensitive_text(item.get("hypothesis") or planner_rationale or llm_rationale_text)[:1_000]
+        try:
+            hypothesis_confidence = max(0.0, min(float(item.get("hypothesis_confidence", 0.5)), 1.0))
+        except (TypeError, ValueError):
+            hypothesis_confidence = 0.5
+        has_grounding_metadata = bool(
+            available_refs
+            or proposed_refs
+            or any(
+                key in item
+                for key in ("hypothesis", "hypothesis_confidence", "preconditions", "expected_observations")
+            )
+        )
+
+        def _apply_grounding(rendered: dict) -> dict:
+            if not has_grounding_metadata:
+                return rendered
+            rendered["evidence_refs"] = list(valid_evidence_refs)
+            rendered["hypothesis"] = hypothesis
+            rendered["hypothesis_confidence"] = hypothesis_confidence
+            rendered["preconditions"] = list(preconditions)
+            rendered["expected_observations"] = list(expected_observations)
+            return rendered
+
         tool_name = str(item.get("tool", "")).strip()
         command = str(item.get("command", "")).strip()
         action = str(item.get("action", "")).strip().lower()
@@ -109,9 +157,10 @@ def normalize_llm_steps(
                 params=method_params,
             )
             rendered_step["planner_source"] = planner_source
-            rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
+            rendered_step["planner_rationale"] = redact_sensitive_text(planner_rationale or llm_rationale_text)[:1_000]
             if planner_review_rationale:
-                rendered_step["planner_review_rationale"] = planner_review_rationale
+                rendered_step["planner_review_rationale"] = redact_sensitive_text(planner_review_rationale)[:1_000]
+            _apply_grounding(rendered_step)
             normalized.append(rendered_step)
             temp_pending.add(f"mcp_probe:{method_name}")
             continue
@@ -148,9 +197,10 @@ def normalize_llm_steps(
                         web_target=web_target,
                     )
             rendered_step["planner_source"] = planner_source
-            rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
+            rendered_step["planner_rationale"] = redact_sensitive_text(planner_rationale or llm_rationale_text)[:1_000]
             if planner_review_rationale:
-                rendered_step["planner_review_rationale"] = planner_review_rationale
+                rendered_step["planner_review_rationale"] = redact_sensitive_text(planner_review_rationale)[:1_000]
+            _apply_grounding(rendered_step)
             rendered_signature = _step_signature(rendered_step)
             if rendered_signature in temp_pending_step_signatures:
                 continue
@@ -165,9 +215,10 @@ def normalize_llm_steps(
                 normalized_repo_tool = planner_commands.normalize_repo_command_as_tool(command, step_target)
                 if normalized_repo_tool is not None:
                     normalized_repo_tool["planner_source"] = planner_source
-                    normalized_repo_tool["planner_rationale"] = planner_rationale or llm_rationale_text
+                    normalized_repo_tool["planner_rationale"] = redact_sensitive_text(planner_rationale or llm_rationale_text)[:1_000]
                     if planner_review_rationale:
-                        normalized_repo_tool["planner_review_rationale"] = planner_review_rationale
+                        normalized_repo_tool["planner_review_rationale"] = redact_sensitive_text(planner_review_rationale)[:1_000]
+                    _apply_grounding(normalized_repo_tool)
                     rendered_signature = _step_signature(normalized_repo_tool)
                     if rendered_signature in temp_pending_step_signatures:
                         continue
@@ -190,9 +241,10 @@ def normalize_llm_steps(
         params = params if isinstance(params, dict) else {}
         rendered_step = planner_steps.render_step(tool_name, step_target, params)
         rendered_step["planner_source"] = planner_source
-        rendered_step["planner_rationale"] = planner_rationale or llm_rationale_text
+        rendered_step["planner_rationale"] = redact_sensitive_text(planner_rationale or llm_rationale_text)[:1_000]
         if planner_review_rationale:
-            rendered_step["planner_review_rationale"] = planner_review_rationale
+            rendered_step["planner_review_rationale"] = redact_sensitive_text(planner_review_rationale)[:1_000]
+        _apply_grounding(rendered_step)
         normalized.append(rendered_step)
         temp_pending.add(tool_name)
     return normalized

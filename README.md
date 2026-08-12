@@ -158,6 +158,15 @@ SAGE's main workflow follows a RoboDuck-style candidate-driven CRS shape without
 SAGE first collects deterministic evidence, converts it into a ranked bug-candidate queue, keeps only the configured top candidates, and records the queue in `candidates.json`.
 Patch generation is off by default; enable it only for separate experiments.
 
+Each executed probe is also recorded as an evidence-linked attack-graph slice:
+`cited evidence -> hypothesis -> probe -> produced evidence -> observations`. Once evidence
+exists, LLM-proposed follow-up steps must cite exact IDs from the available evidence set;
+missing or invented references are rejected. Candidate scores can increase through independent
+evidence, tool, and signal-type corroboration, but every bonus is bounded. Deterministic
+confirmation remains the authority for per-finding status: LLM review may judge the overall run
+or evidence quality, but cannot override `finding_verdict` or the individual confirmation
+records.
+
 Useful controls:
 
 - `--max-candidates N`: keep the top N candidates for triage

@@ -496,9 +496,26 @@ class VerificationJudge:
 
     def evaluate(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any]:
         result = self._evaluate_verdict(target=target, profile=profile, report_md=report_md, evidence=evidence, kg=kg)
-        findings = confirm_findings(evidence)
+        findings = []
+        for finding in confirm_findings(evidence):
+            authoritative = dict(finding)
+            authoritative["authority"] = "deterministic_confirmation"
+            authoritative["llm_overridable"] = False
+            findings.append(authoritative)
         result["confirmations"] = findings
         result["confirmation_summary"] = confirmation_summarize(findings)
+        status_order = {"confirmed": 3, "likely": 2, "suspected": 1}
+        strongest = max(
+            (str(item.get("status", "")).lower() for item in findings),
+            key=lambda status: status_order.get(status, 0),
+            default="inconclusive",
+        )
+        result["finding_verdict"] = strongest
+        result["finding_decision_policy"] = {
+            "authority": "deterministic_confirmation",
+            "llm_can_override": False,
+            "llm_verdict_scope": "overall run and evidence quality only",
+        }
         return result
 
     def _evaluate_verdict(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any]:

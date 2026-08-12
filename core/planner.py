@@ -228,6 +228,7 @@ class AdaptivePlannerSelfCorrection:
         profile: str,
         force: bool,
         tools_manifest: dict,
+        available_evidence_ids: set[str] | None = None,
     ) -> list[dict]:
         if self._secondary_llm_usable is False:
             return planner_normalize.normalize_llm_steps(
@@ -242,6 +243,7 @@ class AdaptivePlannerSelfCorrection:
                 max_llm_steps=self.max_llm_steps,
                 planner_source="agentic_primary",
                 planner_rationale=str(primary_result.get("rationale", "") or ""),
+                available_evidence_ids=available_evidence_ids,
             )
 
         clients = self._planner_clients()
@@ -258,6 +260,7 @@ class AdaptivePlannerSelfCorrection:
                 max_llm_steps=self.max_llm_steps,
                 planner_source="agentic_primary",
                 planner_rationale=str(primary_result.get("rationale", "") or ""),
+                available_evidence_ids=available_evidence_ids,
             )
 
         review_client = clients[1][1]
@@ -266,6 +269,7 @@ class AdaptivePlannerSelfCorrection:
             "Review the first planner's proposed steps, remove noisy or unsafe steps, and improve the plan if needed. "
             + UNTRUSTED_DATA_SYSTEM_RULES
             + "Never propose command or agent_shell steps; use only listed typed tools and structured actions. "
+            "When evidence ids are available, every retained step must cite a non-empty evidence_refs list containing only those ids. "
             "Return strict JSON with keys: rationale, next_steps. "
             "Each step must follow the same schema as the first planner output."
         )
@@ -279,6 +283,7 @@ class AdaptivePlannerSelfCorrection:
             "completed_tools": sorted(list(completed_tools)),
             "pending_tools": sorted(list(pending_tools)),
             "first_planner_output": primary_result,
+            "available_evidence_ids": sorted(available_evidence_ids or set()),
         }
         if not self._acquire_llm_call("planner_secondary"):
             return planner_normalize.normalize_llm_steps(
@@ -293,6 +298,7 @@ class AdaptivePlannerSelfCorrection:
                 max_llm_steps=self.max_llm_steps,
                 planner_source="agentic_primary",
                 planner_rationale=str(primary_result.get("rationale", "") or ""),
+                available_evidence_ids=available_evidence_ids,
             )
         try:
             reviewed = review_client.generate_json(
@@ -313,6 +319,7 @@ class AdaptivePlannerSelfCorrection:
                 planner_source="agentic_dual",
                 planner_rationale=str(primary_result.get("rationale", "") or ""),
                 planner_review_rationale=str(reviewed.get("rationale", "") or ""),
+                available_evidence_ids=available_evidence_ids,
             )
             if normalized:
                 return normalized
@@ -331,6 +338,7 @@ class AdaptivePlannerSelfCorrection:
             max_llm_steps=self.max_llm_steps,
             planner_source="agentic_primary",
             planner_rationale=str(primary_result.get("rationale", "") or ""),
+            available_evidence_ids=available_evidence_ids,
         )
 
     def _llm_agent_next_steps(
@@ -380,6 +388,7 @@ class AdaptivePlannerSelfCorrection:
             "Your recon role is to find vulnerability candidates, not to make the final vulnerability judgment. "
             + UNTRUSTED_DATA_SYSTEM_RULES
             + "Never propose command or agent_shell steps; use only listed typed tools and structured actions. "
+            "When available evidence ids are present, every next step must include evidence_refs with one or more exact ids, plus hypothesis, preconditions, and expected_observations. "
             "Only produce candidates and follow-up steps grounded in evidence; mark uncertain parts as unknown and preserve source, sink, controls, missing evidence, and false-positive reasons for Claude validation. "
             "Return strict JSON with keys: rationale, next_steps. "
             "next_steps must be a list of up to 5 items. "
@@ -417,6 +426,11 @@ class AdaptivePlannerSelfCorrection:
         visible_forms = [item for item in visible_forms if isinstance(item, dict)]
         
         kg_summary = kg.summary() if kg and hasattr(kg, "summary") else {}
+        available_evidence_ids = {
+            str(value).strip()
+            for value in (kg_summary.get("evidence_ids", []) if isinstance(kg_summary, dict) else [])
+            if str(value).strip()
+        }
 
         user_prompt = {
             "target": target,
@@ -473,6 +487,7 @@ class AdaptivePlannerSelfCorrection:
                 profile=profile,
                 force=force,
                 tools_manifest=tools_manifest,
+                available_evidence_ids=available_evidence_ids,
             )
         except LLMClientError:
             self._llm_usable = False
@@ -509,6 +524,7 @@ class AdaptivePlannerSelfCorrection:
             "Your recon role is to find vulnerability candidates, not to make the final vulnerability judgment. "
             + UNTRUSTED_DATA_SYSTEM_RULES
             + "Never propose command or agent_shell steps; use repo_index and symbol_search only. "
+            "When available evidence ids are present, every next step must include evidence_refs with one or more exact ids, plus hypothesis, preconditions, and expected_observations. "
             "Only produce candidates and follow-up steps grounded in evidence; mark uncertain parts as unknown and preserve source, sink, controls, missing evidence, and false-positive reasons for Claude validation. "
             "Return strict JSON with keys: rationale, next_steps. "
             "next_steps must be a list of up to 5 items. "
@@ -522,6 +538,11 @@ class AdaptivePlannerSelfCorrection:
         )
 
         kg_summary = kg.summary() if kg and hasattr(kg, "summary") else {}
+        available_evidence_ids = {
+            str(value).strip()
+            for value in (kg_summary.get("evidence_ids", []) if isinstance(kg_summary, dict) else [])
+            if str(value).strip()
+        }
 
         user_prompt = {
             "target": target,
@@ -561,6 +582,7 @@ class AdaptivePlannerSelfCorrection:
                 profile=profile,
                 force=force,
                 tools_manifest=tools_manifest,
+                available_evidence_ids=available_evidence_ids,
             )
             return [item for item in reviewed if item.get("tool") in {"repo_index", "symbol_search"}]
         except LLMClientError:

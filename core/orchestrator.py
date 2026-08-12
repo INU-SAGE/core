@@ -335,7 +335,8 @@ class SAGECoreOrchestrator:
             "planner_rationale": observation["rationale"] or f"autonomous {vuln_class} finding",
         }
         result = {"observations": [observation], "stdout": observation["rationale"], "stderr": "", "exit_code": 0, "runner": "builtin"}
-        self.evidence.add(step, result, [observation])
+        evidence_item = self.evidence.add(step, result, [observation])
+        self.kg.apply_evidence(evidence_item)
 
     def _configure_identities(self, identities: list[dict]) -> None:
         """Load operator-provided identities onto the HTTP runner for the access-control probe.
@@ -481,7 +482,8 @@ class SAGECoreOrchestrator:
             "stdout": f"OOB callbacks confirmed: {', '.join(classes) or 'exfil'}",
             "stderr": "",
         }
-        self.evidence.add(step, result, observations)
+        evidence_item = self.evidence.add(step, result, observations)
+        self.kg.apply_evidence(evidence_item)
 
     @staticmethod
     def _verification_driven_max_loops() -> int:
