@@ -13,7 +13,7 @@ heuristics. Packs are pure functions returning ``list[dict]`` observation hints:
 
 ``packs_for`` selects which packs a run should emit based on its profile/mode: generic,
 API-exposure and hygiene signals apply everywhere, while the CTF/wargame pack is scoped to
-explicit challenge runs so it does not pollute generic scanning (see sagereview.md 8.3).
+explicit challenge runs so it does not pollute generic scanning.
 When a caller does not restrict packs (``ALL_PACKS``), all run — preserving prior behavior
 for direct ``HTTPRunner`` callers.
 """
