@@ -1611,6 +1611,12 @@ class SAGECoreOrchestrator:
         write_text(str(html_path), report_html)
         write_text(str(runlog_path), json.dumps(run_logs, ensure_ascii=True))
         write_text(str(runlog_summary_path), self._summarize_run_logs(run_logs))
+        verification_writer = getattr(VerificationJudge, "write_outputs_to_dir", None)
+        verification_paths = (
+            verification_writer(target=target, result=final_verification, out_dir=out_dir)
+            if callable(verification_writer)
+            else {"json": "", "markdown": ""}
+        )
         self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=deque(), run_logs=run_logs, status="completed")
         total_run_ms = (time.perf_counter() - run_started) * 1000.0
 
@@ -1659,7 +1665,7 @@ class SAGECoreOrchestrator:
         self._sync_latest_dir(
             target_root=target_root,
             out_dir=out_dir,
-            file_names=["report.md", "report.html", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "metrics.json", "findings"],
+            file_names=["report.md", "report.html", "verification.json", "verification.md", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "metrics.json", "findings"],
         )
         log.info("report_ready", extra={"markdown": str(md_path), "html": str(html_path), "bytes": len(report_md)})
         return {
@@ -1678,6 +1684,8 @@ class SAGECoreOrchestrator:
             "output_dir": str(out_dir),
             "target_root": str(target_root),
             "verification": final_verification,
+            "verification_json_path": verification_paths["json"],
+            "verification_md_path": verification_paths["markdown"],
             "handoff_artifacts": handoff_artifacts,
             "metrics": metrics,
             "metrics_path": str(metrics_path),

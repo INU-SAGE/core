@@ -64,7 +64,7 @@ def test_report_renders_confirmed_findings_section():
 
     report = build_markdown_report("http://t/", KnowledgeGraph(), evidence)
 
-    assert "## Confirmed Findings" in report
+    assert "## Findings by Evidence Status" in report
     assert "confirmed: 1" in report
     assert "| SSRF | high | confirmed |" in report
 
@@ -72,7 +72,7 @@ def test_report_renders_confirmed_findings_section():
 def test_report_confirmed_findings_empty_state():
     evidence = EvidenceStore(items=[], claims=[])
     report = build_markdown_report("http://t/", KnowledgeGraph(), evidence)
-    assert "## Confirmed Findings" in report
+    assert "## Findings by Evidence Status" in report
     assert "No deterministic findings confirmed" in report
 
 
@@ -142,9 +142,10 @@ def test_report_unifies_verification_finding_details_code_refs_and_redaction():
     assert "**Security impact**" in report
     assert "**Recommended remediation**" in report
     assert "## Independent Verification" in report
+    assert "Run-quality verdict: `pass` (not a vulnerability confirmation)" in report
     assert "Quality score: `88/100`" in report
     assert "`app/routes.py:42`" in report
-    assert "| http://t/fetch | SSRF | confirmed |" in report
+    assert "| http://t/fetch | SSRF | SSRF=confirmed |" in report
     assert "super-secret-value" not in report
 
 

@@ -102,7 +102,7 @@ def _group_candidates(
             {
                 "surface": surface,
                 "classes": set(),
-                "statuses": set(),
+                "class_statuses": {},
                 "score": 0.0,
                 "parameter": set(),
                 "count": 0,
@@ -111,8 +111,8 @@ def _group_candidates(
         )
         vuln_class = str(item.get("vuln_class") or "Other")
         bucket["classes"].add(vuln_class)
-        bucket["statuses"].add(
-            finding_status.get(vuln_class, str(item.get("state") or "discovered"))
+        bucket["class_statuses"][vuln_class] = finding_status.get(
+            vuln_class, str(item.get("state") or "discovered")
         )
         try:
             bucket["score"] = max(float(bucket["score"]), float(item.get("score") or 0.0))
@@ -130,8 +130,9 @@ def _group_candidates(
             {
                 "surface": bucket["surface"],
                 "classes": ", ".join(sorted(bucket["classes"], key=_rank_vuln_class)),
-                "status": ", ".join(
-                    sorted(bucket["statuses"], key=lambda value: _STATUS_ORDER.get(str(value), 9))
+                "status": "; ".join(
+                    f"{vuln_class}={bucket['class_statuses'][vuln_class]}"
+                    for vuln_class in sorted(bucket["classes"], key=_rank_vuln_class)
                 ),
                 "score": float(bucket["score"]),
                 "parameter": ", ".join(sorted(bucket["parameter"])) if bucket["parameter"] else "-",
@@ -151,7 +152,7 @@ def _confirmed_findings_lines(evidence: EvidenceStore) -> list[str]:
     from ``core.confirmation`` and merge passive rule-based, differential and OOB findings.
     """
     findings = confirm_findings(evidence)
-    lines = ["## Confirmed Findings"]
+    lines = ["## Findings by Evidence Status"]
     if not findings:
         lines.append("- No deterministic findings confirmed (no proven impact, OOB callback, or injection oracle).")
         return lines
@@ -299,7 +300,7 @@ def _verification_lines(verification: dict[str, Any] | None) -> list[str]:
         return lines
     lines.extend(
         [
-            f"- Verdict: `{_escape_cell(verification.get('verdict', 'unknown'))}`",
+            f"- Run-quality verdict: `{_escape_cell(verification.get('verdict', 'unknown'))}` (not a vulnerability confirmation)",
             f"- Quality score: `{_escape_cell(verification.get('final_score', '-'))}/100`",
             f"- Judge mode: `{_escape_cell(verification.get('judge_mode', 'unknown'))}`",
             f"- Rationale: {_excerpt(verification.get('reason', ''), 1000) or 'No verifier rationale was returned.'}",
