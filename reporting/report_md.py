@@ -1,25 +1,70 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
+import re
+from typing import Any
 
 from sage.core.candidates import CandidateQueue
 from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
 from sage.memory.kg import KnowledgeGraph
-from sage.memory.evidence_store import EvidenceStore
+from sage.memory.evidence_store import EvidenceStore, redact_sensitive_text
 
 _STATUS_ORDER = {"confirmed": 0, "likely": 1, "suspected": 2}
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+_CODE_REF_RE = re.compile(
+    r"(?P<path>[A-Za-z0-9_./\\-]+\.(?:py|js|jsx|ts|tsx|java|go|rs|php|rb|c|cc|cpp|h|hpp|vue|jsp|html|yaml|yml|toml|ini|conf)):(?P<line>\d+)"
+)
+
+_IMPACT_AND_FIX = {
+    "RCE": (
+        "An attacker may execute commands in the application security context, affecting confidentiality, integrity, and availability.",
+        "Avoid shell construction from request data; use fixed argument APIs, strict allowlists, and least-privileged execution.",
+    ),
+    "SQLi": (
+        "An attacker may alter database queries and potentially read or modify data available to the application account.",
+        "Use parameterized queries for every data value and keep dynamic identifiers behind strict allowlists.",
+    ),
+    "SSRF": (
+        "An attacker may cause the server to reach unintended internal or external services from a trusted network position.",
+        "Allowlist destinations, validate every redirect, and block private, link-local, and metadata ranges after DNS resolution.",
+    ),
+    "IDOR": (
+        "A user may access another user's object when ownership or authorization is not enforced consistently.",
+        "Authorize every object lookup against the authenticated subject and requested object.",
+    ),
+    "BrokenAccessControl": (
+        "A user may perform an operation outside the permissions intended for their identity.",
+        "Enforce authorization server-side at each sensitive operation and test across roles and object owners.",
+    ),
+    "ReflectedXSS": (
+        "Attacker-controlled script may execute in a victim's browser in the affected origin.",
+        "Apply context-aware output encoding and avoid executable HTML or JavaScript sinks.",
+    ),
+    "SSTI": (
+        "Template expressions may execute in the server-side rendering context and expose data or code execution.",
+        "Do not evaluate user-controlled template source; pass untrusted values only as inert template data.",
+    ),
+    "NoSQLi": (
+        "Operator injection may change query semantics and bypass filters or authentication controls.",
+        "Reject operator-shaped input, validate request schemas, and construct queries from typed server-controlled fields.",
+    ),
+    "ArbitraryFileRead": (
+        "An attacker may read files accessible to the application process.",
+        "Resolve paths against a fixed root and reject traversal after canonicalization.",
+    ),
+}
 
 
-def _excerpt(text: str, limit: int = 600) -> str:
-    compact = " ".join(str(text or "").split())
+def _excerpt(text: object, limit: int = 600) -> str:
+    compact = " ".join(redact_sensitive_text(text).split())
     if len(compact) <= limit:
         return compact
     return compact[: max(0, limit - 3)].rstrip() + "..."
 
 
-def _escape_cell(text: str) -> str:
-    return str(text).replace("|", "\\|").replace("\n", " ").strip()
+def _escape_cell(text: object) -> str:
+    return redact_sensitive_text(text).replace("|", "\\|").replace("\n", " ").strip()
 
 
 def _rank_vuln_class(vuln_class: str) -> tuple[int, str]:
@@ -41,8 +86,15 @@ def _rank_vuln_class(vuln_class: str) -> tuple[int, str]:
     return (order.get(vuln_class, 99), vuln_class)
 
 
-def _group_candidates(candidates: list[dict[str, object]]) -> list[dict[str, object]]:
+def _group_candidates(
+    candidates: list[dict[str, object]],
+    findings: list[dict[str, Any]] | None = None,
+) -> list[dict[str, object]]:
     grouped: dict[str, dict[str, object]] = {}
+    finding_status = {
+        str(item.get("vuln_class", "")): str(item.get("status", "suspected"))
+        for item in (findings or [])
+    }
     for item in candidates:
         surface = str(item.get("surface") or "-")
         bucket = grouped.setdefault(
@@ -50,6 +102,7 @@ def _group_candidates(candidates: list[dict[str, object]]) -> list[dict[str, obj
             {
                 "surface": surface,
                 "classes": set(),
+                "statuses": set(),
                 "score": 0.0,
                 "parameter": set(),
                 "count": 0,
@@ -58,6 +111,9 @@ def _group_candidates(candidates: list[dict[str, object]]) -> list[dict[str, obj
         )
         vuln_class = str(item.get("vuln_class") or "Other")
         bucket["classes"].add(vuln_class)
+        bucket["statuses"].add(
+            finding_status.get(vuln_class, str(item.get("state") or "discovered"))
+        )
         try:
             bucket["score"] = max(float(bucket["score"]), float(item.get("score") or 0.0))
         except (TypeError, ValueError):
@@ -74,6 +130,9 @@ def _group_candidates(candidates: list[dict[str, object]]) -> list[dict[str, obj
             {
                 "surface": bucket["surface"],
                 "classes": ", ".join(sorted(bucket["classes"], key=_rank_vuln_class)),
+                "status": ", ".join(
+                    sorted(bucket["statuses"], key=lambda value: _STATUS_ORDER.get(str(value), 9))
+                ),
                 "score": float(bucket["score"]),
                 "parameter": ", ".join(sorted(bucket["parameter"])) if bucket["parameter"] else "-",
                 "count": int(bucket["count"]),
@@ -129,35 +188,246 @@ def _confirmed_findings_lines(evidence: EvidenceStore) -> list[str]:
     return lines
 
 
+def _overall_risk(findings: list[dict[str, Any]]) -> str:
+    severities = [
+        str(item.get("severity", "low")).lower()
+        for item in findings
+        if str(item.get("status", "")).lower() in {"confirmed", "likely"}
+    ]
+    if not severities:
+        return "No proven risk"
+    return min(severities, key=lambda value: _SEVERITY_ORDER.get(value, 9)).title()
+
+
+def _candidate_surface(vuln_class: str, candidates: list[dict[str, object]], target: str) -> str:
+    matches = [item for item in candidates if str(item.get("vuln_class", "")) == vuln_class]
+    if not matches:
+        return target
+    matches.sort(key=lambda item: -float(item.get("score", 0.0) or 0.0))
+    return str(matches[0].get("surface") or target)
+
+
+def _request_summary(item: dict[str, Any]) -> str:
+    step = item.get("step", {}) if isinstance(item.get("step"), dict) else {}
+    params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+    method = str(params.get("method") or "").upper()
+    target = str(params.get("url") or step.get("target") or "-")
+    interesting = {
+        key: value
+        for key, value in params.items()
+        if key in {"param", "location", "path", "params", "data", "json", "headers"}
+    }
+    detail = ""
+    if interesting:
+        detail = " params=" + json.dumps(interesting, ensure_ascii=True, sort_keys=True, default=str)
+    return _excerpt(f"{method + ' ' if method else ''}{target}{detail}", 420)
+
+
+def _finding_details(
+    findings: list[dict[str, Any]],
+    candidates: list[dict[str, object]],
+    evidence: EvidenceStore,
+    target: str,
+) -> list[str]:
+    if not findings:
+        return []
+    evidence_by_id = {
+        str(item.get("evidence_id", "")): item
+        for item in evidence.to_list()
+        if str(item.get("evidence_id", ""))
+    }
+    lines = ["## Finding Details"]
+    ordered = sorted(
+        findings,
+        key=lambda item: (
+            _STATUS_ORDER.get(str(item.get("status", "")), 9),
+            _SEVERITY_ORDER.get(str(item.get("severity", "")), 9),
+        ),
+    )
+    for index, finding in enumerate(ordered, start=1):
+        vuln_class = str(finding.get("vuln_class", "Other"))
+        severity = str(finding.get("severity", "unknown"))
+        status = str(finding.get("status", "suspected"))
+        evidence_ids = [str(value) for value in finding.get("evidence_ids", []) if str(value)]
+        impact, remediation = _IMPACT_AND_FIX.get(
+            vuln_class,
+            (
+                "The practical impact depends on the affected data, privilege boundary, and reachable operation.",
+                "Validate the affected trust boundary server-side and add a regression test for the observed behavior.",
+            ),
+        )
+        lines.extend(
+            [
+                "",
+                f"### {index}. [{severity.upper()}] {vuln_class} ({status})",
+                f"- Affected surface: `{_escape_cell(_candidate_surface(vuln_class, candidates, target))}`",
+                f"- Confidence: `{float(finding.get('confidence', 0.0)):.2f}`",
+                f"- Evidence: {', '.join(f'`{_escape_cell(value)}`' for value in evidence_ids) or '-'}",
+                "",
+                "**What was established**",
+                "",
+                _excerpt(finding.get("rationale", "No rationale recorded."), 900),
+            ]
+        )
+        signals = [str(value) for value in finding.get("signals", []) if str(value)]
+        if signals:
+            lines.extend(["", "**Proof signals**", ""])
+            lines.extend(f"- `{_escape_cell(value)}`" for value in signals[:12])
+        requests = [_request_summary(evidence_by_id[value]) for value in evidence_ids if value in evidence_by_id]
+        if requests:
+            lines.extend(["", "**Evidence-linked reproduction context**", ""])
+            lines.extend(f"- `{_escape_cell(value)}`" for value in requests[:6])
+        lines.extend(
+            [
+                "",
+                "**Security impact**",
+                "",
+                impact,
+                "",
+                "**Recommended remediation**",
+                "",
+                remediation,
+            ]
+        )
+    return lines
+
+
+def _verification_lines(verification: dict[str, Any] | None) -> list[str]:
+    lines = ["## Independent Verification"]
+    if not verification:
+        lines.append("- Verification result was not available when this report was generated.")
+        return lines
+    lines.extend(
+        [
+            f"- Verdict: `{_escape_cell(verification.get('verdict', 'unknown'))}`",
+            f"- Quality score: `{_escape_cell(verification.get('final_score', '-'))}/100`",
+            f"- Judge mode: `{_escape_cell(verification.get('judge_mode', 'unknown'))}`",
+            f"- Rationale: {_excerpt(verification.get('reason', ''), 1000) or 'No verifier rationale was returned.'}",
+        ]
+    )
+    dimensions = verification.get("dimension_scores", {})
+    if isinstance(dimensions, dict) and dimensions:
+        lines.extend(["", "| Dimension | Score |", "| --- | ---: |"])
+        for name, value in dimensions.items():
+            lines.append(f"| {_escape_cell(str(name).replace('_', ' ').title())} | {_escape_cell(value)} |")
+    for title, key in (("Verifier risks", "risks"), ("Recommended next actions", "next_actions")):
+        values = verification.get(key, [])
+        if isinstance(values, list) and values:
+            lines.extend(["", f"**{title}**", ""])
+            lines.extend(f"- {_excerpt(value, 500)}" for value in values[:10])
+    assessments = verification.get("candidate_assessments", [])
+    if isinstance(assessments, list) and assessments:
+        lines.extend(["", "**Candidate assessments**", ""])
+        for item in assessments[:10]:
+            if not isinstance(item, dict):
+                continue
+            basis = _excerpt(item.get("evidence_basis", ""), 500)
+            lines.append(
+                f"- `{_escape_cell(item.get('candidate_id', 'candidate'))}` "
+                f"verdict=`{_escape_cell(item.get('verdict', 'unknown'))}`{f': {basis}' if basis else ''}"
+            )
+    recommendations = verification.get("probe_recommendations", [])
+    if isinstance(recommendations, list) and recommendations:
+        lines.extend(["", "**Bounded follow-up probes**", ""])
+        for item in recommendations[:8]:
+            if isinstance(item, dict):
+                lines.append(
+                    f"- `{_escape_cell(item.get('tool', 'unknown'))}` on `{_escape_cell(item.get('target', '-'))}`: "
+                    f"{_excerpt(item.get('goal', item.get('success_criteria', '')), 400)}"
+                )
+    return lines
+
+
+def _code_evidence_lines(evidence: EvidenceStore) -> list[str]:
+    refs: dict[tuple[str, int], set[str]] = {}
+    for item in evidence.to_list():
+        evidence_id = str(item.get("evidence_id", ""))
+        for observation in item.get("observations", []) or []:
+            if str(observation.get("type", "")) not in {"code_snippet", "symbol_match", "risky_symbol", "source_hint"}:
+                continue
+            for match in _CODE_REF_RE.finditer(str(observation.get("value", ""))):
+                refs.setdefault((match.group("path"), int(match.group("line"))), set()).add(evidence_id)
+    lines = ["## Source Code Evidence"]
+    if not refs:
+        lines.append("- No source-code line references were captured for this run.")
+        return lines
+    lines.extend(["| Location | Evidence |", "| --- | --- |"])
+    for (path, line), evidence_ids in sorted(refs.items())[:40]:
+        lines.append(f"| `{_escape_cell(path)}:{line}` | {_escape_cell(', '.join(sorted(evidence_ids)))} |")
+    lines.extend(["", "Source-code observations support investigation but do not independently prove runtime exploitability."])
+    return lines
+
+
 def build_markdown_report(
     target: str,
     kg: KnowledgeGraph,
     evidence: EvidenceStore,
     candidates: list[dict[str, object]] | None = None,
+    verification: dict[str, Any] | None = None,
 ) -> str:
+    del kg  # The complete graph remains available in snapshot.json; this report is evidence-led.
     ts = datetime.now(timezone.utc).isoformat()
     evidence_items = evidence.to_list()
     total_steps = len(evidence_items)
     successful_steps = sum(1 for item in evidence_items if int(item.get("exit_code") or 0) == 0)
     failed_steps = total_steps - successful_steps
-    candidate_rows = _group_candidates(candidates or CandidateQueue.from_evidence(target=target, evidence=evidence).to_dict().get("candidates", []))
+    candidate_items = candidates or CandidateQueue.from_evidence(target=target, evidence=evidence).to_dict().get("candidates", [])
+    findings = confirm_findings(evidence)
+    counts = confirmation_summarize(findings)
+    candidate_rows = _group_candidates(candidate_items, findings)
 
     lines = [
-        f"# SAGE Report",
-        f"Target: {target}",
-        f"Generated: {ts}",
+        "# SAGE Security Assessment",
         "",
-        "## Summary",
-        f"- Total steps: {total_steps}",
-        f"- Success: {successful_steps}",
-        f"- Failed: {failed_steps}",
+        f"- Target: `{_escape_cell(target)}`",
+        f"- Generated: `{ts}`",
+        f"- Overall risk: **{_overall_risk(findings)}**",
+        f"- Deterministic findings: `{counts.get('confirmed', 0)} confirmed`, `{counts.get('likely', 0)} likely`, `{counts.get('suspected', 0)} suspected`",
+        f"- Candidate surfaces: `{len(candidate_rows)}`",
         "",
-        *_confirmed_findings_lines(evidence),
-        "",
-        "## Surface / Candidate Map",
-        "| Surface | Likely classes | Score | Parameter | Count | Evidence |",
-        "| --- | --- | ---: | --- | ---: | --- |",
+        "## Executive Summary",
     ]
+    if counts.get("confirmed", 0):
+        lines.append(
+            f"SAGE confirmed {counts['confirmed']} finding(s) using execution-linked evidence. "
+            "The sections below separate proven behavior from unverified candidates and reviewer judgment."
+        )
+    elif counts.get("likely", 0):
+        lines.append(
+            "The run found behavior likely to be vulnerable, but the evidence did not establish full impact. "
+            "Complete the listed follow-up work before disclosure."
+        )
+    else:
+        lines.append(
+            "No vulnerability was deterministically confirmed. Candidate entries are investigation leads, not reportable findings, "
+            "until the missing runtime evidence is collected."
+        )
+    lines.extend(
+        [
+            "",
+            "## Summary",
+            f"- Total steps: {total_steps}",
+            f"- Success: {successful_steps}",
+            f"- Failed: {failed_steps}",
+            f"- Evidence-linked claims: {len(evidence.claims_list())}",
+            "- Confirmation authority: deterministic runtime evidence",
+            "- LLM role: evidence review and follow-up guidance; it cannot override finding status",
+            "",
+            *_confirmed_findings_lines(evidence),
+            "",
+            *_finding_details(findings, candidate_items, evidence, target),
+            "",
+            *_verification_lines(verification),
+            "",
+            *_code_evidence_lines(evidence),
+            "",
+            "## Surface / Candidate Map",
+            "Candidates are triage leads. Displayed status is synchronized with deterministic findings of the same class.",
+            "",
+            "| Surface | Likely classes | Status | Score | Parameter | Count | Evidence |",
+            "| --- | --- | --- | ---: | --- | ---: | --- |",
+        ]
+    )
     if candidate_rows:
         for row in candidate_rows:
             lines.append(
@@ -166,6 +436,7 @@ def build_markdown_report(
                     [
                         _escape_cell(row["surface"]),
                         _escape_cell(row["classes"]),
+                        _escape_cell(row["status"]),
                         f"{float(row['score']):.3f}",
                         _escape_cell(row["parameter"]),
                         str(row["count"]),
@@ -175,26 +446,57 @@ def build_markdown_report(
                 + " |"
             )
     else:
-        lines.append("| - | - | 0.000 | - | 0 | - |")
-    lines.extend(["", "## Evidence Highlights"])
-    for item in evidence_items[:8]:
-        step = item.get("step", {})
-        tool = step.get("tool", "unknown")
-        lines.append(
-            f"- `{item.get('evidence_id')}` tool={tool} runner={item.get('runner')} "
-            f"exit_code={item.get('exit_code')} observations={len(item.get('observations', []))}"
-        )
-        stdout_excerpt = _excerpt(item.get("stdout", ""))
-        stderr_excerpt = _excerpt(item.get("stderr", ""))
-        if stdout_excerpt:
-            lines.append(f"  stdout: {stdout_excerpt}")
-        if stderr_excerpt:
-            lines.append(f"  stderr: {stderr_excerpt}")
-    lines.append("")
-    lines.append("## Claims")
-    for claim in evidence.claims_list()[:12]:
-        lines.append(
-            f"- `{claim.get('claim_id')}` {claim.get('statement')} "
-            f"confidence={claim.get('confidence')} evidence={','.join(claim.get('evidence_links', []))}"
-        )
-    return "\n".join(lines)
+        lines.append("| - | - | - | 0.000 | - | 0 | - |")
+
+    lines.extend(
+        [
+            "",
+            "## Evidence Highlights",
+            "| Evidence | Tool | Result | Observations | Request / target |",
+            "| --- | --- | --- | ---: | --- |",
+        ]
+    )
+    if evidence_items:
+        for item in evidence_items[:20]:
+            step = item.get("step", {}) if isinstance(item.get("step"), dict) else {}
+            result = "success" if int(item.get("exit_code") or 0) == 0 else f"failed ({item.get('exit_code')})"
+            lines.append(
+                "| "
+                + " | ".join(
+                    [
+                        f"`{_escape_cell(item.get('evidence_id', '-'))}`",
+                        f"`{_escape_cell(step.get('tool', 'unknown'))}`",
+                        _escape_cell(result),
+                        str(len(item.get("observations", []) or [])),
+                        _escape_cell(_request_summary(item)),
+                    ]
+                )
+                + " |"
+            )
+    else:
+        lines.append("| - | - | - | 0 | - |")
+
+    lines.extend(["", "## Claims"])
+    claims = evidence.claims_list()
+    if not claims:
+        lines.append("- No evidence-linked claims were produced.")
+    else:
+        for claim in claims[:30]:
+            links = ",".join(str(value) for value in claim.get("evidence_links", [])) or "-"
+            lines.append(
+                f"- `{_escape_cell(claim.get('claim_id', '-'))}` {_excerpt(claim.get('statement', ''), 500)} "
+                f"confidence=`{_escape_cell(claim.get('confidence', '-'))}` evidence=`{_escape_cell(links)}`"
+            )
+
+    lines.extend(
+        [
+            "",
+            "## Limitations and Reviewer Notes",
+            "- Automated findings describe only the tested scope, identities, request budget, and reachable application state.",
+            "- `suspected` and candidate-only entries require controlled reproduction before disclosure.",
+            "- CWE/CVSS, business impact, and final severity should be recalculated for the target program.",
+            "- Credentials, common secret fields, tokens, and flag-like values are redacted from text output; screenshots require manual review.",
+            "- Machine-readable evidence, full execution history, budgets, and graph state remain in the adjacent JSON artifacts.",
+        ]
+    )
+    return "\n".join(lines).rstrip() + "\n"

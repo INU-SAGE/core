@@ -912,6 +912,22 @@ def _write_local_file_artifacts(target: str) -> dict[str, str]:
         evidence=evidence,
         kg=kg,
     )
+    report_md = build_markdown_report(
+        target=target,
+        kg=kg,
+        evidence=evidence,
+        candidates=candidate_queue.to_dict().get("candidates", []),
+        verification=verification,
+    )
+    report_html = build_html_report(
+        target=target,
+        kg=kg,
+        evidence=evidence,
+        candidates=candidate_queue.to_dict().get("candidates", []),
+        report_md=report_md,
+    )
+    write_text(str(md_path), report_md)
+    write_text(str(html_path), report_html)
     verification_paths = VerificationJudge.write_outputs_to_dir(
         target=target,
         result=verification,

@@ -1253,6 +1253,16 @@ class SAGECoreOrchestrator:
                 "next_actions": [],
                 "confirmations": [],
             }
+        # The verifier consumes the evidence-led draft above. Re-render once with its
+        # bounded judgment so report.md is the single human-readable assessment rather
+        # than forcing reviewers to correlate a separate verification file by hand.
+        report_md = build_markdown_report(
+            target=target,
+            kg=self.kg,
+            evidence=self.evidence,
+            candidates=candidate_queue.to_dict().get("candidates", []),
+            verification=verification,
+        )
         return candidate_queue, report_md, verification
 
     def _bootstrap_or_resume_plan(

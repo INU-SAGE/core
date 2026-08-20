@@ -1,6 +1,7 @@
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
 from sage.reporting.report_md import build_markdown_report
+from sage.reporting.report_html import build_html_report
 
 
 def test_build_markdown_report_groups_surface_candidates():
@@ -74,3 +75,86 @@ def test_report_confirmed_findings_empty_state():
     assert "## Confirmed Findings" in report
     assert "No deterministic findings confirmed" in report
 
+
+def test_report_unifies_verification_finding_details_code_refs_and_redaction():
+    evidence = EvidenceStore(
+        items=[
+            {
+                "evidence_id": "evi-oob",
+                "step": {
+                    "tool": "oob_probe",
+                    "target": "http://t/fetch",
+                    "params": {"method": "GET", "url": "http://t/fetch", "param": "url"},
+                },
+                "runner": "builtin",
+                "exit_code": 0,
+                "stdout": "token=super-secret-value",
+                "stderr": "",
+                "observations": [
+                    {
+                        "type": "oob_finding",
+                        "value": "SSRF",
+                        "status": "confirmed",
+                        "confidence": 0.95,
+                        "rationale": "A correlated callback was received.",
+                        "signals": ["oob_callback:ssrf"],
+                    },
+                    {
+                        "type": "code_snippet",
+                        "value": "app/routes.py:42\n42: requests.get(url)",
+                        "confidence": 0.7,
+                    },
+                ],
+            }
+        ],
+        claims=[],
+    )
+    candidates = [
+        {
+            "candidate_id": "cand-1",
+            "vuln_class": "SSRF",
+            "surface": "http://t/fetch",
+            "parameter": "url",
+            "score": 0.9,
+            "state": "discovered",
+            "evidence_ids": ["evi-oob"],
+        }
+    ]
+    verification = {
+        "verdict": "pass",
+        "final_score": 88,
+        "judge_mode": "llm_pipeline",
+        "reason": "Runtime proof and controls are sufficient.",
+        "next_actions": ["Review business impact."],
+    }
+
+    report = build_markdown_report(
+        "http://t/fetch",
+        KnowledgeGraph(),
+        evidence,
+        candidates=candidates,
+        verification=verification,
+    )
+
+    assert "# SAGE Security Assessment" in report
+    assert "## Executive Summary" in report
+    assert "## Finding Details" in report
+    assert "**Security impact**" in report
+    assert "**Recommended remediation**" in report
+    assert "## Independent Verification" in report
+    assert "Quality score: `88/100`" in report
+    assert "`app/routes.py:42`" in report
+    assert "| http://t/fetch | SSRF | confirmed |" in report
+    assert "super-secret-value" not in report
+
+
+def test_html_report_is_styled_semantic_and_escapes_untrusted_content():
+    markdown = "# SAGE Security Assessment\n\n## Summary\n\n| Name | Value |\n| --- | --- |\n| target | <script>alert(1)</script> |\n"
+    html = build_html_report("http://t", KnowledgeGraph(), EvidenceStore(), report_md=markdown)
+
+    assert html.startswith("<!doctype html>")
+    assert "<main>" in html
+    assert "<table>" in html
+    assert "<h2>Summary</h2>" in html
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
