@@ -200,6 +200,10 @@ class PlanExecutor:
 
                     if not self.policy.allow(gated_step, profile=self.profile, force=cfg.force):
                         log.warning("policy_blocked", extra={"step": step})
+                        reason = "policy_blocked"
+                        denial_reason = getattr(self.policy, "denial_reason", None)
+                        if callable(denial_reason):
+                            reason = str(denial_reason(gated_step) or reason)
                         signature = self._step_signature(step)
                         state.run_logs.append(
                             {
@@ -214,7 +218,7 @@ class PlanExecutor:
                                     status="blocked",
                                 ).to_dict(),
                                 "exit_code": 403,
-                                "reason": "policy_blocked",
+                                "reason": reason,
                                 "rationale": rationale,
                                 "queue_wait_ms": round(
                                     max(0.0, (time.perf_counter() - queued_at.pop(id(step), time.perf_counter())) * 1000.0),

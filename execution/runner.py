@@ -113,9 +113,9 @@ class ExecutionRuntime:
         self.browser.default_identity = ""
         self.browser.browser_channel = "chromium"
 
-    def configure_scope(self) -> None:
+    def configure_scope(self, guard: ScopeGuard | None = None) -> None:
         """Install one DNS-pinning scope guard across all in-process network channels."""
-        guard = ScopeGuard()
+        guard = guard or ScopeGuard()
         for runner in (self.http, self.browser, self.local, self.container, self.burp_mcp):
             if hasattr(runner, "scope_guard"):
                 runner.scope_guard = guard

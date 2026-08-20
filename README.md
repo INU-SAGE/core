@@ -96,6 +96,27 @@ set to `false`. A successful external tool with no observable proxy traffic is r
 
 Use `--insecure-tls` only for an authorized self-signed lab; normal targets verify TLS.
 
+### Natural-language program rules
+
+Paste a bug-bounty or red-team policy directly, or load the published rules from a UTF-8 file:
+
+```bash
+sage run https://api.example.com \
+  --program-rules-file bounty-rules.txt
+
+sage run https://api.example.com \
+  --program-rules "api.example.com만 허용. DoS와 결제 테스트 금지. 초당 2회 이하."
+```
+
+The policy LLM treats the text as untrusted data and compiles it into a strict policy object.
+SAGE then enforces scope/exclusions, prohibited tools and test classes, request count, RPS, and
+network concurrency in code. Program restrictions cannot be bypassed by `--force`; operator
+limits can only make them stricter. Ambiguous interpretations fail closed unless explicitly
+reviewed with `--accept-policy-ambiguities`. Every governed run writes `program_policy.json`,
+including source sentences and confidence values, and adds the enforced summary to the report.
+Reuse a reviewed interpretation without another LLM call using
+`--program-policy path/to/program_policy.json`.
+
 Run a web target with local source context first:
 
 ```bash

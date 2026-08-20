@@ -4,6 +4,7 @@ import pytest
 
 from sage.app import cli
 from sage.execution.interactive_login import captured_session_from_state
+from sage.core.program_policy import ProgramPolicy
 
 
 def test_run_parser_accepts_http_budget_and_early_stop_options():
@@ -36,6 +37,52 @@ def test_run_parser_accepts_http_budget_and_early_stop_options():
     assert args.retry_backoff == 0.25
     assert args.insecure_tls is True
     assert args.stop_on_confirmed is False
+
+
+def test_run_parser_accepts_natural_language_program_rules():
+    args = cli._build_parser().parse_args(
+        ["run", "https://api.example.com", "--program-rules", "초당 2회, DoS 금지"]
+    )
+
+    assert args.program_rules == "초당 2회, DoS 금지"
+
+
+def test_reviewed_program_policy_loads_without_llm(tmp_path):
+    path = tmp_path / "program_policy.json"
+    path.write_text(
+        json.dumps(
+            {
+                "in_scope": ["api.example.com"],
+                "prohibited_test_types": ["dos"],
+                "limits": {"max_rps": 2},
+            }
+        ),
+        encoding="utf-8",
+    )
+    args = cli._build_parser().parse_args(
+        ["run", "https://api.example.com", "--program-policy", str(path)]
+    )
+
+    policy = cli._load_program_policy(args)
+
+    assert isinstance(policy, ProgramPolicy)
+    assert policy.in_scope == ("api.example.com",)
+    assert policy.prohibited_test_types == ("denial_of_service",)
+    assert policy.max_rps == 2.0
+
+
+def test_ambiguous_program_policy_fails_closed(monkeypatch):
+    class _Interpreter:
+        def interpret(self, text):
+            return ProgramPolicy(ambiguities=("대량 자동화의 정확한 속도가 불명확함",))
+
+    monkeypatch.setattr(cli, "ProgramPolicyInterpreter", _Interpreter)
+    args = cli._build_parser().parse_args(
+        ["run", "https://api.example.com", "--program-rules", "대량 자동화는 자제"]
+    )
+
+    with pytest.raises(SystemExit, match="contains ambiguities"):
+        cli._load_program_policy(args)
 
 
 def test_dangerous_browser_actions_require_exploit_profile_and_explicit_scope():

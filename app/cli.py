@@ -8,6 +8,7 @@ from pathlib import Path
 from sage.core.orchestrator import SAGECoreOrchestrator
 from sage.core.mcp_audit import MCPAuditRunner
 from sage.core.verifier import VerificationJudge
+from sage.core.program_policy import ProgramPolicy, ProgramPolicyInterpreter
 from sage.app.installer import install_all, check_all
 from sage.app.tui import run_tui
 from sage.llm.client import LLMClient, LLMClientError
@@ -416,6 +417,63 @@ def _compose_cli_instruction(
     return "\n".join(parts)
 
 
+def _add_program_policy_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--program-rules",
+        default="",
+        help="natural-language bug-bounty/red-team rules to interpret and enforce",
+    )
+    parser.add_argument(
+        "--program-rules-file",
+        default="",
+        help="UTF-8 file containing natural-language program rules",
+    )
+    parser.add_argument(
+        "--program-policy",
+        default="",
+        help="reviewed program_policy.json; skips LLM interpretation",
+    )
+    parser.add_argument(
+        "--accept-policy-ambiguities",
+        action="store_true",
+        help="run despite ambiguity warnings; interpreted hard restrictions still apply",
+    )
+
+
+def _load_program_policy(args: argparse.Namespace) -> ProgramPolicy | None:
+    structured_path = str(getattr(args, "program_policy", "") or "").strip()
+    inline = str(getattr(args, "program_rules", "") or "").strip()
+    rules_path = str(getattr(args, "program_rules_file", "") or "").strip()
+    if structured_path and (inline or rules_path):
+        raise SystemExit("use --program-policy or natural-language rules, not both")
+    try:
+        if structured_path:
+            payload = json.loads(Path(structured_path).read_text(encoding="utf-8"))
+            policy = ProgramPolicy.from_dict(payload)
+        else:
+            parts = [inline] if inline else []
+            if rules_path:
+                parts.append(Path(rules_path).read_text(encoding="utf-8"))
+            if not parts:
+                return None
+            policy = ProgramPolicyInterpreter().interpret("\n\n".join(parts))
+    except (OSError, ValueError, json.JSONDecodeError, LLMClientError) as exc:
+        raise SystemExit(f"could not interpret program policy: {exc}") from exc
+    if policy.ambiguities and not bool(getattr(args, "accept_policy_ambiguities", False)):
+        detail = "\n  - ".join(policy.ambiguities)
+        raise SystemExit(
+            "program policy contains ambiguities and was not activated:\n  - "
+            + detail
+            + "\nReview the rules or pass --accept-policy-ambiguities explicitly."
+        )
+    print(
+        "Program policy activated:\n"
+        + json.dumps(policy.to_dict(include_source=False), indent=2, ensure_ascii=False),
+        file=sys.stderr,
+    )
+    return policy
+
+
 def _run_context_first(
     orchestrator: SAGECoreOrchestrator,
     context: str,
@@ -551,6 +609,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--auto-idor", action="store_true", help="autonomously provision two accounts and test broken object-level authorization / IDOR (authorized targets only)")
     _add_burp_args(run_p)
     _add_interactive_login_args(run_p)
+    _add_program_policy_args(run_p)
 
     request_p = sub.add_parser("run-request", help="replay and test an operator-captured raw HTTP, curl, or HAR request")
     request_p.add_argument("request_file", help="raw HTTP request, curl command, or HAR file")
@@ -580,6 +639,7 @@ def _build_parser() -> argparse.ArgumentParser:
     request_p.add_argument("--retry-backoff", type=float, default=None)
     _add_burp_args(request_p)
     _add_interactive_login_args(request_p)
+    _add_program_policy_args(request_p)
 
     verify_p = sub.add_parser("verify", help="run workflow and perform AI verification")
     verify_p.add_argument("target", help="target hostname, URL, or local repository path")
@@ -619,6 +679,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--auth-header", action="append", default=[], metavar="'Name: Value'", help="auth header applied to every request (repeatable)")
     _add_burp_args(verify_p)
     _add_interactive_login_args(verify_p)
+    _add_program_policy_args(verify_p)
 
     mcp_p = sub.add_parser("mcp-audit", help="run dedicated MCP audit workflow")
     mcp_p.add_argument("target", help="HTTP MCP endpoint target")
@@ -692,6 +753,7 @@ def _main_impl(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "run":
+        program_policy = _load_program_policy(args)
         orch = SAGECoreOrchestrator(profile=args.profile)
         burp_approved = _approve_burp_for_run(args, args.target)
         log.info("starting session", extra={"target": args.target, "profile": args.profile})
@@ -746,12 +808,14 @@ def _main_impl(args: argparse.Namespace) -> int:
                 burp_enabled=args.burp,
                 burp_approved=burp_approved,
                 burp_mcp_url=args.burp_mcp_url,
+                program_policy=program_policy,
             )
         finally:
             _clear_sensitive_runtime(orch)
         return 0
 
     if args.command == "run-request":
+        program_policy = _load_program_policy(args)
         try:
             imported = load_imported_request(
                 args.request_file,
@@ -803,6 +867,7 @@ def _main_impl(args: argparse.Namespace) -> int:
                 burp_enabled=args.burp,
                 burp_approved=burp_approved,
                 burp_mcp_url=args.burp_mcp_url,
+                program_policy=program_policy,
             )
         finally:
             _clear_sensitive_runtime(orch)
@@ -820,6 +885,7 @@ def _main_impl(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "verify":
+        program_policy = _load_program_policy(args)
         orch = SAGECoreOrchestrator(profile=args.profile)
         burp_approved = _approve_burp_for_run(args, args.target)
         log.info("starting verification session", extra={"target": args.target, "profile": args.profile})
@@ -874,6 +940,7 @@ def _main_impl(args: argparse.Namespace) -> int:
                 burp_enabled=args.burp,
                 burp_approved=burp_approved,
                 burp_mcp_url=args.burp_mcp_url,
+                program_policy=program_policy,
             )
         finally:
             _clear_sensitive_runtime(orch)

@@ -18,7 +18,8 @@ from sage.core.budget import BudgetedLLMClient, CandidateCRSBudget, HTTPRequestB
 from sage.core.plan_executor import ExecState, PlanExecutor
 from sage.core.candidates import CandidateQueue
 from sage.core.offline import build_offline_focus_bundle, write_candidate_files
-from sage.core.policy import SafetyApprovalGate
+from sage.core.policy import ProgramPolicyGate, SafetyApprovalGate
+from sage.core.program_policy import ProgramPolicy
 from sage.core.scheduler import Scheduler
 from sage.core.scope_guard import ScopeGuard
 from sage.core.oob_payloads import build_oob_findings, is_urlish_parameter
@@ -104,6 +105,7 @@ class RunConfig:
     burp_enabled: bool = False
     burp_approved: bool = False
     burp_mcp_url: str = "http://127.0.0.1:9876"
+    program_policy: ProgramPolicy | None = None
 
 _KNOWN_VALUE_PATTERNS = (
     re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
@@ -1583,6 +1585,20 @@ class SAGECoreOrchestrator:
         """Write the final report/runlog/snapshot artifacts, optional handoff packets, and
         return the run result dictionary."""
         log = get_logger(__name__)
+        if cfg.program_policy is not None:
+            policy = cfg.program_policy
+            report_md = report_md.rstrip() + "\n\n## Enforced Program Policy\n\n"
+            report_md += (
+                f"- In-scope rules: `{', '.join(policy.in_scope) or 'target-only default'}`\n"
+                f"- Allowed URL patterns: `{', '.join(policy.allowed_url_patterns) or 'all in-scope URLs'}`\n"
+                f"- Excluded hosts: `{', '.join(policy.excluded_hosts) or 'none'}`\n"
+                f"- Excluded URL patterns: `{', '.join(policy.excluded_url_patterns) or 'none'}`\n"
+                f"- Prohibited tests: `{', '.join(policy.prohibited_test_types) or 'none'}`\n"
+                f"- Hard limits: requests={policy.max_requests or 'default'}, "
+                f"rps={policy.max_rps or 'default'}, "
+                f"network_concurrency={policy.max_network_concurrency or 'default'}\n"
+                f"- Interpretation model: `{policy.interpretation_model or 'pre-reviewed JSON'}`\n"
+            )
         report_html = build_html_report(
             target=target,
             kg=self.kg,
@@ -1662,10 +1678,18 @@ class SAGECoreOrchestrator:
             metrics["artifact_bytes"] = 0
         metrics_path = out_dir / "metrics.json"
         write_text(str(metrics_path), json.dumps(metrics, indent=2, ensure_ascii=True))
+        program_policy_path = ""
+        if cfg.program_policy is not None:
+            policy_path = out_dir / "program_policy.json"
+            write_text(
+                str(policy_path),
+                json.dumps(cfg.program_policy.to_dict(), indent=2, ensure_ascii=False),
+            )
+            program_policy_path = str(policy_path)
         self._sync_latest_dir(
             target_root=target_root,
             out_dir=out_dir,
-            file_names=["report.md", "report.html", "verification.json", "verification.md", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "metrics.json", "findings"],
+            file_names=["report.md", "report.html", "verification.json", "verification.md", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "metrics.json", "program_policy.json", "findings"],
         )
         log.info("report_ready", extra={"markdown": str(md_path), "html": str(html_path), "bytes": len(report_md)})
         return {
@@ -1689,6 +1713,7 @@ class SAGECoreOrchestrator:
             "handoff_artifacts": handoff_artifacts,
             "metrics": metrics,
             "metrics_path": str(metrics_path),
+            "program_policy_path": program_policy_path,
         }
 
     def run(
@@ -1726,6 +1751,7 @@ class SAGECoreOrchestrator:
         burp_enabled: bool = False,
         burp_approved: bool = False,
         burp_mcp_url: str = "http://127.0.0.1:9876",
+        program_policy: ProgramPolicy | None = None,
     ) -> dict:
         run_started = time.perf_counter()
         if stop_on_confirmed is None:
@@ -1765,7 +1791,10 @@ class SAGECoreOrchestrator:
             burp_enabled=bool(burp_enabled),
             burp_approved=bool(burp_approved),
             burp_mcp_url=str(burp_mcp_url or "http://127.0.0.1:9876"),
+            program_policy=program_policy,
         )
+        if cfg.program_policy is not None and cfg.program_policy.in_scope:
+            cfg.scope_allowlist = list(cfg.program_policy.in_scope)
         if cfg.allow_dangerous_browser_actions:
             if self.profile != "exploit":
                 raise RuntimeError("dangerous browser actions require the exploit profile")
@@ -1776,6 +1805,20 @@ class SAGECoreOrchestrator:
         for finding in preseeded_findings or []:
             self._seed_finding(finding, target)
         budget = CandidateCRSBudget.from_env(max_candidates=max_candidates, llm_budget_usd=llm_budget_usd)
+        if cfg.program_policy is not None:
+            max_requests = ProgramPolicy.restrictive_limit(max_requests, cfg.program_policy.max_requests)
+            max_rps = ProgramPolicy.restrictive_limit(max_rps, cfg.program_policy.max_rps)
+            max_network_concurrency = ProgramPolicy.restrictive_limit(
+                max_network_concurrency, cfg.program_policy.max_network_concurrency
+            )
+            cfg.max_requests = int(max_requests) if max_requests is not None else None
+            cfg.max_rps = float(max_rps) if max_rps is not None else None
+            cfg.max_network_concurrency = (
+                int(max_network_concurrency) if max_network_concurrency is not None else None
+            )
+            policy_hint = cfg.program_policy.planner_instruction()
+            cfg.instruction = f"{cfg.instruction}\n\n{policy_hint}".strip()
+            instruction = cfg.instruction
         http_budget = HTTPRequestBudget.from_env(
             scan_mode=scan_mode,
             max_requests=max_requests,
@@ -1791,11 +1834,6 @@ class SAGECoreOrchestrator:
             self.runtime.http.request_budget = http_budget
         if hasattr(self.runtime, "configure_tls"):
             self.runtime.configure_tls(cfg.tls_verify)
-        # Autonomous auth/IDOR provisioning runs here — AFTER the network budget, scope guard and
-        # DNS pin are configured — so its register/login/compare requests are metered and scoped
-        # exactly like the scan (they previously ran pre-run and bypassed the hard limits).
-        if auto_auth or auto_idor:
-            self._run_autonomous_auth(target, cfg.scope_allowlist, auto_auth=auto_auth, auto_idor=auto_idor)
         if hasattr(self.runtime, "configure_burp"):
             self.runtime.configure_burp(
                 enabled=cfg.burp_enabled,
@@ -1848,7 +1886,12 @@ class SAGECoreOrchestrator:
             return f"{base}\n\nLive operator update:\n{live}"
 
         configured_scope = manifest.get("settings", {}).get("safety", {}).get("allowlist", [])
-        final_scope = list(configured_scope) + list(scope_allowlist or [])
+        if cfg.program_policy is not None and cfg.program_policy.in_scope:
+            # An interpreted program allowlist narrows the run. Operator/configured scope must
+            # never silently broaden what the published program text authorized.
+            final_scope = list(cfg.program_policy.in_scope)
+        else:
+            final_scope = list(configured_scope) + list(scope_allowlist or [])
         self._enforce_risky_scope_requirement(
             target=target,
             final_scope=final_scope,
@@ -1860,12 +1903,27 @@ class SAGECoreOrchestrator:
             # Subdomains and sibling hosts require an explicit wildcard/operator rule.
             final_scope.append(parsed_target.hostname)
         self.scope_guard.clear_dns_pins()
+        if cfg.program_policy is not None:
+            self.scope_guard.configure_denials(
+                hosts=cfg.program_policy.excluded_hosts,
+                allowed_url_patterns=cfg.program_policy.allowed_url_patterns,
+                url_patterns=cfg.program_policy.excluded_url_patterns,
+            )
+        else:
+            self.scope_guard.configure_denials()
         if hasattr(self.runtime, "configure_scope"):
-            self.runtime.configure_scope()
+            self.runtime.configure_scope(self.scope_guard)
         if not self.scope_guard.allow(target=target, allowlist=final_scope):
             target_scope = self.scope_guard.evaluate(target=target, allowlist=final_scope)
             if not target_scope.allowed:
                 raise RuntimeError(f"target out of scope: {target} ({target_scope.reason})")
+
+        # Account provisioning is network activity too, so it starts only after all hard
+        # program limits, the shared scope guard, and DNS pinning are active.
+        if auto_auth or auto_idor:
+            self._run_autonomous_auth(
+                target, final_scope, auto_auth=auto_auth, auto_idor=auto_idor
+            )
 
         project_root = Path(__file__).resolve().parents[1]
         target_root = self._target_root_dir(project_root=project_root, target=target)
@@ -1902,10 +1960,15 @@ class SAGECoreOrchestrator:
 
         max_concurrency = manifest.get("settings", {}).get("safety", {}).get("max_concurrency", 3)
         verification_loop = 0
+        execution_policy = (
+            ProgramPolicyGate(self.policy, cfg.program_policy)
+            if cfg.program_policy is not None
+            else self.policy
+        )
         executor = PlanExecutor(
             kg=self.kg,
             evidence=self.evidence,
-            policy=self.policy,
+            policy=execution_policy,
             scheduler=self.scheduler,
             planner=self.planner,
             runtime=self.runtime,

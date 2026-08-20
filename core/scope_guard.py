@@ -3,6 +3,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 import threading
+import re
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from typing import Callable
@@ -23,6 +24,46 @@ class ScopeGuard:
     pin_dns: bool = True
     _dns_pins: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    denied_hosts: tuple[str, ...] = ()
+    allowed_url_patterns: tuple[str, ...] = ()
+    denied_url_patterns: tuple[str, ...] = ()
+
+    def configure_denials(
+        self,
+        *,
+        hosts: list[str] | tuple[str, ...] = (),
+        allowed_url_patterns: list[str] | tuple[str, ...] = (),
+        url_patterns: list[str] | tuple[str, ...] = (),
+    ) -> None:
+        self.denied_hosts = tuple(str(item).strip().lower() for item in hosts if str(item).strip())
+        self.allowed_url_patterns = tuple(
+            str(item).strip() for item in allowed_url_patterns if str(item).strip()
+        )
+        self.denied_url_patterns = tuple(str(item).strip() for item in url_patterns if str(item).strip())
+
+    def _program_denial_reason(self, target: str) -> str:
+        parsed = urlparse(target if "://" in target else f"http://{target}")
+        host = self._extract_host(target)
+        denied_host_rules, denied_networks = self._rules(list(self.denied_hosts))
+        if self._matches_host(host, denied_host_rules, denied_networks):
+            return "program_policy_excluded_host"
+        normalized_url = target if "://" in target else f"http://{target}"
+        path_query = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        for pattern in self.denied_url_patterns:
+            if pattern.startswith("regex:"):
+                try:
+                    if re.search(pattern[6:], normalized_url):
+                        return "program_policy_excluded_url"
+                except re.error:
+                    return "program_policy_invalid_url_pattern"
+            elif fnmatch(normalized_url, pattern) or fnmatch(path_query, pattern):
+                return "program_policy_excluded_url"
+        if self.allowed_url_patterns and not any(
+            fnmatch(normalized_url, pattern) or fnmatch(path_query, pattern)
+            for pattern in self.allowed_url_patterns
+        ):
+            return "program_policy_url_not_allowed"
+        return ""
 
     @staticmethod
     def _extract_host(target: str) -> str:
@@ -70,6 +111,8 @@ class ScopeGuard:
         return any(address.version == network.version and address in network for network in networks)
 
     def allow(self, target: str, allowlist: list[str] | None = None) -> bool:
+        if self._program_denial_reason(target):
+            return False
         host = self._extract_host(target)
         host_rules, networks = self._rules(allowlist)
         if not host_rules and not networks:
@@ -93,6 +136,9 @@ class ScopeGuard:
         """Validate hostname rules, resolved IP safety, and run-local DNS pinning."""
         parsed = urlparse(target if "://" in target else f"http://{target}")
         host = self._extract_host(target)
+        program_denial = self._program_denial_reason(target)
+        if program_denial:
+            return ScopeDecision(False, host, reason=program_denial)
         host_rules, networks = self._rules(allowlist)
         if not host_rules and not networks:
             return ScopeDecision(True, host)
