@@ -42,3 +42,12 @@ def test_dumps_safe_json_redacts_before_serialization():
 
     assert "never-send-this" not in rendered
     assert "safe-marker" in rendered
+
+
+def test_dumps_safe_json_allows_explicit_depth_without_weakening_redaction():
+    value = {"outer": {"middle": {"proof": {"baseline": 200, "token": "secret-value"}}}}
+
+    rendered = dumps_safe_json(value, max_depth=6)
+
+    assert '"baseline": 200' in rendered
+    assert "secret-value" not in rendered

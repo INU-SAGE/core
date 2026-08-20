@@ -94,7 +94,15 @@ def redact_for_llm(
     return redact_sensitive_text(value)[: max(0, text_limit)]
 
 
-def dumps_safe_json(value: Any, *, ensure_ascii: bool = True) -> str:
+def dumps_safe_json(
+    value: Any,
+    *,
+    ensure_ascii: bool = True,
+    max_depth: int = 8,
+) -> str:
     """Serialize a prompt payload only after applying the outbound trust boundary."""
 
-    return json.dumps(redact_for_llm(value), ensure_ascii=ensure_ascii)
+    return json.dumps(
+        redact_for_llm(value, max_depth=max_depth),
+        ensure_ascii=ensure_ascii,
+    )

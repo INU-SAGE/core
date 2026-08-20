@@ -291,6 +291,7 @@ class VerificationJudge:
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
             },
             ensure_ascii=True,
+            max_depth=12,
         )
         return system_prompt, user_prompt
 
@@ -419,6 +420,7 @@ class VerificationJudge:
                 "claims_count": len(evidence.claims_list()),
             },
             ensure_ascii=True,
+            max_depth=12,
         )
         raw = str(client.generate_text(system_prompt=system_prompt, user_prompt=user_prompt) or "").strip()
         verdict_match = re.search(r"VERDICT:\s*(pass|fail)", raw, re.IGNORECASE)
@@ -485,6 +487,7 @@ class VerificationJudge:
                 },
             },
             ensure_ascii=True,
+            max_depth=12,
         )
         return system_prompt, user_prompt
 
@@ -543,6 +546,7 @@ class VerificationJudge:
                 },
             },
             ensure_ascii=True,
+            max_depth=12,
         )
         return system_prompt, user_prompt
 
