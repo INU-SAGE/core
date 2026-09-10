@@ -136,6 +136,18 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     def proof_snapshot(snapshot: ResponseSnapshot) -> dict[str, Any]:
         content_type = snapshot.headers.get("Content-Type", snapshot.headers.get("content-type", ""))
         canonical = canonical_body(snapshot.body, content_type)
+        json_item_count: int | None = None
+        try:
+            parsed_body = json.loads(snapshot.body)
+            if isinstance(parsed_body, list):
+                json_item_count = len(parsed_body)
+            elif isinstance(parsed_body, dict):
+                for key in ("data", "items", "products", "results"):
+                    if isinstance(parsed_body.get(key), list):
+                        json_item_count = len(parsed_body[key])
+                        break
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
         return {
             "status": snapshot.status,
             "length": snapshot.length,
@@ -144,6 +156,7 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             "canonical_sha256": canonical.sha256,
             "canonical_kind": canonical.kind,
             "volatile_paths": list(canonical.volatile_paths),
+            "json_item_count": json_item_count,
         }
 
     poc_evidence: dict[str, Any] = {"baseline": proof_snapshot(baseline), "tests": []}
@@ -190,11 +203,11 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
 
     boolean = request_cfg.get("boolean")
     if isinstance(boolean, dict) and boolean.get("true") is not None and boolean.get("false") is not None:
-        true_resp, d_true, _ = send(str(boolean["true"]))
-        false_resp, d_false, _ = send(str(boolean["false"]))
+        true_resp, d_true, true_ms = send(str(boolean["true"]))
+        false_resp, d_false, false_ms = send(str(boolean["false"]))
         if true_resp is not None and false_resp is not None and d_true is None and d_false is None:
-            true_snap = ResponseSnapshot(status=true_resp.status_code, body=ctx.response_text(true_resp), headers=dict(true_resp.headers))
-            false_snap = ResponseSnapshot(status=false_resp.status_code, body=ctx.response_text(false_resp), headers=dict(false_resp.headers))
+            true_snap = ResponseSnapshot(status=true_resp.status_code, body=ctx.response_text(true_resp), headers=dict(true_resp.headers), elapsed_ms=true_ms)
+            false_snap = ResponseSnapshot(status=false_resp.status_code, body=ctx.response_text(false_resp), headers=dict(false_resp.headers), elapsed_ms=false_ms)
             oracle = boolean_oracle(baseline, true_snap, false_snap)
             proof_input = {
                 "mode": "baseline",
@@ -204,6 +217,15 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             }
             if isinstance(request_cfg.get("boolean_lineage"), dict):
                 proof_input["lineage"] = dict(request_cfg["boolean_lineage"])
+            true_snaps = [true_snap]
+            false_snaps = [false_snap]
+            if oracle:
+                repeat_true, repeat_true_denial, repeat_true_ms = send(str(boolean["true"]))
+                repeat_false, repeat_false_denial, repeat_false_ms = send(str(boolean["false"]))
+                if repeat_true is not None and repeat_false is not None and repeat_true_denial is None and repeat_false_denial is None:
+                    true_snaps.append(ResponseSnapshot(status=repeat_true.status_code, body=ctx.response_text(repeat_true), headers=dict(repeat_true.headers), elapsed_ms=repeat_true_ms))
+                    false_snaps.append(ResponseSnapshot(status=repeat_false.status_code, body=ctx.response_text(repeat_false), headers=dict(repeat_false.headers), elapsed_ms=repeat_false_ms))
+                    oracle = paired_boolean_oracle(true_snaps[0], false_snaps[0], true_snaps[1], false_snaps[1])
             for finding in oracle:
                 finding["proof"] = proof_input
             findings.extend(oracle)
@@ -211,6 +233,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
                 "input": proof_input,
                 "true": {"payload": str(boolean["true"]), "response": proof_snapshot(true_snap)},
                 "false": {"payload": str(boolean["false"]), "response": proof_snapshot(false_snap)},
+                "true_responses": [proof_snapshot(snapshot) for snapshot in true_snaps],
+                "false_responses": [proof_snapshot(snapshot) for snapshot in false_snaps],
                 "finding_classes": [item["vuln_class"] for item in oracle],
             }
             stdout_lines.append(f"boolean oracle -> {[f['vuln_class'] for f in oracle]}")

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import re
+from typing import Any
 from uuid import uuid4
 
 
@@ -34,6 +35,50 @@ def redact_sensitive_text(value: object) -> str:
     return text
 
 
+def redact_sensitive_value(value: Any) -> Any:
+    """Redact strings recursively while preserving proof structure and numeric metrics."""
+    if isinstance(value, dict):
+        redacted: dict[str, Any] = {}
+        for key, item in value.items():
+            name = str(key)
+            normalized = name.strip().lower().replace("-", "_")
+            exact_secrets = {
+                "token",
+                "access_token",
+                "refresh_token",
+                "id_token",
+                "jwt",
+                "authorization",
+                "cookie",
+                "set_cookie",
+                "password",
+                "passwd",
+                "pwd",
+                "secret",
+                "api_key",
+            }
+            sensitive = (
+                normalized in exact_secrets
+                or normalized.endswith("_token")
+                or any(
+                    marker in normalized
+                    for marker in ("authorization", "password", "passwd", "secret", "api_key")
+                )
+            )
+            if sensitive:
+                redacted[name] = "[REDACTED]"
+            else:
+                redacted[name] = redact_sensitive_value(item)
+        return redacted
+    if isinstance(value, list):
+        return [redact_sensitive_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [redact_sensitive_value(item) for item in value]
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    return value
+
+
 @dataclass
 class EvidenceStore:
     items: list[dict] = field(default_factory=list)
@@ -51,6 +96,8 @@ class EvidenceStore:
             "stdout": redact_sensitive_text(result.get("stdout", "")),
             "stderr": redact_sensitive_text(result.get("stderr", "")),
         }
+        if isinstance(result.get("poc_evidence"), dict):
+            record["poc_evidence"] = redact_sensitive_value(result["poc_evidence"])
         self.items.append(record)
         if claims:
             self.claims.extend(claims)

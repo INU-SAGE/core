@@ -4,11 +4,13 @@ from datetime import datetime, timezone
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from sage.core.candidates import CandidateQueue
 from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
 from sage.memory.kg import KnowledgeGraph
 from sage.memory.evidence_store import EvidenceStore, redact_sensitive_text
+from sage.reporting.proof_renderer import render_finding_proof
 
 _STATUS_ORDER = {"confirmed": 0, "likely": 1, "suspected": 2}
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -91,10 +93,52 @@ def _group_candidates(
     findings: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, object]]:
     grouped: dict[str, dict[str, object]] = {}
-    finding_status = {
-        str(item.get("vuln_class", "")): str(item.get("status", "suspected"))
-        for item in (findings or [])
-    }
+    finding_items = list(findings or [])
+
+    def surface_key(value: object) -> str:
+        raw = str(value or "").strip()
+        try:
+            parsed = urlsplit(raw)
+        except ValueError:
+            return raw.split("?", 1)[0]
+        if parsed.scheme and parsed.netloc:
+            return urlunsplit(
+                (parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "/", "", "")
+            )
+        return raw.split("?", 1)[0]
+
+    def matched_status(candidate: dict[str, object], vuln_class: str) -> str:
+        candidate_evidence = {
+            str(value) for value in candidate.get("evidence_ids", []) or []
+        }
+        candidate_surface = surface_key(candidate.get("surface"))
+        candidate_parameter = str(candidate.get("parameter") or "")
+        matches: list[dict[str, Any]] = []
+        for finding in finding_items:
+            if str(finding.get("vuln_class", "")) != vuln_class:
+                continue
+            finding_evidence = {
+                str(value) for value in finding.get("evidence_ids", []) or []
+            }
+            same_evidence = bool(candidate_evidence & finding_evidence)
+            same_surface = (
+                bool(candidate_surface)
+                and candidate_surface == surface_key(finding.get("surface"))
+            )
+            finding_parameter = str(finding.get("parameter") or "")
+            same_parameter = (
+                not finding_parameter
+                or not candidate_parameter
+                or finding_parameter == candidate_parameter
+            )
+            if same_evidence or (same_surface and same_parameter):
+                matches.append(finding)
+        if not matches:
+            return str(candidate.get("state") or "discovered")
+        return min(
+            (str(item.get("status", "suspected")) for item in matches),
+            key=lambda value: _STATUS_ORDER.get(value, 9),
+        )
     for item in candidates:
         surface = str(item.get("surface") or "-")
         bucket = grouped.setdefault(
@@ -111,9 +155,7 @@ def _group_candidates(
         )
         vuln_class = str(item.get("vuln_class") or "Other")
         bucket["classes"].add(vuln_class)
-        bucket["class_statuses"][vuln_class] = finding_status.get(
-            vuln_class, str(item.get("state") or "discovered")
-        )
+        bucket["class_statuses"][vuln_class] = matched_status(item, vuln_class)
         try:
             bucket["score"] = max(float(bucket["score"]), float(item.get("score") or 0.0))
         except (TypeError, ValueError):
@@ -261,7 +303,7 @@ def _finding_details(
             [
                 "",
                 f"### {index}. [{severity.upper()}] {vuln_class} ({status})",
-                f"- Affected surface: `{_escape_cell(_candidate_surface(vuln_class, candidates, target))}`",
+                f"- Affected surface: `{_escape_cell(finding.get('surface') or _candidate_surface(vuln_class, candidates, target))}`",
                 f"- Confidence: `{float(finding.get('confidence', 0.0)):.2f}`",
                 f"- Evidence: {', '.join(f'`{_escape_cell(value)}`' for value in evidence_ids) or '-'}",
                 "",
@@ -278,6 +320,11 @@ def _finding_details(
         if requests:
             lines.extend(["", "**Evidence-linked reproduction context**", ""])
             lines.extend(f"- `{_escape_cell(value)}`" for value in requests[:6])
+        proof_lines = render_finding_proof(finding, evidence.to_list())
+        if proof_lines:
+            lines.extend(["", "**Deterministic response controls**", "", *proof_lines])
+        if finding.get("impact_basis"):
+            lines.extend(["", f"- Severity basis: {_excerpt(finding.get('impact_basis'), 500)}"])
         lines.extend(
             [
                 "",
@@ -300,8 +347,9 @@ def _verification_lines(verification: dict[str, Any] | None) -> list[str]:
         return lines
     lines.extend(
         [
-            f"- Run-quality verdict: `{_escape_cell(verification.get('verdict', 'unknown'))}` (not a vulnerability confirmation)",
-            f"- Quality score: `{_escape_cell(verification.get('final_score', '-'))}/100`",
+            f"- Finding outcome: `{_escape_cell((verification.get('finding_outcome') or {}).get('status', verification.get('finding_verdict', 'inconclusive')))}`",
+            f"- Run-quality verdict: `{_escape_cell((verification.get('run_quality') or {}).get('verdict', verification.get('verdict', 'unknown')))}` (not a vulnerability confirmation)",
+            f"- Quality score: `{_escape_cell((verification.get('run_quality') or {}).get('score', verification.get('final_score', '-')))}/100`",
             f"- Judge mode: `{_escape_cell(verification.get('judge_mode', 'unknown'))}`",
             f"- Rationale: {_excerpt(verification.get('reason', ''), 1000) or 'No verifier rationale was returned.'}",
         ]
@@ -344,7 +392,13 @@ def _code_evidence_lines(evidence: EvidenceStore) -> list[str]:
     for item in evidence.to_list():
         evidence_id = str(item.get("evidence_id", ""))
         for observation in item.get("observations", []) or []:
-            if str(observation.get("type", "")) not in {"code_snippet", "symbol_match", "risky_symbol", "source_hint"}:
+            if str(observation.get("type", "")) not in {
+                "code_snippet",
+                "symbol_match",
+                "risky_symbol",
+                "source_hint",
+                "source_route",
+            }:
                 continue
             for match in _CODE_REF_RE.finditer(str(observation.get("value", ""))):
                 refs.setdefault((match.group("path"), int(match.group("line"))), set()).add(evidence_id)

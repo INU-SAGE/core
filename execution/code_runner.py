@@ -10,6 +10,7 @@ import threading
 from sage.codeintel.indexer import RepositoryIndexer
 from sage.codeintel.retriever import CodeSnippetRetriever
 from sage.codeintel.symbols import SymbolSearcher
+from sage.codeintel.route_context import extract_route_context
 from sage.core import sast_scanner
 
 @dataclass
@@ -143,6 +144,16 @@ class CodeRunner:
             text = str(raw_text)
             lowered = text.lower()
             path_lower = rel_path.lower()
+
+            for route in extract_route_context(rel_path, text):
+                add(
+                    "source_route",
+                    (
+                        f"{route['method']} {route['route']}"
+                        f"@{route['file']}:{route['line']}"
+                    ),
+                    0.9,
+                )
 
             if "dav on" in lowered:
                 dav_path = self._nearest_directory_from_apache_conf(text, default="/")

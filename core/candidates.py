@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from sage.memory.evidence_store import EvidenceStore
+from sage.core.finding_identity import canonical_family
 
 
 @dataclass
@@ -133,7 +134,7 @@ class CandidateQueue:
                     # Deterministic runners already emit the canonical vulnerability class;
                     # do not send it through fuzzy text classification (e.g. NoSQLi contains
                     # the SQL substring but is a distinct class).
-                    vuln_class = value
+                    vuln_class = canonical_family(value)
                 elif obs_type == "candidate_signal" and ":" in value:
                     prefix, rest = value.split(":", 1)
                     vuln_class = cls._class_from_text(prefix)

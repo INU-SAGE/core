@@ -31,6 +31,8 @@ class LLMClient:
     provider: str = field(default_factory=lambda: _env_or_default("SAGE_LLM_PROVIDER", "auto"))
     skip_ssl_verify: bool = field(default_factory=lambda: _env_or_default("SAGE_LLM_SKIP_SSL_VERIFY", "false").lower() in ("true", "1", "yes"))
     max_output_tokens: int = field(default_factory=lambda: int(_env_or_default("SAGE_LLM_MAX_OUTPUT_TOKENS", "4096")))
+    usage_ledger: Any | None = field(default=None, repr=False)
+    usage_role: str = "unspecified"
     resolve_failure_ttl_sec: float = field(default_factory=lambda: float(_env_or_default("SAGE_LLM_RESOLVE_FAILURE_TTL_SEC", "30")))
     _resolved_config: tuple[str, str, str] | None = field(default=None, init=False, repr=False)
     _resolution_failure: tuple[float, str] | None = field(default=None, init=False, repr=False)
@@ -106,10 +108,13 @@ class LLMClient:
             raise LLMClientError(f"model response contained invalid JSON: {exc}") from exc
 
     def _request_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if self.usage_ledger is not None and not self.usage_ledger.can_start():
+            raise LLMClientError("LLM cost budget exhausted")
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         encoded_payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        started = time.perf_counter()
         try:
             response = self._session.post(
                 url,
@@ -120,24 +125,48 @@ class LLMClient:
             )
             response.raise_for_status()
         except requests.Timeout as exc:
+            self._record_usage(None, payload, started, "timeout", str(exc))
             raise LLMClientError(f"llm request timed out after {self.timeout_sec}s") from exc
         except requests.HTTPError as exc:
             response = exc.response
             detail = str(response.text or "") if response is not None else ""
             code = response.status_code if response is not None else "unknown"
+            self._record_usage(None, payload, started, f"http_{code}", f"HTTP {code}")
             if detail:
                 raise LLMClientError(f"llm request failed: HTTP {code}: {detail}") from exc
             raise LLMClientError(f"llm request failed: HTTP {code}") from exc
         except requests.RequestException as exc:
+            self._record_usage(None, payload, started, "request_error", str(exc))
             raise LLMClientError(f"llm request failed: {exc}") from exc
 
         try:
             parsed = response.json()
         except Exception as exc:
+            self._record_usage(None, payload, started, "invalid_envelope", str(exc))
             raise LLMClientError(f"invalid llm response envelope: {exc}") from exc
         if not isinstance(parsed, dict):
+            self._record_usage(None, payload, started, "invalid_envelope", "expected JSON object")
             raise LLMClientError("invalid llm response envelope: expected a JSON object")
+        self._record_usage(parsed, payload, started, "ok")
         return parsed
+
+    def _record_usage(self, envelope: dict[str, Any] | None, payload: dict[str, Any], started: float, status: str, error: str = "") -> None:
+        if self.usage_ledger is None:
+            return
+        self.usage_ledger.record(
+            envelope=envelope,
+            provider=self._resolved_config[0] if self._resolved_config is not None else self.provider,
+            model=str(payload.get("model", self.model)),
+            role=self.usage_role,
+            latency_ms=(time.perf_counter() - started) * 1000.0,
+            status=status,
+            error=error,
+        )
+
+    def attach_usage_ledger(self, ledger: Any, role: str = "unspecified") -> "LLMClient":
+        self.usage_ledger = ledger
+        self.usage_role = role
+        return self
 
     def _request_get_json(self, url: str) -> dict[str, Any]:
         headers = {"Content-Type": "application/json"}

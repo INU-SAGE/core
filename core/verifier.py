@@ -11,6 +11,7 @@ from sage.llm.client import LLMClient, LLMClientError
 from sage.llm.prompt_safety import UNTRUSTED_DATA_SYSTEM_RULES, dumps_safe_json
 from sage.core.budget import LLMCallBudget
 from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
+from sage.core.run_outcome import build_run_outcomes
 from sage.core.offline import build_offline_focus_bundle
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
@@ -21,6 +22,12 @@ from sage.utils.io import write_text
 class VerificationJudge:
     llm: LLMClient | None = None
     budget: LLMCallBudget | None = None
+    usage_ledger: Any | None = None
+
+    def _instrument(self, client: LLMClient, role: str) -> LLMClient:
+        if self.usage_ledger is not None and hasattr(client, "attach_usage_ledger"):
+            client.attach_usage_ledger(self.usage_ledger, role)
+        return client
 
     def _acquire_llm_call(self, purpose: str) -> bool:
         if self.budget is None:
@@ -572,12 +579,13 @@ class VerificationJudge:
             "llm_can_override": False,
             "llm_verdict_scope": "overall run and evidence quality only",
         }
+        result.update(build_run_outcomes(result, findings))
         return result
 
     def _evaluate_verdict(self, target: str, profile: str, report_md: str, evidence: EvidenceStore, kg: KnowledgeGraph) -> dict[str, Any]:
         baseline = self._heuristic_score(report_md=report_md, evidence=evidence)
         evidence_summary: dict[str, Any] | None = None
-        summary_client: Any | None = LLMClient.from_env("SAGE_LLM") if self._summary_llm_configured() else None
+        summary_client: Any | None = self._instrument(LLMClient.from_env("SAGE_LLM"), "verification_summary") if self._summary_llm_configured() else None
         if summary_client is not None:
             try:
                 if not self._acquire_llm_call("verification_summary"):
@@ -596,6 +604,7 @@ class VerificationJudge:
                 baseline["llm_error"] = f"evidence summarizer failed: {exc}"
 
         if self.llm is not None:
+            self._instrument(self.llm, "verification")
             if not self._acquire_llm_call("verification"):
                 baseline["llm_budget_exhausted"] = True
                 return self._enforce_execution_requirement(baseline, profile=profile, evidence=evidence)
@@ -632,7 +641,7 @@ class VerificationJudge:
         stages: list[dict[str, Any]] = []
         last_success: dict[str, Any] | None = None
         for stage_name, env_prefix, stage_goal in self._verification_stages():
-            client = LLMClient.from_env(env_prefix)
+            client = self._instrument(LLMClient.from_env(env_prefix), f"verification_{stage_name}")
             if not self._acquire_llm_call(f"verification_{stage_name}"):
                 result = dict(last_success or baseline)
                 stages.append(
@@ -738,8 +747,9 @@ class VerificationJudge:
         write_text(str(json_path), json.dumps(result, indent=2, ensure_ascii=True))
         lines = [
             "# SAGE Verification",
-            f"- verdict: {result.get('verdict')}",
-            f"- final_score: {result.get('final_score')}",
+            f"- finding_outcome: {(result.get('finding_outcome') or {}).get('status', result.get('finding_verdict', 'inconclusive'))}",
+            f"- run_quality: {(result.get('run_quality') or {}).get('verdict', result.get('verdict'))}",
+            f"- run_quality_score: {(result.get('run_quality') or {}).get('score', result.get('final_score'))}",
             f"- judge_mode: {result.get('judge_mode')}",
         ]
         if result.get("reason"):

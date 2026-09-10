@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from sage.core.finding_identity import merge_root_findings
+
 CONFIRMED = "confirmed"
 LIKELY = "likely"
 SUSPECTED = "suspected"
@@ -226,39 +228,13 @@ def _collect_oob_findings(evidence: Any) -> list[dict[str, Any]]:
     return findings
 
 
-def _merge_by_class(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep one finding per vuln class — the highest (status tier, confidence) — merging
-    evidence ids and signals from all instances of that class."""
-    best: dict[str, dict[str, Any]] = {}
-    for finding in findings:
-        vuln_class = str(finding.get("vuln_class", ""))
-        if not vuln_class:
-            continue
-        key = (_STATUS_RANK.get(str(finding.get("status", "")), 0), float(finding.get("confidence", 0.0)))
-        current = best.get(vuln_class)
-        if current is None or key > current["_key"]:
-            merged = {**finding, "_key": key}
-            if current is not None:
-                merged["evidence_ids"] = list(dict.fromkeys(list(current.get("evidence_ids", [])) + list(finding.get("evidence_ids", []))))
-                merged["signals"] = list(dict.fromkeys(list(current.get("signals", [])) + list(finding.get("signals", []))))
-            best[vuln_class] = merged
-        else:
-            current["evidence_ids"] = list(dict.fromkeys(list(current.get("evidence_ids", [])) + list(finding.get("evidence_ids", []))))
-            current["signals"] = list(dict.fromkeys(list(current.get("signals", [])) + list(finding.get("signals", []))))
-    result = []
-    for finding in best.values():
-        finding.pop("_key", None)
-        result.append(finding)
-    return result
-
-
 def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
     """Return deterministic vulnerability confirmations from the evidence store.
 
     Combines passive rule-based confirmations (from typed observations) with active
     differential-probe findings. Each finding: ``{vuln_class, status, severity, confidence,
-    rationale, signals, evidence_ids}``. At most one finding per ``vuln_class`` (highest
-    tier wins).
+    rationale, signals, evidence_ids}``. Alias classes are merged only when their route,
+    method, and parameter identify the same root cause.
     """
     idx = _SignalIndex(evidence)
     findings: list[dict[str, Any]] = []
@@ -444,11 +420,9 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
             idx.evidence_ids(*[("vuln", v) for v in misconfig]),
         )
 
-    findings = _merge_by_class(
-        findings
-        + _collect_diff_findings(evidence)
-        + _collect_oob_findings(evidence)
-        + _collect_sast_findings(evidence)
+    findings = merge_root_findings(
+        findings + _collect_diff_findings(evidence) + _collect_oob_findings(evidence) + _collect_sast_findings(evidence),
+        evidence.to_list(),
     )
     findings.sort(key=lambda f: (_STATUS_RANK.get(f["status"], 0), f["confidence"]), reverse=True)
     return findings

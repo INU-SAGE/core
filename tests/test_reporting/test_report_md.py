@@ -1,6 +1,6 @@
 from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
-from sage.reporting.report_md import build_markdown_report
+from sage.reporting.report_md import _group_candidates, build_markdown_report
 from sage.reporting.report_html import build_html_report
 
 
@@ -74,6 +74,41 @@ def test_report_confirmed_findings_empty_state():
     report = build_markdown_report("http://t/", KnowledgeGraph(), evidence)
     assert "## Findings by Evidence Status" in report
     assert "No deterministic findings confirmed" in report
+
+
+def test_candidate_status_is_scoped_to_matching_surface():
+    candidates = [
+        {
+            "vuln_class": "SQLi",
+            "surface": "http://t/a?q=1",
+            "parameter": "q",
+            "state": "discovered",
+            "score": 0.9,
+            "evidence_ids": ["evi-a"],
+        },
+        {
+            "vuln_class": "SQLi",
+            "surface": "http://t/b?q=1",
+            "parameter": "q",
+            "state": "discovered",
+            "score": 0.8,
+            "evidence_ids": ["evi-b"],
+        },
+    ]
+    findings = [
+        {
+            "vuln_class": "SQLi",
+            "surface": "http://t/a",
+            "parameter": "q",
+            "status": "confirmed",
+            "evidence_ids": ["evi-a"],
+        }
+    ]
+
+    rows = {row["surface"]: row for row in _group_candidates(candidates, findings)}
+
+    assert rows["http://t/a?q=1"]["status"] == "SQLi=confirmed"
+    assert rows["http://t/b?q=1"]["status"] == "SQLi=discovered"
 
 
 def test_report_unifies_verification_finding_details_code_refs_and_redaction():

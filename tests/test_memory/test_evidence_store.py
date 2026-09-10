@@ -41,3 +41,28 @@ def test_evidence_store_redacts_sensitive_stdout_and_stderr():
     assert "flag{demo}" not in item["stdout"]
     assert "1234567890abcdef" not in item["stderr"]
     assert item["observations"][0]["value"] == "flag{demo}"
+
+
+def test_evidence_store_redacts_sensitive_values_inside_structured_proof():
+    store = EvidenceStore()
+    store.add(
+        {"tool": "probe", "target": "http://example.com"},
+        {
+            "runner": "builtin",
+            "exit_code": 0,
+            "poc_evidence": {
+                "request": {
+                    "headers": {"Authorization": "Bearer secret-token", "Cookie": "sid=secret"},
+                    "body": {"password": "supersecret", "name": "safe", "token_count": 12},
+                }
+            },
+        },
+        [],
+    )
+
+    request = store.to_list()[0]["poc_evidence"]["request"]
+    assert request["headers"]["Authorization"] == "[REDACTED]"
+    assert request["headers"]["Cookie"] == "[REDACTED]"
+    assert request["body"]["password"] == "[REDACTED]"
+    assert request["body"]["name"] == "safe"
+    assert request["body"]["token_count"] == 12

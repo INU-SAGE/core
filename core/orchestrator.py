@@ -35,6 +35,8 @@ from sage.registry.loader import load_tools_manifest
 from sage.reporting.report_html import build_html_report
 from sage.reporting.report_md import build_markdown_report
 from sage.core.verifier import VerificationJudge
+from sage.core.validation_round import ValidationRound
+from sage.llm.usage_ledger import LLMUsageLedger
 from sage.handoff.models import (
     AffectedSurface,
     BaselineObservation,
@@ -124,6 +126,7 @@ class SAGECoreOrchestrator:
     kg: KnowledgeGraph = field(default_factory=KnowledgeGraph)
     evidence: EvidenceStore = field(default_factory=EvidenceStore)
     llm_usage_budget: LLMCallBudget | None = field(default=None, init=False, repr=False)
+    llm_usage_ledger: LLMUsageLedger | None = field(default=None, init=False, repr=False)
 
     @staticmethod
     def _safe_target(target: str) -> str:
@@ -1195,6 +1198,8 @@ class SAGECoreOrchestrator:
         judge = VerificationJudge()
         if hasattr(judge, "budget"):
             judge.budget = self.llm_usage_budget
+        if hasattr(judge, "usage_ledger"):
+            judge.usage_ledger = self.llm_usage_ledger
         return judge
 
     def _build_candidates_report_and_verify(
@@ -1659,6 +1664,7 @@ class SAGECoreOrchestrator:
             "queue_wait_ms_p50": percentile(queue_values, 0.50),
             "queue_wait_ms_p95": percentile(queue_values, 0.95),
             "llm": self.llm_usage_budget.to_dict() if self.llm_usage_budget is not None else {},
+            "llm_usage": self.llm_usage_ledger.summary() if self.llm_usage_ledger is not None else {},
         }
         if http_budget is not None:
             request_budget_metrics = http_budget.to_dict()
@@ -1678,6 +1684,11 @@ class SAGECoreOrchestrator:
             metrics["artifact_bytes"] = 0
         metrics_path = out_dir / "metrics.json"
         write_text(str(metrics_path), json.dumps(metrics, indent=2, ensure_ascii=True))
+        llm_usage_path = out_dir / "llm_usage.json"
+        write_text(
+            str(llm_usage_path),
+            json.dumps(self.llm_usage_ledger.to_dict() if self.llm_usage_ledger is not None else {"summary": {}, "calls": []}, indent=2, ensure_ascii=True),
+        )
         program_policy_path = ""
         if cfg.program_policy is not None:
             policy_path = out_dir / "program_policy.json"
@@ -1689,7 +1700,7 @@ class SAGECoreOrchestrator:
         self._sync_latest_dir(
             target_root=target_root,
             out_dir=out_dir,
-            file_names=["report.md", "report.html", "verification.json", "verification.md", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "metrics.json", "program_policy.json", "findings"],
+            file_names=["report.md", "report.html", "verification.json", "verification.md", "runlog.json", "runlog.summary.md", "snapshot.json", "candidates.json", "offline_focus.json", "metrics.json", "llm_usage.json", "program_policy.json", "findings"],
         )
         log.info("report_ready", extra={"markdown": str(md_path), "html": str(html_path), "bytes": len(report_md)})
         return {
@@ -1713,6 +1724,7 @@ class SAGECoreOrchestrator:
             "handoff_artifacts": handoff_artifacts,
             "metrics": metrics,
             "metrics_path": str(metrics_path),
+            "llm_usage_path": str(llm_usage_path),
             "program_policy_path": program_policy_path,
         }
 
@@ -1850,6 +1862,12 @@ class SAGECoreOrchestrator:
             max_calls=budget.max_llm_calls,
             verification_reserve=verification_reserve,
         )
+        self.llm_usage_ledger = LLMUsageLedger(max_cost_usd=budget.llm_budget_usd)
+        planner_clients = getattr(self.planner, "_planner_clients", None)
+        if callable(planner_clients):
+            for role, client in planner_clients():
+                if hasattr(client, "attach_usage_ledger"):
+                    client.attach_usage_ledger(self.llm_usage_ledger, role)
         if hasattr(self.planner, "llm_budget"):
             self.planner.llm_budget = self.llm_usage_budget
         if hasattr(self.planner, "_llm_usable"):
@@ -1960,6 +1978,7 @@ class SAGECoreOrchestrator:
 
         max_concurrency = manifest.get("settings", {}).get("safety", {}).get("max_concurrency", 3)
         verification_loop = 0
+        validation_round = ValidationRound(max_rounds=max(1, self._verification_driven_max_loops() + 1))
         execution_policy = (
             ProgramPolicyGate(self.policy, cfg.program_policy)
             if cfg.program_policy is not None
@@ -2016,9 +2035,16 @@ class SAGECoreOrchestrator:
                 verification,
                 self._analysis_revision(),
             )
+            backtrack_hint = validation_round.review(verification)
+            verification["validation_round"] = {
+                "index": len(validation_round.history),
+                "max_rounds": validation_round.max_rounds,
+                "backtrack_hint": backtrack_hint,
+            }
             if (
                 http_budget.exhausted
                 or not cfg.verification_enabled
+                or backtrack_hint is None
                 or not self._should_continue_from_verification(verification, verification_loop)
             ):
                 break
@@ -2048,7 +2074,7 @@ class SAGECoreOrchestrator:
                 next_step.setdefault("planner_source", "verification_feedback")
                 next_step.setdefault(
                     "planner_rationale",
-                    self._verification_followup_instruction(verification),
+                    backtrack_hint or self._verification_followup_instruction(verification),
                 )
                 state.plan.append(next_step)
                 state.pending_tools.add(next_tool)
