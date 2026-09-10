@@ -677,6 +677,8 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--identities-file", default=None, help="JSON file of access-control identities [{name, cookies, headers}] for IDOR/authz probing")
     verify_p.add_argument("--auth-cookie", action="append", default=[], metavar="NAME=VALUE", help="session cookie applied to every request (repeatable; headless authenticated scan)")
     verify_p.add_argument("--auth-header", action="append", default=[], metavar="'Name: Value'", help="auth header applied to every request (repeatable)")
+    verify_p.add_argument("--auto-auth", action="store_true", help="autonomously self-register a throwaway account, log in, and scan authenticated (authorized targets only)")
+    verify_p.add_argument("--auto-idor", action="store_true", help="autonomously provision two accounts and test broken object-level authorization / IDOR (authorized targets only)")
     _add_burp_args(verify_p)
     _add_interactive_login_args(verify_p)
     _add_program_policy_args(verify_p)
