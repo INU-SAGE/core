@@ -427,6 +427,7 @@ class HTTPRunner:
         timeout: int,
         allow_redirects: bool,
         allowlist: list[str],
+        apply_session_defaults: bool = True,
     ) -> tuple[requests.Response | None, dict | None]:
         denial = self._scope_denial(url, allowlist)
         if denial is not None:
@@ -447,8 +448,14 @@ class HTTPRunner:
                     for key, value in request_headers.items()
                     if str(key).lower() not in {"authorization", "proxy-authorization", "cookie"}
                 }
+            # apply_session_defaults=False skips the runner's per-origin default identity
+            # (set by --auto-auth) — a caller deliberately testing a truly anonymous request
+            # (e.g. authz_probe's anon baseline) must not silently inherit it, or "anonymous"
+            # stops being anonymous and access-control findings built on that comparison are
+            # unreliable.
+            defaults = self.session_headers.get(current_origin, {}) if apply_session_defaults else {}
             request_headers = {
-                **self.session_headers.get(current_origin, {}),
+                **defaults,
                 **request_headers,
             }
             response = self._send_budgeted_request(

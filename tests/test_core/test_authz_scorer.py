@@ -29,6 +29,17 @@ def test_missing_auth_when_anonymous_matches_authenticated():
     assert _classes(findings) == {"BrokenAccessControl"}
 
 
+def test_no_missing_auth_when_not_eligible_even_if_anon_matches():
+    # A public catalog item (has an id, but that alone isn't evidence it should be private)
+    # must not be flagged just because authed and anon happen to see the same public content.
+    findings = score_access(
+        {"alice": R(200, "widget 1 " * 50), "anonymous": R(200, "widget 1 " * 50)},
+        has_id_param=True,
+        missing_auth_eligible=False,
+    )
+    assert findings == []
+
+
 def test_no_missing_auth_when_anonymous_denied():
     findings = score_access(
         {"alice": R(200, "dashboard " * 50), "anonymous": R(403, "denied")},

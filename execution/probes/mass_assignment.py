@@ -26,8 +26,10 @@ import requests
 from sage.execution.probes.base import ProbeContext, register
 
 # Generic privileged field -> plausible privileged value (most impactful first).
-_PRIV_VALUES: tuple[tuple[str, str], ...] = (
+_PRIV_VALUES: tuple[tuple[str, str | bool], ...] = (
     ("role", "admin"),
+    ("isAdmin", True),
+    ("is_admin", True),
     ("accounttype", "admin"),
     ("account_type", "admin"),
     ("usertype", "admin"),
@@ -136,7 +138,10 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             continue
         created = _created_object(ctx.response_text(resp))
         # The client-supplied privileged value stuck, and it was not the baseline default.
-        if str(created.get(field, "")).lower() == priv_value and str(baseline.get(field, "")).lower() != priv_value:
+        # Normalize both sides through str().lower() so a boolean priv_value (isAdmin=True)
+        # compares correctly against a JSON boolean echoed back in the created object.
+        wanted = str(priv_value).lower()
+        if str(created.get(field, "")).lower() == wanted and str(baseline.get(field, "")).lower() != wanted:
             accepted.append(field)
 
     findings: list[dict[str, Any]] = []

@@ -70,14 +70,25 @@ def score_access(
     responses: dict[str, ResponseSnapshot],
     *,
     has_id_param: bool,
+    missing_auth_eligible: bool = True,
 ) -> list[dict[str, Any]]:
-    """Score same-request replays keyed by identity name (``anonymous`` is reserved)."""
+    """Score same-request replays keyed by identity name (``anonymous`` is reserved).
+
+    ``missing_auth_eligible`` gates the "missing authorization" (BrokenAccessControl) check
+    specifically: a resource merely having an id in its path (``has_id_param``) is not, on its
+    own, evidence it should require auth — a public catalog item (``/api/Products/1``) has an
+    id too. Callers should only set this True when the path itself looks account/privilege
+    scoped, or the caller otherwise expected it to be private (see
+    ``core/authz_policy.is_semantic_private``). The IDOR/BOLA check below stays gated on its
+    own hard evidence (anonymous denied) regardless, since ``has_id_param`` there just picks
+    the object-identity comparison, not privacy.
+    """
     findings: list[dict[str, Any]] = []
     anon = responses.get(ANONYMOUS)
     authed = {name: snap for name, snap in responses.items() if name != ANONYMOUS and _substantive(snap)}
 
     # Missing authorization: an authenticated 200 is also served to anonymous unchanged.
-    if authed and _substantive(anon):
+    if missing_auth_eligible and authed and _substantive(anon):
         for name, snap in authed.items():
             if _canonical_similarity(snap, anon) >= _SIMILARITY_THRESHOLD:
                 findings.append(_finding(
