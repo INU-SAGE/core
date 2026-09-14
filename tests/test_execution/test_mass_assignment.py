@@ -12,7 +12,8 @@ from sage.memory.evidence_store import EvidenceStore
 
 
 def _make_server(mode: str):
-    """mode='vulnerable' echoes all posted fields; 'strict' only echoes the base fields."""
+    """mode='vulnerable' echoes all posted fields; 'strict' only echoes the base fields;
+    'isadmin_only' echoes just a boolean isAdmin, ignoring every other privileged field."""
 
     class _Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
@@ -23,6 +24,9 @@ def _make_server(mode: str):
                 sent = {}
             if mode == "vulnerable":
                 created = {"id": 42, **sent}  # accepts every field (Sequelize-style)
+            elif mode == "isadmin_only":
+                created = {"id": 42, "name": sent.get("name", ""), "email": sent.get("email", ""),
+                           "isAdmin": bool(sent.get("isAdmin", False))}
             else:
                 created = {"id": 42, "name": sent.get("name", ""), "email": sent.get("email", "")}
             out = json.dumps({"status": "success", "data": created}).encode()
@@ -78,6 +82,17 @@ def test_strict_endpoint_does_not_false_positive():
         result = _run(base)
         # server strips unknown fields -> no privileged marker reflected -> no finding
         assert ("diff_finding", "MassAssignment") not in _findings(result)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_boolean_isadmin_field_confirms_mass_assignment():
+    server, base = _make_server("isadmin_only")
+    try:
+        result = _run(base)
+        assert ("diff_finding", "MassAssignment") in _findings(result)
+        assert result["poc_evidence"]["accepted_fields"] == ["isAdmin"]
     finally:
         server.shutdown()
         server.server_close()

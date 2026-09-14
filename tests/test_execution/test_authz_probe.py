@@ -49,8 +49,17 @@ class _MultiUserHandler(BaseHTTPRequestHandler):
                 return self._send(403, b"forbidden")
             return self._send(200, (f"private profile of {user} " * 30).encode())
 
-        if path == "/open":  # missing auth: same content for everyone incl. anonymous
+        if path == "/dashboard":  # missing auth: same content for everyone incl. anonymous
             return self._send(200, (b"dashboard widgets and metrics " * 30))
+
+        if path == "/catalog":  # public catalog item with an id: not a BrokenAccessControl FP
+            item_id = (parse_qs(parsed.query).get("id") or ["0"])[0]
+            return self._send(200, (f"widget {item_id} description " * 30).encode())
+
+        if path == "/account":  # Bearer-token gated: any token authenticates, none doesn't
+            if not self.headers.get("Authorization"):
+                return self._send(401, b"unauthorized")
+            return self._send(200, (b"account settings " * 30))
 
         if path == "/assets/app.js":
             return self._send(200, b"console.log('public')", content_type="application/javascript")
@@ -127,12 +136,10 @@ def test_authz_probe_detects_idor(multiuser_server):
 
 
 def test_authz_probe_detects_missing_auth(multiuser_server):
+    # "/dashboard" is semantically private by path alone (core/authz_policy._PRIVATE_TOKENS) —
+    # no expected_private flag needed for the finding to fire.
     runner = _runner()
-    step = {
-        "tool": "authz_probe",
-        "target": f"{multiuser_server}/open",
-        "params": {"url": f"{multiuser_server}/open", "expected_private": True},
-    }
+    step = {"tool": "authz_probe", "target": f"{multiuser_server}/dashboard", "params": {"url": f"{multiuser_server}/dashboard"}}
     result = runner.run(step, _tool())
     assert "BrokenAccessControl" in _classes(result)
 
@@ -161,6 +168,36 @@ def test_authz_probe_skips_spa_history_fallback(multiuser_server):
     assert "probable SPA document fallback" in result["stdout"]
 
 
+def test_authz_probe_anonymous_replay_ignores_auto_auth_default_identity(multiuser_server):
+    # Real bug found against a live target: --auto-auth installs a default per-origin
+    # Authorization header on the runner (session_headers) so *every other* http_request
+    # step rides in authenticated. authz_probe's "anonymous" replay passes headers={},
+    # expecting a bare request — but the runner's request path used to merge the default
+    # header in anyway, so "anonymous" was secretly still authenticated as the auto-auth
+    # throwaway account. That made every missing-authorization finding built on this
+    # comparison potentially false: a genuinely protected endpoint looks identical for
+    # "authed" and "anon" because both requests are, in fact, authenticated.
+    runner = _runner()
+    origin = multiuser_server
+    runner.session_headers[origin] = {"Authorization": "Bearer auto-auth-default-token"}
+    step = {"tool": "authz_probe", "target": f"{origin}/account", "params": {"url": f"{origin}/account"}}
+    result = runner.run(step, _tool())
+    # /account requires *a* token to reach 200; if anon leaked the default header it would
+    # also get 200 == alice's 200 and this would wrongly fire BrokenAccessControl.
+    assert _classes(result) == set()
+
+
+def test_authz_probe_no_broken_access_control_for_public_catalog_item_with_id(multiuser_server):
+    # A public catalog item has an id (has_id_param=True) and returns the same content to
+    # everyone by design — that must not, on its own, become a "missing authorization" finding.
+    # (No IDOR either: nothing here proves two DIFFERENT identities see two DIFFERENT users'
+    # private objects — everyone just sees the same public item, correctly.)
+    runner = _runner()
+    step = {"tool": "authz_probe", "target": f"{multiuser_server}/catalog?id=1", "params": {"url": f"{multiuser_server}/catalog?id=1"}}
+    result = runner.run(step, _tool())
+    assert _classes(result) == set()
+
+
 def test_authz_probe_no_finding_for_session_scoped_endpoint(multiuser_server):
     runner = _runner()
     step = {"tool": "authz_probe", "target": f"{multiuser_server}/me?id=1", "params": {"url": f"{multiuser_server}/me?id=1"}}
@@ -175,6 +212,27 @@ def test_authz_probe_noop_without_identities(multiuser_server):
     result = runner.run(step, _tool())
     assert result["exit_code"] == 0
     assert result["observations"] == []
+
+
+def test_authz_probe_records_resolved_url_for_template_sourced_steps(multiuser_server):
+    # A browser-captured template is replayed by template_id, not a literal url/path — the
+    # step's generic "target" is just the page the template was captured from (e.g. the SPA
+    # shell), not the endpoint actually replayed. Evidence/report surface attribution
+    # (core/finding_identity.py's _evidence_context) reads params["url"] first, falling back
+    # to step["target"] only when it's missing — so the resolved url must land in params,
+    # or every templated finding gets mis-attributed to the generic page target.
+    runner = _runner()
+    template_id = runner.configure_request_template({
+        "template_id": "tmpl-1", "method": "GET", "url": f"{multiuser_server}/doc?id=7",
+    })
+    step = {
+        "tool": "authz_probe",
+        "target": f"{multiuser_server}/",  # generic captured-from page, deliberately not /doc
+        "params": {"template_id": template_id, "expected_private": True, "param": "id"},
+    }
+    result = runner.run(step, _tool())
+    assert "IDOR" in _classes(result)
+    assert step["params"]["url"] == f"{multiuser_server}/doc?id=7"
 
 
 def test_authz_probe_does_not_leak_credentials_in_output(multiuser_server):

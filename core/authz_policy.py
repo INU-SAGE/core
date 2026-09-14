@@ -42,6 +42,21 @@ def is_auth_flow(url: str) -> bool:
     return any(token in path for token in _AUTH_FLOW_TOKENS)
 
 
+def is_semantic_private(url: str) -> bool:
+    """Does the path itself look account/privilege-scoped (``/basket``, ``/admin/...``)?
+
+    Unlike ``has_identifier``, this doesn't fire just because a path segment is numeric —
+    a public catalog item (``/api/Products/1``) has an id but isn't semantically private.
+    """
+    path = (urlparse(str(url or "")).path or "/").lower()
+    segments = [segment for segment in path.split("/") if segment]
+    return any(
+        segment == token or segment.startswith(token) or segment.endswith(token)
+        for segment in segments
+        for token in _PRIVATE_TOKENS
+    )
+
+
 def authz_target_eligible(
     url: str,
     *,
@@ -51,14 +66,7 @@ def authz_target_eligible(
 ) -> bool:
     if is_public_resource(url) or is_auth_flow(url):
         return False
-    path = (urlparse(str(url or "")).path or "/").lower()
-    segments = [segment for segment in path.split("/") if segment]
-    semantic_private = any(
-        segment == token or segment.startswith(token) or segment.endswith(token)
-        for segment in segments
-        for token in _PRIVATE_TOKENS
-    )
-    return bool(expected_private or has_identifier or semantic_private)
+    return bool(expected_private or has_identifier or is_semantic_private(url))
 
 
 def is_probable_spa_document(snapshot: object | None) -> bool:

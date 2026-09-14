@@ -10,7 +10,7 @@ from sage.core.diff_scorer import ResponseSnapshot
 from sage.core.response_evidence import canonical_body
 from sage.core.identity import ANONYMOUS, Identity
 from sage.core import authz_scorer
-from sage.core.authz_policy import authz_target_eligible, is_probable_spa_document
+from sage.core.authz_policy import authz_target_eligible, is_probable_spa_document, is_semantic_private
 from sage.execution.probes.base import ProbeContext, register
 
 
@@ -38,6 +38,11 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     else:
         method = str(request_cfg.get("method", "GET")).upper()
         url = ctx.build_url(target, request_cfg)
+    # Persist the resolved URL onto the step's params (same dict the caller stores as
+    # step["params"]) so evidence/report surface attribution (core/finding_identity.py's
+    # `_evidence_context`, which prefers `params.get("url")`) reflects the request that was
+    # actually replayed — not the generic browser_visit target — for template-sourced steps.
+    request_cfg["url"] = url
     template = ctx.request_templates.get(template_id, {}) if template_id else {}
     expected_private = bool(
         request_cfg.get("expected_private", False) or template.get("expected_private", False)
@@ -65,6 +70,15 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             "exit_code": 0,
             "runner": "builtin",
         }
+    # A bare id in the path (has_id_param) makes the endpoint worth *testing* for IDOR, but
+    # isn't evidence it should require auth in the first place — a public catalog item has an
+    # id too. `expected_private` is no safer a signal here: every place that sets it
+    # (browser_traffic.py's capture-time heuristic, planner.py's heuristic pass) derives it from
+    # this same authz_target_eligible(..., has_identifier=...) check, so it inherits the same
+    # bare-id false positive. Only credit "missing authorization" when the path itself looks
+    # privilege-scoped by name (is_semantic_private) — checked fresh here, independent of
+    # whatever eligibility reasoning got this step scheduled in the first place.
+    missing_auth_eligible = is_semantic_private(url)
     allowlist = ctx.scope_allowlist(step)
 
     denial = ctx.scope_denial(url, allowlist)
@@ -116,6 +130,11 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
                 timeout=timeout,
                 allow_redirects=True,
                 allowlist=allowlist,
+                # The anonymous replay must be genuinely anonymous — skip the runner's
+                # per-origin default identity (--auto-auth's throwaway account) so it doesn't
+                # silently authenticate the "anonymous" baseline and invalidate every
+                # missing-authorization / IDOR comparison built on it.
+                apply_session_defaults=identity is not None,
             )
         except (requests.Timeout, requests.RequestException):
             return None
@@ -143,7 +162,9 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
         stdout_lines.append(f"{ANONYMOUS}: {anon_snap.status} ({anon_snap.length}b)")
 
     spa_fallback = any(is_probable_spa_document(snapshot) for snapshot in responses.values())
-    findings = [] if spa_fallback else authz_scorer.score_access(responses, has_id_param=has_id_param)
+    findings = [] if spa_fallback else authz_scorer.score_access(
+        responses, has_id_param=has_id_param, missing_auth_eligible=missing_auth_eligible
+    )
     if spa_fallback:
         stdout_lines.append("classification skipped: probable SPA document fallback")
     stdout_lines.append(f"findings: {[f['vuln_class'] for f in findings]}")

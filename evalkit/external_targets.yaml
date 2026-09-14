@@ -28,6 +28,28 @@ targets:
     max_network_concurrency: 4
     retry_backoff_sec: 0.01
 
+  - name: juice-shop-full
+    benchmark_group: juice-shop
+    # Bare origin (not one hardcoded route) so the authenticated crawl explores the whole
+    # Angular SPA's REST surface. Scored per-challenge against Juice Shop's own ground truth
+    # (evalkit/juice_shop_challenges.py), not by the class-level expected/allowed below.
+    target: http://127.0.0.1:3000/
+    availability_url: http://127.0.0.1:3000/
+    profile: exploit
+    scope: ["127.0.0.1"]
+    scan_mode: deep
+    instruction: "crawl and probe the full application surface, authenticated"
+    expected: [SQLi, NoSQLi, ReflectedXSS, IDOR, MassAssignment, SensitiveFileExposure]
+    allowed: [SecurityMisconfiguration, SensitiveObjectExposure, DebugInfoDisclosure, SecretExposure, OpenRedirect, XXE, JWTAlgNone, ArbitraryFileRead, BrokenAccessControl, SSRF]
+    max_candidates: 400
+    max_rps: 20
+    max_network_concurrency: 4
+    retry_backoff_sec: 0.05
+    # Run with --auto-auth (self-registers a throwaway account so the authenticated crawl
+    # activates) and --identities-file from `python -m sage.evalkit.provision_identities`
+    # (two throwaway accounts, for authz_probe's anon+A+B IDOR replay). Not expressible as
+    # YAML target fields today; see evalkit/README or the Juice Shop coverage run notes.
+
   - name: dvwa-sqli-low
     benchmark_group: dvwa
     target: http://127.0.0.1:4280/vulnerabilities/sqli/?id=1&Submit=Submit

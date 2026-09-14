@@ -6,11 +6,15 @@ from sage.execution import signal_packs
 from sage.execution.signal_packs import api_exposure, ctf_wargame, generic_web
 
 
-def test_packs_for_scopes_ctf_to_wargame_or_exploit():
+def test_packs_for_scopes_ctf_to_explicit_wargame_only():
+    # profile="exploit" alone must NOT enable flag detection anymore — a real pentest/bounty
+    # target run under the exploit profile has no CTF flags to find, and the heuristic can
+    # only ever false-positive there.
     assert "ctf_wargame" not in signal_packs.packs_for(profile="safe", wargame=False)
     assert "ctf_wargame" not in signal_packs.packs_for(profile="normal", wargame=False)
+    assert "ctf_wargame" not in signal_packs.packs_for(profile="exploit", wargame=False)
     assert "ctf_wargame" in signal_packs.packs_for(profile="safe", wargame=True)
-    assert "ctf_wargame" in signal_packs.packs_for(profile="exploit", wargame=False)
+    assert "ctf_wargame" in signal_packs.packs_for(profile="exploit", wargame=True)
     # generic + api exposure always present
     for names in (signal_packs.packs_for(), signal_packs.packs_for(wargame=True)):
         assert "generic_web" in names and "api_exposure" in names
@@ -31,6 +35,14 @@ def test_ctf_wargame_detects_flag_and_login_echo():
 
 def test_ctf_wargame_ignores_plain_body():
     assert ctf_wargame.impact_hints("nothing interesting here") == []
+
+
+def test_ctf_wargame_does_not_match_minified_js_class_definitions():
+    # Real false positive observed against a live target: webpack/terser output routinely
+    # names a class "dh", and `class X extends dh{...}` spans hundreds of non-whitespace,
+    # non-`}` characters — the old permissive charset treated that as a "dh{...}" flag.
+    body = 'const nb=class PathItem extends dh{get GET(){return this.get("get")}set GET(s){this.set("GET",s)}}'
+    assert ctf_wargame.impact_hints(body) == []
 
 
 def test_generic_web_detects_sql_error_and_command_output():
