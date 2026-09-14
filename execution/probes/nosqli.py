@@ -108,8 +108,3 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             for label, snapshot in snapshots.items()
         },
     }
-
-_ID_PARAM_NAMES = {
-    "id", "uid", "idx", "no", "num", "pid", "oid", "order", "orderid", "doc", "docid",
-    "document", "documentid", "account", "accountid", "user", "userid", "file", "object",
-}

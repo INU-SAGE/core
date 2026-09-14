@@ -3,7 +3,6 @@ from __future__ import annotations
 from contextvars import ContextVar
 import copy
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -16,62 +15,9 @@ from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded
 from sage.core.xss_escalator import classify_reflection_context, escalate_xss_payloads
 from sage.execution.browser_actions import execute_browser_actions, normalize_browser_actions
 from sage.execution.browser_traffic import BrowserTrafficRecorder, install_templates
-
-
-class _BrowserHTMLParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.links: list[str] = []
-        self.scripts: list[str] = []
-        self.forms: list[dict[str, Any]] = []
-        self.base_href = ""
-        self._title_parts: list[str] = []
-        self._in_title = False
-        self._current_form: dict[str, Any] | None = None
-
-    @property
-    def title(self) -> str:
-        return "".join(self._title_parts).strip()
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        tag = tag.lower()
-        attr_map = {key.lower(): value or "" for key, value in attrs}
-        if tag == "title":
-            self._in_title = True
-            return
-        if tag == "base" and attr_map.get("href") and not self.base_href:
-            self.base_href = attr_map["href"]
-            return
-        if tag == "a" and attr_map.get("href"):
-            self.links.append(attr_map["href"])
-            return
-        if tag == "script" and attr_map.get("src"):
-            self.scripts.append(attr_map["src"])
-            return
-        if tag == "form":
-            self._current_form = {
-                "action": attr_map.get("action", ""),
-                "method": (attr_map.get("method", "get") or "get").upper(),
-                "fields": [],
-            }
-            return
-        if tag in {"input", "textarea", "select"} and self._current_form is not None:
-            name = attr_map.get("name", "").strip()
-            if name:
-                self._current_form["fields"].append(name)
-
-    def handle_endtag(self, tag: str) -> None:
-        tag = tag.lower()
-        if tag == "title":
-            self._in_title = False
-            return
-        if tag == "form" and self._current_form is not None:
-            self.forms.append(self._current_form)
-            self._current_form = None
-
-    def handle_data(self, data: str) -> None:
-        if self._in_title:
-            self._title_parts.append(data)
+from sage.execution._shared import ObservationHTMLParser as _BrowserHTMLParser
+from sage.execution._shared import dedupe_observations as _shared_dedupe_observations
+from sage.execution._shared import normalize_mapping as _shared_normalize_mapping
 
 
 @dataclass
@@ -126,9 +72,7 @@ class BrowserRunner:
             return path
         return urljoin(target.rstrip("/") + "/", path.lstrip("/"))
 
-    @staticmethod
-    def _normalize_mapping(value: Any) -> dict[str, Any]:
-        return value if isinstance(value, dict) else {}
+    _normalize_mapping = staticmethod(_shared_normalize_mapping)
 
     def _new_context(self, browser: Any, identity_name: str = "") -> Any:
         identity_name = str(identity_name or "").strip()
@@ -832,14 +776,7 @@ class BrowserRunner:
             if string_value and string_value in html:
                 observations.append({"type": "reflection", "value": string_value, "confidence": 0.85})
 
-        deduped: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for item in observations:
-            key = (str(item.get("type", "")), str(item.get("value", "")))
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(item)
+        deduped = _shared_dedupe_observations(observations)
 
         stdout = "\n".join(
             [

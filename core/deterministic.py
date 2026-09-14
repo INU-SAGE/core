@@ -32,26 +32,6 @@ class SurfaceProfile:
     reasons: tuple[str, ...] = field(default_factory=tuple)
 
 
-def same_origin(url: str, origin: str) -> bool:
-    parsed_url = urlparse(url)
-    parsed_origin = urlparse(origin)
-    return bool(parsed_url.scheme and parsed_url.netloc and parsed_url.netloc == parsed_origin.netloc)
-
-
-def canonical_url(url: str) -> str:
-    text = str(url or "").strip()
-    if not text:
-        return ""
-    parsed = urlparse(text)
-    if not parsed.scheme or not parsed.netloc:
-        return text.rstrip("/") or text
-    path = parsed.path or "/"
-    if path != "/" and path.endswith("/"):
-        path = path.rstrip("/")
-    query = f"?{parsed.query}" if parsed.query else ""
-    return f"{parsed.scheme}://{parsed.netloc}{path}{query}"
-
-
 def is_static_asset(url: str) -> bool:
     path = urlparse(str(url or "")).path.lower()
     return path.endswith(STATIC_SUFFIXES)

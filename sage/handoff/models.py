@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -60,16 +60,6 @@ def _coerce_list(value: Any) -> list:
     if isinstance(value, list):
         return value
     return [value]
-
-
-def to_plain_data(value: Any) -> Any:
-    if is_dataclass(value):
-        return {field.name: to_plain_data(getattr(value, field.name)) for field in fields(value)}
-    if isinstance(value, list):
-        return [to_plain_data(item) for item in value]
-    if isinstance(value, dict):
-        return {str(key): to_plain_data(item) for key, item in value.items()}
-    return value
 
 
 @dataclass
@@ -192,7 +182,7 @@ class FindingCandidate:
         self.do_not_do = [str(item) for item in _coerce_list(self.do_not_do)]
 
     def to_dict(self) -> dict[str, Any]:
-        return to_plain_data(self)
+        return asdict(self)
 
 
 @dataclass
@@ -281,7 +271,7 @@ class ValidationDecision:
         self.expected_evidence_from_poc = [str(item) for item in _coerce_list(self.expected_evidence_from_poc)]
 
     def to_dict(self) -> dict[str, Any]:
-        return to_plain_data(self)
+        return asdict(self)
 
     @classmethod
     def inconclusive_from_parse_failure(cls, finding_id: str, reason: str) -> "ValidationDecision":
@@ -363,7 +353,7 @@ class PocPlan:
         self.reproduction_commands = [str(item) for item in _coerce_list(self.reproduction_commands)]
 
     def to_dict(self) -> dict[str, Any]:
-        return to_plain_data(self)
+        return asdict(self)
 
 
 @dataclass
@@ -443,4 +433,4 @@ class PocResult:
         self.reproduction_commands = [str(item) for item in _coerce_list(self.reproduction_commands)]
 
     def to_dict(self) -> dict[str, Any]:
-        return to_plain_data(self)
+        return asdict(self)

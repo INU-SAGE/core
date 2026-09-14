@@ -3,13 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import importlib
 import subprocess
-from string import Formatter
 from urllib.parse import urlparse
 
 from sage.core.budget import HTTPRequestBudget
 from sage.core.scope_guard import ScopeGuard
 from sage.execution.counting_proxy import CountingHTTPProxy, proxied_loopback_target
 from sage.execution.egress import DockerEgressSandbox, EgressEnforcementUnavailable, egress_mode
+from sage.execution._shared import network_target as _shared_network_target
+from sage.execution._shared import render_args as _shared_render_args
+from sage.execution._shared import traffic_context as _shared_traffic_context
 
 
 @dataclass
@@ -17,18 +19,7 @@ class ContainerRunner:
     request_budget: HTTPRequestBudget | None = None
     scope_guard: ScopeGuard = field(default_factory=ScopeGuard)
 
-    @staticmethod
-    def _render_args(args: list[str], context: dict) -> list[str]:
-        rendered: list[str] = []
-        formatter = Formatter()
-        for arg in args:
-            fields = [field_name for _, field_name, _, _ in formatter.parse(arg) if field_name]
-            missing = [name for name in fields if name not in context]
-            if missing:
-                rendered.append(arg)
-                continue
-            rendered.append(arg.format(**context))
-        return rendered
+    _render_args = staticmethod(_shared_render_args)
 
     @staticmethod
     def _load_parser(parser_path: str):
@@ -38,32 +29,10 @@ class ContainerRunner:
             module = importlib.import_module(parser_path)
         return getattr(module, "parse")
 
-    @staticmethod
-    def _network_target(step: dict) -> bool:
-        target = str(step.get("target", "") or "")
-        params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
-        return target.startswith(("http://", "https://")) or str(params.get("url", "")).startswith(("http://", "https://"))
+    _network_target = staticmethod(_shared_network_target)
 
     def _traffic_context(self, timeout: int) -> dict:
-        budget = self.request_budget
-        return {
-            "network_max_rps": max(1, int((budget.max_rps if budget else None) or 10)),
-            "network_concurrency": max(1, int((budget.max_concurrency if budget else None) or 1)),
-            "network_retries": max(0, int(budget.max_retries if budget else 0)),
-            "network_retry_backoff_ms": max(
-                0,
-                int(((budget.retry_backoff_sec if budget else 0.5) or 0) * 1000),
-            ),
-            "network_retry_backoff_sec": max(
-                0.0,
-                float((budget.retry_backoff_sec if budget else 0.5) or 0),
-            ),
-            "network_timeout": max(1, min(int(timeout), 30)),
-            "network_delay_sec": round(
-                1.0 / max(1.0, float((budget.max_rps if budget else None) or 10)),
-                3,
-            ),
-        }
+        return _shared_traffic_context(self.request_budget, timeout)
 
     def run(self, step: dict, tool: dict) -> dict:
         container_config = tool.get("runners", {}).get("container", {})

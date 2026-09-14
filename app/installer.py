@@ -150,15 +150,11 @@ def install_tool(name: str, meta: dict) -> str:
     wrapper_path = _BIN_DIR / bin_name
 
     # wrapper-managed tools should prefer project-local binaries over system conflicts
-    if method == "system":
-        if _has(bin_name) or wrapper_path.exists():
-            return _STATUS_SKIP
-    elif method in _WRAPPER_MANAGED_METHODS:
+    if method in _WRAPPER_MANAGED_METHODS:
         if wrapper_path.exists():
             return _STATUS_SKIP
-    else:
-        if _has(bin_name) or wrapper_path.exists():
-            return _STATUS_SKIP
+    elif _has(bin_name) or wrapper_path.exists():
+        return _STATUS_SKIP
 
     if method == "go":
         status = _install_go(install["package"])

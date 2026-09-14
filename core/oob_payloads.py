@@ -109,16 +109,6 @@ def oob_probe_params_at(url: str, param: str, location: str, baseline_value: str
     }
 
 
-def oob_probe_params(endpoint: str) -> dict[str, Any] | None:
-    """Build ``oob_probe`` step params for the first query parameter of ``endpoint``
-    (convenience wrapper). Returns ``None`` if there are no query parameters."""
-    parsed = urlparse(endpoint)
-    params = parse_qsl(parsed.query, keep_blank_values=True)
-    if not params:
-        return None
-    name, value = params[0]
-    return oob_probe_params_at(f"{parsed.scheme}://{parsed.netloc}{parsed.path}", name, "query", value or "1")
-
 
 def build_oob_findings(probes: list[dict[str, Any]], received_tokens: set[str]) -> list[dict[str, Any]]:
     """Correlate sent ``oob_probe`` observations against received callback tokens.

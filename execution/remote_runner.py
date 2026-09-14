@@ -4,28 +4,17 @@ from dataclasses import dataclass
 import os
 import shlex
 import subprocess
-from string import Formatter
 
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded
 from sage.execution.egress import egress_mode
+from sage.execution._shared import render_args as _shared_render_args
 
 
 @dataclass
 class RemoteRunner:
     request_budget: HTTPRequestBudget | None = None
 
-    @staticmethod
-    def _render_args(args: list[str], context: dict) -> list[str]:
-        rendered: list[str] = []
-        formatter = Formatter()
-        for arg in args:
-            fields = [field_name for _, field_name, _, _ in formatter.parse(arg) if field_name]
-            missing = [name for name in fields if name not in context]
-            if missing:
-                rendered.append(arg)
-                continue
-            rendered.append(arg.format(**context))
-        return rendered
+    _render_args = staticmethod(_shared_render_args)
 
     def run(self, step: dict, tool: dict) -> dict:
         target = str(step.get("target", "") or "")
@@ -113,15 +102,6 @@ class RemoteRunner:
                 "exit_code": proc.returncode,
                 "runner": "remote",
             }
-            if metered_remote:
-                result.update(
-                    {
-                        "http_requests": 1,
-                        "network_request_channels": {"external_remote_session": 1},
-                        "network_accounting": "remote_session_only",
-                    }
-                )
-            return result
         except FileNotFoundError:
             result = {
                 "observations": [],
@@ -130,15 +110,6 @@ class RemoteRunner:
                 "exit_code": 127,
                 "runner": "remote",
             }
-            if metered_remote:
-                result.update(
-                    {
-                        "http_requests": 1,
-                        "network_request_channels": {"external_remote_session": 1},
-                        "network_accounting": "remote_session_only",
-                    }
-                )
-            return result
         except subprocess.TimeoutExpired as exc:
             result = {
                 "observations": [],
@@ -147,12 +118,12 @@ class RemoteRunner:
                 "exit_code": 124,
                 "runner": "remote",
             }
-            if metered_remote:
-                result.update(
-                    {
-                        "http_requests": 1,
-                        "network_request_channels": {"external_remote_session": 1},
-                        "network_accounting": "remote_session_only",
-                    }
-                )
-            return result
+        if metered_remote:
+            result.update(
+                {
+                    "http_requests": 1,
+                    "network_request_channels": {"external_remote_session": 1},
+                    "network_accounting": "remote_session_only",
+                }
+            )
+        return result

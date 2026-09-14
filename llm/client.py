@@ -340,8 +340,6 @@ class LLMClient:
         models = payload.get("models", []) if isinstance(payload, dict) else []
         names = [str(item.get("name", "")).strip() for item in models if isinstance(item, dict)]
         names = [name for name in names if name]
-        if requested_model and requested_model in names:
-            return requested_model
         if requested_model:
             return requested_model
         return names[0] if names else requested_model
@@ -392,11 +390,20 @@ class LLMClient:
         self._resolution_failure = (time.monotonic(), message)
         raise LLMClientError(message)
 
-    def _generate_openai_json(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> dict[str, Any]:
+    def _generate_openai(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        as_json: bool,
+        base_url: str | None = None,
+        model: str | None = None,
+    ) -> dict[str, Any] | str:
         target_base_url = base_url or self.base_url
         target_model = model or self.model
         if self._prefers_responses_api(target_base_url, target_model):
-            return self._generate_openai_json_via_responses(
+            via_responses = self._generate_openai_json_via_responses if as_json else self._generate_openai_text_via_responses
+            return via_responses(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 base_url=target_base_url,
@@ -410,43 +417,22 @@ class LLMClient:
             ],
         }
         if self._supports_temperature(target_base_url, target_model):
-            payload["temperature"] = 0.1
+            payload["temperature"] = 0.1 if as_json else 0.2
         if self.max_output_tokens > 0:
             payload["max_tokens"] = self.max_output_tokens
-        if not self._is_anthropic_compat_base_url(target_base_url):
+        if as_json and not self._is_anthropic_compat_base_url(target_base_url):
             payload["response_format"] = {"type": "json_object"}
         parsed = self._request_json(self._openai_chat_url(base_url), payload)
         content = parsed.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not content:
             raise LLMClientError("empty llm response content")
-        return self._extract_json_object(content)
+        return self._extract_json_object(content) if as_json else str(content).strip()
+
+    def _generate_openai_json(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> dict[str, Any]:
+        return self._generate_openai(system_prompt, user_prompt, as_json=True, base_url=base_url, model=model)
 
     def _generate_openai_text(self, system_prompt: str, user_prompt: str, base_url: str | None = None, model: str | None = None) -> str:
-        target_base_url = base_url or self.base_url
-        target_model = model or self.model
-        if self._prefers_responses_api(target_base_url, target_model):
-            return self._generate_openai_text_via_responses(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                base_url=target_base_url,
-                model=target_model,
-            )
-        payload = {
-            "model": target_model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
-        if self._supports_temperature(target_base_url, target_model):
-            payload["temperature"] = 0.2
-        if self.max_output_tokens > 0:
-            payload["max_tokens"] = self.max_output_tokens
-        parsed = self._request_json(self._openai_chat_url(base_url), payload)
-        content = parsed.get("choices", [{}])[0].get("message", {}).get("content", "")
-        if not content:
-            raise LLMClientError("empty llm response content")
-        return str(content).strip()
+        return self._generate_openai(system_prompt, user_prompt, as_json=False, base_url=base_url, model=model)
 
     def _generate_openai_json_via_responses(self, system_prompt: str, user_prompt: str, base_url: str, model: str) -> dict[str, Any]:
         payload = {

@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import time
-from uuid import uuid4
 
 from sage.core.budget import BudgetedLLMClient, CandidateCRSBudget, LLMCallBudget
 from sage.core.orchestrator import SAGECoreOrchestrator
@@ -32,14 +31,6 @@ class MCPAuditRunner:
     llm_usage_budget: LLMCallBudget | None = field(default=None, init=False, repr=False)
 
     @staticmethod
-    def _safe_target(target: str) -> str:
-        return target.replace("://", "_").replace("/", "_").replace(":", "_")
-
-    @classmethod
-    def _target_root_dir(cls, project_root: Path, target: str) -> Path:
-        return project_root / "artifacts" / cls._safe_target(target)
-
-    @staticmethod
     def _next_audit_dir(target_root: Path) -> Path:
         existing: list[int] = []
         for child in target_root.iterdir() if target_root.exists() else []:
@@ -53,24 +44,6 @@ class MCPAuditRunner:
         return target_root / f"mcp-audit-{next_idx:03d}"
 
     @staticmethod
-    def _build_claims(step: dict, evidence_id: str, observations: list[dict]) -> list[dict]:
-        claims: list[dict] = []
-        tool = step.get("tool", "unknown")
-        for obs in observations:
-            claims.append(
-                {
-                    "claim_id": f"clm-{uuid4().hex[:10]}",
-                    "kind": "observation_claim",
-                    "tool": tool,
-                    "statement": f"{obs.get('type')}={obs.get('value')}",
-                    "confidence": obs.get("confidence", 0.5),
-                    "evidence_links": [evidence_id],
-                    "status": "supported",
-                }
-            )
-        return claims
-
-    @staticmethod
     def _step_signature(step: dict) -> str:
         tool = str(step.get("tool", ""))
         target = str(step.get("target", ""))
@@ -82,7 +55,7 @@ class MCPAuditRunner:
         return f"{tool}|{target}|{params_text}"
 
     @staticmethod
-    def _sync_latest_dir(target_root: Path, out_dir: Path, file_names: list[str]) -> None:
+    def sync_latest_artifacts(target_root: Path, out_dir: Path, file_names: list[str]) -> None:
         latest_path = target_root / "latest-mcp-audit"
         latest_path.mkdir(parents=True, exist_ok=True)
         write_text(str(latest_path / "pointer.txt"), out_dir.name)
@@ -101,10 +74,6 @@ class MCPAuditRunner:
                     os.link(src, dst)
                 except OSError:
                     write_text(str(dst), src.read_text(encoding="utf-8"))
-
-    @classmethod
-    def sync_latest_artifacts(cls, target_root: Path, out_dir: Path, file_names: list[str]) -> None:
-        cls._sync_latest_dir(target_root=target_root, out_dir=out_dir, file_names=file_names)
 
     @staticmethod
     def _role_configured(prefix: str) -> bool:
@@ -162,7 +131,7 @@ class MCPAuditRunner:
             self.planner._secondary_llm_usable = None if budget.max_llm_calls > 0 else False
         manifest = load_tools_manifest()
         project_root = Path(__file__).resolve().parents[1]
-        target_root = self._target_root_dir(project_root=project_root, target=target)
+        target_root = SAGECoreOrchestrator._target_root_dir(project_root=project_root, target=target)
         target_root.mkdir(parents=True, exist_ok=True)
         out_dir = self._next_audit_dir(target_root)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -190,7 +159,7 @@ class MCPAuditRunner:
             self._write_snapshot(snapshot_path=snapshot_path, remaining_plan=plan, run_logs=run_logs, status=status)
             write_text(str(runlog_path), json.dumps(run_logs, indent=2, ensure_ascii=True))
             write_text(str(runlog_summary_path), SAGECoreOrchestrator._summarize_run_logs(run_logs))
-            self._sync_latest_dir(
+            self.sync_latest_artifacts(
                 target_root,
                 out_dir,
                 ["runlog.json", "runlog.summary.md", "snapshot.json"],
@@ -234,7 +203,7 @@ class MCPAuditRunner:
             self.kg.apply_evidence(evidence_item)
             run_log["evidence_id"] = evidence_item["evidence_id"]
             run_log["evidence_refs"] = list(step.get("evidence_refs", []) or [])
-            self.evidence.add_claims(self._build_claims(step, evidence_item["evidence_id"], observations))
+            self.evidence.add_claims(SAGECoreOrchestrator._build_claims(step, evidence_item["evidence_id"], observations))
             completed_signatures.add(signature)
             completed_tools.add(str(step.get("tool", "")))
             steps_run += 1
@@ -305,7 +274,7 @@ class MCPAuditRunner:
         }
         metrics_path = out_dir / "metrics.json"
         write_text(str(metrics_path), json.dumps(metrics, indent=2, ensure_ascii=True))
-        self._sync_latest_dir(
+        self.sync_latest_artifacts(
             target_root,
             out_dir,
             ["mcp_audit.md", "mcp_evidence.json", "runlog.json", "runlog.summary.md", "snapshot.json", "metrics.json"],

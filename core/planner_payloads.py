@@ -257,19 +257,6 @@ def differential_probe_params_at(
     }
 
 
-def differential_probe_params(endpoint: str) -> dict[str, Any] | None:
-    """Build ``differential_probe`` step params for the first query parameter of ``endpoint``
-    (convenience wrapper). Returns ``None`` if the endpoint has no query parameters."""
-    parsed = urlparse(endpoint)
-    params = parse_qsl(parsed.query, keep_blank_values=True)
-    if not params:
-        return None
-    name, value = params[0]
-    return differential_probe_params_at(
-        f"{parsed.scheme}://{parsed.netloc}{parsed.path}", name, "query", value or "1"
-    )
-
-
 def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *, max_points: int = 10) -> list[dict[str, Any]]:
     """Enumerate injectable input points from discovered endpoints and forms.
 

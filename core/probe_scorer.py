@@ -113,16 +113,6 @@ def misconfig_probe_params_at(url: str, param: str, location: str, baseline_valu
     }
 
 
-def misconfig_probe_params(endpoint: str) -> dict[str, Any] | None:
-    """Build ``misconfig_probe`` step params for the first query parameter of ``endpoint``
-    (convenience wrapper). Returns ``None`` if there are no query parameters."""
-    parsed = urlparse(endpoint)
-    params = parse_qsl(parsed.query, keep_blank_values=True)
-    if not params:
-        return None
-    name, value = params[0]
-    return misconfig_probe_params_at(f"{parsed.scheme}://{parsed.netloc}{parsed.path}", name, "query", value or "1")
-
 
 def crlf_signal(response_headers: dict[str, str], *, injected_header: str = CRLF_HEADER) -> dict[str, Any] | None:
     """Confirm CRLF/header injection: our injected header appears in the response."""

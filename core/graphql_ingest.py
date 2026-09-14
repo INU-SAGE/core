@@ -55,7 +55,10 @@ def ingest_graphql_text(body: str, endpoint_url: str) -> list[dict[str, Any]]:
         return []
 
 
-def parse_introspection(result: dict[str, Any], endpoint_url: str, *, max_ops: int = 100) -> list[dict[str, Any]]:
+_MAX_INTROSPECTION_OPS = 100
+
+
+def parse_introspection(result: dict[str, Any], endpoint_url: str) -> list[dict[str, Any]]:
     """Emit one ``graphql_operation`` observation per root Query/Mutation field."""
     schema = result["data"]["__schema"]
     types_by_name = {
@@ -71,7 +74,7 @@ def parse_introspection(result: dict[str, Any], endpoint_url: str, *, max_ops: i
         if not root_type:
             continue
         for field in root_type.get("fields", []) or []:
-            if ops >= max_ops or not isinstance(field, dict) or not field.get("name"):
+            if ops >= _MAX_INTROSPECTION_OPS or not isinstance(field, dict) or not field.get("name"):
                 continue
             request = _build_operation_request(op_type, field)
             if request is None:

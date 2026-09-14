@@ -3,20 +3,19 @@ from __future__ import annotations
 from sage.core.oob_payloads import (
     build_oob_findings,
     family_payload,
-    oob_probe_params,
     oob_probe_params_at,
 )
 
 
 def test_oob_probe_params_selects_families_by_param_name():
-    p = oob_probe_params("http://t/api?next=http://x")
+    p = oob_probe_params_at("http://t/api", "next", "query", "http://x")
     assert p["param"] == "next"
     assert p["families"][0] == "ssrf"  # url-ish param prioritises SSRF
     assert "rce" in p["families"]
 
 
 def test_oob_probe_params_adds_sqli_for_id_param():
-    p = oob_probe_params("http://t/item?id=5")
+    p = oob_probe_params_at("http://t/item", "id", "query", "5")
     assert "sqli" in p["families"]
     assert p["baseline_value"] == "5"
 
@@ -30,10 +29,6 @@ def test_oob_probe_params_infers_ssrf_from_opaque_url_value():
     )
 
     assert params["families"][0] == "ssrf"
-
-
-def test_oob_probe_params_none_without_query():
-    assert oob_probe_params("http://t/about") is None
 
 
 def test_family_payload_embeds_callback():

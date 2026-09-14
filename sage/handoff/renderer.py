@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import is_dataclass
 from typing import Any
 
-from sage.handoff.models import FindingCandidate, PocPlan, PocResult, ValidationDecision, to_plain_data
+from sage.handoff.models import FindingCandidate, PocPlan, PocResult, ValidationDecision
 
 
 def _value(value: Any) -> str:

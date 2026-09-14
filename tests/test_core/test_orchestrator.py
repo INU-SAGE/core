@@ -339,7 +339,7 @@ def test_mcp_audit_writes_running_snapshot_early(tmp_path, monkeypatch):
             return {"observations": [], "runner": "builtin", "exit_code": 0, "cached": False}
 
     monkeypatch.setattr("sage.core.mcp_audit.load_tools_manifest", lambda: {})
-    monkeypatch.setattr(MCPAuditRunner, "_target_root_dir", classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "http_example.com_mcp"))
+    monkeypatch.setattr(SAGECoreOrchestrator, "_target_root_dir", classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "http_example.com_mcp"))
 
     runner = MCPAuditRunner(planner=_StubPlanner(), runtime=_StubRuntime())
     runner.run("http://example.com/mcp")
@@ -377,7 +377,7 @@ def test_mcp_audit_shares_llm_budget_and_writes_metrics(tmp_path, monkeypatch):
     monkeypatch.setattr("sage.core.mcp_audit.load_tools_manifest", lambda: {})
     monkeypatch.setattr("sage.core.mcp_audit.LLMClient.from_env", lambda *args, **kwargs: _StubClient())
     monkeypatch.setattr(
-        MCPAuditRunner,
+        SAGECoreOrchestrator,
         "_target_root_dir",
         classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "mcp"),
     )

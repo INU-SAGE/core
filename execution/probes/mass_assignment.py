@@ -40,17 +40,6 @@ _EMAILISH = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _UNIQUE_KEYS = ("email", "username", "login", "user", "userid", "handle", "nickname")
 
 
-def common_registration_bodies() -> list[dict[str, Any]]:
-    """Common self-registration shapes to try against a user-creation endpoint (email/username
-    and password variants). _freshen() replaces the placeholder identifiers per attempt."""
-    return [
-        {"email": "placeholder@test.local", "password": "Passw0rd!123", "passwordRepeat": "Passw0rd!123"},
-        {"email": "placeholder@test.local", "password": "Passw0rd!123"},
-        {"username": "placeholder", "email": "placeholder@test.local", "password": "Passw0rd!123"},
-        {"username": "placeholder", "password": "Passw0rd!123"},
-    ]
-
-
 def _freshen(base: dict[str, Any]) -> dict[str, Any]:
     """Give a fresh unique value to any email/identifier-looking field so repeated creates are valid."""
     body = copy.deepcopy(base)

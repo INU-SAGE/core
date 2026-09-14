@@ -206,6 +206,41 @@ class WebFollowupBuilder:
         next_steps.append(rendered_step)
         self.pending.add(tool_name)
 
+    def _push_rendered_step(
+        self,
+        next_steps: list[dict],
+        tool_name: str,
+        target: str,
+        signature_target: str,
+        signature_payload: dict,
+        request_payload_for_render: dict,
+        renderer: Callable[..., dict],
+        planner_source: str,
+        planner_rationale: str,
+    ) -> None:
+        signature = json.dumps(
+            {"tool": tool_name, "target": signature_target, "request": signature_payload},
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        pending_signature = f"{tool_name}:{signature}"
+        if pending_signature in self.pending:
+            return
+        rendered_step = renderer(
+            request_payload=request_payload_for_render,
+            target=target,
+            host_target=self.host,
+            web_target=self.web_target,
+        )
+        rendered_step["planner_source"] = planner_source
+        rendered_step["planner_rationale"] = planner_rationale
+        rendered_signature = planner_steps.step_signature(rendered_step)
+        if rendered_signature in self.completed or rendered_signature in self.pending:
+            return
+        next_steps.append(rendered_step)
+        self.pending.add(pending_signature)
+        self.pending.add(rendered_signature)
+
     def push_http(self, next_steps: list[dict], target: str, request_payload: dict) -> None:
         if not planner_steps.heuristic_budget_remaining(
             next_steps, {"http_request", "form_submit"}, limit=self.http_budget_limit
@@ -223,34 +258,17 @@ class WebFollowupBuilder:
             signature_payload["url"] = planner_text.canonical_endpoint(
                 str(signature_payload.get("url", ""))
             )
-        signature = json.dumps(
-            {
-                "tool": "http_request",
-                "target": planner_text.canonical_endpoint(target),
-                "request": signature_payload,
-            },
-            sort_keys=True,
-            ensure_ascii=True,
+        self._push_rendered_step(
+            next_steps,
+            "http_request",
+            target,
+            planner_text.canonical_endpoint(target),
+            signature_payload,
+            request_payload,
+            planner_steps.render_http_request_step,
+            "heuristic",
+            f"structured HTTP follow-up after {self.tool} exit={self.exit_code}",
         )
-        pending_signature = f"http_request:{signature}"
-        if pending_signature in self.pending:
-            return
-        rendered_step = planner_steps.render_http_request_step(
-            request_payload=request_payload,
-            target=target,
-            host_target=self.host,
-            web_target=self.web_target,
-        )
-        rendered_step["planner_source"] = "heuristic"
-        rendered_step["planner_rationale"] = (
-            f"structured HTTP follow-up after {self.tool} exit={self.exit_code}"
-        )
-        rendered_signature = planner_steps.step_signature(rendered_step)
-        if rendered_signature in self.completed or rendered_signature in self.pending:
-            return
-        next_steps.append(rendered_step)
-        self.pending.add(pending_signature)
-        self.pending.add(rendered_signature)
 
     def push_mcp(
         self,
@@ -318,30 +336,17 @@ class WebFollowupBuilder:
         action_url = str(request_payload.get("action", "") or target)
         if not self.quick_focus(action_url):
             return
-        signature = json.dumps(
-            {"tool": "form_submit", "target": target, "request": request_payload},
-            sort_keys=True,
-            ensure_ascii=True,
+        self._push_rendered_step(
+            next_steps,
+            "form_submit",
+            target,
+            target,
+            request_payload,
+            request_payload,
+            planner_steps.render_form_submit_step,
+            "heuristic",
+            f"form re-submission follow-up after {self.tool} exit={self.exit_code}",
         )
-        pending_signature = f"form_submit:{signature}"
-        if pending_signature in self.pending:
-            return
-        rendered_step = planner_steps.render_form_submit_step(
-            request_payload=request_payload,
-            target=target,
-            host_target=self.host,
-            web_target=self.web_target,
-        )
-        rendered_step["planner_source"] = "heuristic"
-        rendered_step["planner_rationale"] = (
-            f"form re-submission follow-up after {self.tool} exit={self.exit_code}"
-        )
-        rendered_signature = planner_steps.step_signature(rendered_step)
-        if rendered_signature in self.completed or rendered_signature in self.pending:
-            return
-        next_steps.append(rendered_step)
-        self.pending.add(pending_signature)
-        self.pending.add(rendered_signature)
 
     def push_browser(self, next_steps: list[dict], target: str, request_payload: dict) -> None:
         if not planner_steps.heuristic_budget_remaining(next_steps, {"browser_visit"}, limit=1):
@@ -350,31 +355,14 @@ class WebFollowupBuilder:
         if not self.quick_focus(browser_url):
             return
         signature_payload = {"url": planner_text.canonical_endpoint(browser_url)}
-        signature = json.dumps(
-            {
-                "tool": "browser_visit",
-                "target": planner_text.canonical_endpoint(target),
-                "request": signature_payload,
-            },
-            sort_keys=True,
-            ensure_ascii=True,
+        self._push_rendered_step(
+            next_steps,
+            "browser_visit",
+            target,
+            planner_text.canonical_endpoint(target),
+            signature_payload,
+            {"url": browser_url},
+            planner_steps.render_browser_visit_step,
+            "heuristic",
+            f"browser rendering follow-up after {self.tool} exit={self.exit_code}",
         )
-        pending_signature = f"browser_visit:{signature}"
-        if pending_signature in self.pending:
-            return
-        rendered_step = planner_steps.render_browser_visit_step(
-            request_payload={"url": browser_url},
-            target=target,
-            host_target=self.host,
-            web_target=self.web_target,
-        )
-        rendered_step["planner_source"] = "heuristic"
-        rendered_step["planner_rationale"] = (
-            f"browser rendering follow-up after {self.tool} exit={self.exit_code}"
-        )
-        rendered_signature = planner_steps.step_signature(rendered_step)
-        if rendered_signature in self.completed or rendered_signature in self.pending:
-            return
-        next_steps.append(rendered_step)
-        self.pending.add(pending_signature)
-        self.pending.add(rendered_signature)
