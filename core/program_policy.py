@@ -96,7 +96,6 @@ class ProgramPolicy:
     ambiguities: tuple[str, ...] = ()
     rules: tuple[dict[str, Any], ...] = ()
     interpretation_model: str = ""
-    schema_version: int = 1
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any], *, source_text: str = "", model: str = "") -> "ProgramPolicy":
@@ -139,7 +138,6 @@ class ProgramPolicy:
 
     def to_dict(self, *, include_source: bool = True) -> dict[str, Any]:
         result = {
-            "schema_version": self.schema_version,
             "in_scope": list(self.in_scope),
             "allowed_url_patterns": list(self.allowed_url_patterns),
             "excluded_hosts": list(self.excluded_hosts),

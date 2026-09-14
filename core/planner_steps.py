@@ -18,7 +18,6 @@ from urllib.parse import urljoin, urlparse
 
 from sage.codeintel.indexer import SCAN_FILE_NAMES, SCAN_SUFFIXES, SKIP_DIRS
 from sage.core import planner_commands
-from sage.targets import detect_target_spec
 
 
 _ROUTE_SCOPED_PROBES = frozenset(
@@ -143,18 +142,6 @@ def render_step(tool_name: str, target: str, params: dict | None = None) -> dict
     return payload
 
 
-def mcp_payload(method: str, params: dict[str, Any] | None = None) -> str:
-    return json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": method,
-            "params": params or {},
-        },
-        ensure_ascii=True,
-    )
-
-
 def render_mcp_probe_step(
     target: str,
     method: str = "initialize",
@@ -172,28 +159,16 @@ def render_mcp_probe_step(
         "target": target,
         "params": {
             "jsonrpc_method": method,
-            "payload": mcp_payload(method, request_params),
+            "payload": json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": method,
+                    "params": request_params or {},
+                },
+                ensure_ascii=True,
+            ),
         },
-        "time_based": True,
-    }
-
-
-def render_command_step(command: str, target: str, host_target: str, web_target: str) -> dict:
-    target_kind = detect_target_spec(target).kind
-    workdir = str(Path(target).expanduser().resolve()) if target_kind == "repo" else planner_commands.artifact_root(target)
-    rendered_command = planner_commands.render_command_template(
-        command,
-        {
-            "target": target,
-            "host_target": host_target,
-            "web_target": web_target,
-            "artifact_root": planner_commands.artifact_root(target),
-        },
-    )
-    return {
-        "tool": "agent_shell",
-        "target": target,
-        "params": {"command": rendered_command, "workdir": workdir},
         "time_based": True,
     }
 

@@ -57,45 +57,32 @@ class HTTPRequestBudget:
     _condition: Condition = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.max_requests = self._positive_int_or_none(self.max_requests)
-        self.max_rps = self._positive_float_or_none(self.max_rps)
-        self.max_wall_time_sec = self._positive_float_or_none(self.max_wall_time_sec)
-        self.max_concurrency = self._positive_int_or_none(self.max_concurrency)
-        self.max_retries = self._non_negative_int(self.max_retries, fallback=1)
-        self.retry_backoff_sec = self._non_negative_float(self.retry_backoff_sec, fallback=0.5)
+        self.max_requests = self._coerce(self.max_requests, int, floor=0, fallback=None, clamp=False)
+        self.max_rps = self._coerce(self.max_rps, float, floor=0, fallback=None, clamp=False)
+        self.max_wall_time_sec = self._coerce(self.max_wall_time_sec, float, floor=0, fallback=None, clamp=False)
+        self.max_concurrency = self._coerce(self.max_concurrency, int, floor=0, fallback=None, clamp=False)
+        self.max_retries = self._coerce(self.max_retries, int, floor=0, fallback=1, clamp=True)
+        self.retry_backoff_sec = self._coerce(self.retry_backoff_sec, float, floor=0.0, fallback=0.5, clamp=True)
         self._started_at = self.clock()
         self._next_request_at = self._started_at
         self._condition = Condition(self._lock)
 
     @staticmethod
-    def _positive_int_or_none(value: Any) -> int | None:
-        try:
-            parsed = int(value)
-        except (TypeError, ValueError):
-            return None
-        return parsed if parsed > 0 else None
+    def _coerce(value: Any, cast: Callable[[Any], Any], *, floor: float, fallback: Any, clamp: bool) -> Any:
+        """Shared numeric-cast helper.
 
-    @staticmethod
-    def _positive_float_or_none(value: Any) -> float | None:
+        ``clamp=False`` rejects a cast value at or below ``floor`` (returns ``fallback``,
+        used for "positive-or-None" fields). ``clamp=True`` instead floors the cast value
+        (used for "non-negative-with-a-default" fields); ``fallback`` there only applies
+        when the cast itself fails.
+        """
         try:
-            parsed = float(value)
-        except (TypeError, ValueError):
-            return None
-        return parsed if parsed > 0 else None
-
-    @staticmethod
-    def _non_negative_int(value: Any, *, fallback: int) -> int:
-        try:
-            return max(0, int(value))
+            parsed = cast(value)
         except (TypeError, ValueError):
             return fallback
-
-    @staticmethod
-    def _non_negative_float(value: Any, *, fallback: float) -> float:
-        try:
-            return max(0.0, float(value))
-        except (TypeError, ValueError):
-            return fallback
+        if clamp:
+            return max(floor, parsed)
+        return parsed if parsed > floor else fallback
 
     @classmethod
     def from_env(
@@ -197,13 +184,6 @@ class HTTPRequestBudget:
                         self._deny("wall_time", channel)
             self.sleeper(wait_sec)
 
-    def try_acquire(self, channel: str = "builtin_http") -> bool:
-        try:
-            self.acquire(channel=channel)
-            return True
-        except HTTPRequestBudgetExceeded:
-            return False
-
     def open_request(self, channel: str = "builtin_http") -> HTTPRequestLease:
         """Acquire a global in-flight slot and charge one request before transmission."""
         if self.max_concurrency is not None:
@@ -302,7 +282,6 @@ class CandidateCRSBudget:
     max_candidates: int = 5
     max_llm_calls: int = 6
     llm_budget_usd: float | None = None
-    patch_generation: bool = False
 
     @classmethod
     def from_env(
@@ -324,8 +303,6 @@ class CandidateCRSBudget:
             max_candidates=max_candidates if max_candidates is not None else default_candidates,
             max_llm_calls=default_calls,
             llm_budget_usd=llm_budget_usd,
-            patch_generation=os.environ.get("SAGE_ENABLE_PATCH_GENERATION", "").strip().lower()
-            in {"1", "true", "yes", "on"},
         )
 
     def to_dict(self) -> dict:
@@ -333,7 +310,6 @@ class CandidateCRSBudget:
             "max_candidates": self.max_candidates,
             "max_llm_calls": self.max_llm_calls,
             "llm_budget_usd": self.llm_budget_usd,
-            "patch_generation": self.patch_generation,
         }
 
 

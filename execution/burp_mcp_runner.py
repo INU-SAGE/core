@@ -13,6 +13,7 @@ import requests
 
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded
 from sage.core.scope_guard import ScopeGuard
+from sage.execution._shared import dedupe_observations as _shared_dedupe_observations
 
 
 class BurpMCPError(RuntimeError):
@@ -465,13 +466,7 @@ class BurpMCPRunner:
                 )
             except Exception:
                 pass
-        deduped: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for item in observations:
-            key = (str(item.get("type", "")), str(item.get("value", "")))
-            if key not in seen:
-                deduped.append(item)
-                seen.add(key)
+        deduped = _shared_dedupe_observations(observations)
         return {
             "observations": deduped,
             "stdout": raw_response,

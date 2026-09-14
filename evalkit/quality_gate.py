@@ -10,6 +10,13 @@ from typing import Any
 from sage.evalkit.run_eval import run_negative_suite, run_suite_comparison
 
 
+def _dig(d: Any, *keys: str) -> Any:
+    """Walk nested dicts, defaulting to {} at each level (mirrors the old repeated ternary guards)."""
+    for key in keys:
+        d = d.get(key, {}) if isinstance(d, dict) else {}
+    return d
+
+
 def evaluate_quality(
     positive: dict[str, Any],
     negative: dict[str, Any],
@@ -22,11 +29,11 @@ def evaluate_quality(
     max_requests_per_confirmed_finding: float = 100.0,
 ) -> dict[str, Any]:
     """Evaluate explicit, machine-readable release thresholds."""
-    full = positive.get("full", {}) if isinstance(positive, dict) else {}
-    performance = full.get("performance", {}) if isinstance(full, dict) else {}
-    wall = performance.get("wall_time_sec", {}) if isinstance(performance, dict) else {}
+    full = _dig(positive, "full")
+    performance = _dig(full, "performance")
+    wall = _dig(performance, "wall_time_sec")
     p95 = wall.get("p95") if isinstance(wall, dict) else None
-    candidate_top_k = performance.get("candidate_top_k_recall", {}) if isinstance(performance, dict) else {}
+    candidate_top_k = _dig(performance, "candidate_top_k_recall")
     candidate_top_3 = candidate_top_k.get("3") if isinstance(candidate_top_k, dict) else None
     requests_per_confirmed = performance.get("requests_per_confirmed_finding")
     checks = {

@@ -40,6 +40,28 @@ from sage.registry.loader import load_scenarios_manifest
 from sage.targets import detect_target_spec
 
 
+def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) -> tuple:
+    """Shared local-alias bundle used by both `_successful_web_followups` and `self_correct`."""
+    return (
+        followups.same_origin,
+        followups.quick_focus,
+        followups.endpoint_followups,
+        followups.endpoint_validation_followups,
+        followups.source_directed_webdav_followups,
+        followups.privileged_document_followups,
+        planner_steps_module.step_signature,
+        planner_steps_module.merge_steps,
+        followups.push,
+        planner_steps_module.heuristic_budget_remaining,
+        followups.push_http,
+        followups.push_mcp,
+        followups.push_burp,
+        followups.extract_mcp_call_candidates,
+        followups.push_form,
+        followups.push_browser,
+    )
+
+
 @dataclass
 class AdaptivePlannerSelfCorrection:
     """Adaptive planner with heuristic + LLM agentic next-step selection."""
@@ -226,9 +248,9 @@ class AdaptivePlannerSelfCorrection:
         tools_manifest: dict,
         available_evidence_ids: set[str] | None = None,
     ) -> list[dict]:
-        if self._secondary_llm_usable is False:
-            return planner_normalize.normalize_llm_steps(
-                llm_result=primary_result,
+        def _normalize(llm_result: dict, source: str, review_rationale: str | None = None) -> list[dict]:
+            kwargs: dict[str, Any] = dict(
+                llm_result=llm_result,
                 host_target=host_target,
                 web_target=web_target,
                 completed_tools=completed_tools,
@@ -237,27 +259,20 @@ class AdaptivePlannerSelfCorrection:
                 force=force,
                 tools_manifest=tools_manifest,
                 max_llm_steps=self.max_llm_steps,
-                planner_source="agentic_primary",
+                planner_source=source,
                 planner_rationale=str(primary_result.get("rationale", "") or ""),
                 available_evidence_ids=available_evidence_ids,
             )
+            if review_rationale is not None:
+                kwargs["planner_review_rationale"] = review_rationale
+            return planner_normalize.normalize_llm_steps(**kwargs)
+
+        if self._secondary_llm_usable is False:
+            return _normalize(primary_result, "agentic_primary")
 
         clients = self._planner_clients()
         if len(clients) < 2:
-            return planner_normalize.normalize_llm_steps(
-                llm_result=primary_result,
-                host_target=host_target,
-                web_target=web_target,
-                completed_tools=completed_tools,
-                pending_tools=pending_tools,
-                profile=profile,
-                force=force,
-                tools_manifest=tools_manifest,
-                max_llm_steps=self.max_llm_steps,
-                planner_source="agentic_primary",
-                planner_rationale=str(primary_result.get("rationale", "") or ""),
-                available_evidence_ids=available_evidence_ids,
-            )
+            return _normalize(primary_result, "agentic_primary")
 
         review_client = clients[1][1]
         review_prompt = (
@@ -282,60 +297,24 @@ class AdaptivePlannerSelfCorrection:
             "available_evidence_ids": sorted(available_evidence_ids or set()),
         }
         if not self._acquire_llm_call("planner_secondary"):
-            return planner_normalize.normalize_llm_steps(
-                llm_result=primary_result,
-                host_target=host_target,
-                web_target=web_target,
-                completed_tools=completed_tools,
-                pending_tools=pending_tools,
-                profile=profile,
-                force=force,
-                tools_manifest=tools_manifest,
-                max_llm_steps=self.max_llm_steps,
-                planner_source="agentic_primary",
-                planner_rationale=str(primary_result.get("rationale", "") or ""),
-                available_evidence_ids=available_evidence_ids,
-            )
+            return _normalize(primary_result, "agentic_primary")
         try:
             reviewed = review_client.generate_json(
                 system_prompt=review_prompt,
                 user_prompt=dumps_safe_json(review_user_prompt),
             )
             self._secondary_llm_usable = True
-            normalized = planner_normalize.normalize_llm_steps(
-                llm_result=reviewed,
-                host_target=host_target,
-                web_target=web_target,
-                completed_tools=completed_tools,
-                pending_tools=pending_tools,
-                profile=profile,
-                force=force,
-                tools_manifest=tools_manifest,
-                max_llm_steps=self.max_llm_steps,
-                planner_source="agentic_dual",
-                planner_rationale=str(primary_result.get("rationale", "") or ""),
-                planner_review_rationale=str(reviewed.get("rationale", "") or ""),
-                available_evidence_ids=available_evidence_ids,
+            normalized = _normalize(
+                reviewed,
+                "agentic_dual",
+                review_rationale=str(reviewed.get("rationale", "") or ""),
             )
             if normalized:
                 return normalized
         except LLMClientError:
             self._secondary_llm_usable = False
 
-        return planner_normalize.normalize_llm_steps(
-            llm_result=primary_result,
-            host_target=host_target,
-            web_target=web_target,
-            completed_tools=completed_tools,
-            pending_tools=pending_tools,
-            profile=profile,
-            force=force,
-            tools_manifest=tools_manifest,
-            max_llm_steps=self.max_llm_steps,
-            planner_source="agentic_primary",
-            planner_rationale=str(primary_result.get("rationale", "") or ""),
-            available_evidence_ids=available_evidence_ids,
-        )
+        return _normalize(primary_result, "agentic_primary")
 
     def _llm_agent_next_steps(
         self,
@@ -1121,22 +1100,24 @@ class AdaptivePlannerSelfCorrection:
         completed = followups.completed
         pending = followups.pending
         http_budget_limit = followups.http_budget_limit
-        _same_origin = followups.same_origin
-        _quick_focus = followups.quick_focus
-        _endpoint_followups = followups.endpoint_followups
-        _endpoint_validation_followups = followups.endpoint_validation_followups
-        _source_directed_webdav_followups = followups.source_directed_webdav_followups
-        _privileged_document_followups = followups.privileged_document_followups
-        _step_signature = planner_steps.step_signature
-        _merge_steps = planner_steps.merge_steps
-        _push = followups.push
-        _heuristic_budget_remaining = planner_steps.heuristic_budget_remaining
-        _push_http = followups.push_http
-        _push_mcp = followups.push_mcp
-        _push_burp = followups.push_burp
-        _extract_mcp_call_candidates = followups.extract_mcp_call_candidates
-        _push_form = followups.push_form
-        _push_browser = followups.push_browser
+        (
+            _same_origin,
+            _quick_focus,
+            _endpoint_followups,
+            _endpoint_validation_followups,
+            _source_directed_webdav_followups,
+            _privileged_document_followups,
+            _step_signature,
+            _merge_steps,
+            _push,
+            _heuristic_budget_remaining,
+            _push_http,
+            _push_mcp,
+            _push_burp,
+            _extract_mcp_call_candidates,
+            _push_form,
+            _push_browser,
+        ) = _bind_followup_helpers(followups, planner_steps)
         diff_probe_steps = deterministic["differential"]
         oob_probe_steps = deterministic["oob"]
         misconfig_probe_steps = deterministic["misconfig"]
@@ -1714,24 +1695,25 @@ class AdaptivePlannerSelfCorrection:
             endpoint_priority=self._endpoint_priority,
             burp_enabled=self.burp_enabled,
         )
-        _same_origin = followups.same_origin
-        _quick_focus = followups.quick_focus
+        (
+            _same_origin,
+            _quick_focus,
+            _endpoint_followups,
+            _endpoint_validation_followups,
+            _source_directed_webdav_followups,
+            _privileged_document_followups,
+            _step_signature,
+            _merge_steps,
+            _push,
+            _heuristic_budget_remaining,
+            _push_http,
+            _push_mcp,
+            _push_burp,
+            _extract_mcp_call_candidates,
+            _push_form,
+            _push_browser,
+        ) = _bind_followup_helpers(followups, planner_steps)
         _interesting_rank = followups.interesting_rank
-
-        _endpoint_followups = followups.endpoint_followups
-        _endpoint_validation_followups = followups.endpoint_validation_followups
-        _source_directed_webdav_followups = followups.source_directed_webdav_followups
-        _privileged_document_followups = followups.privileged_document_followups
-        _step_signature = planner_steps.step_signature
-        _merge_steps = planner_steps.merge_steps
-        _push = followups.push
-        _heuristic_budget_remaining = planner_steps.heuristic_budget_remaining
-        _push_http = followups.push_http
-        _push_mcp = followups.push_mcp
-        _push_burp = followups.push_burp
-        _extract_mcp_call_candidates = followups.extract_mcp_call_candidates
-        _push_form = followups.push_form
-        _push_browser = followups.push_browser
 
         target_for_llm = str(step.get("target", "")) or web_target
         current_step_url = planner_text.step_url(step)

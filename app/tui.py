@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import socket
 import time
-import textwrap
 import threading
 import unicodedata
 from typing import Callable
@@ -282,6 +281,27 @@ def _merge_artifacts(primary: dict, context: dict) -> dict:
     merged_snapshot["kg"] = {"nodes": merged_nodes, "edges": merged_edges}
     merged["snapshot"] = merged_snapshot
     return merged
+
+
+def _current_artifacts(state: dict, *, default_summary: str = "") -> dict:
+    artifacts = _load_artifacts(
+        state["active_target"],
+        min_mtime=state["run_started_at"] if state["running"] else None,
+    ) if state["active_target"] else {
+        "summary": default_summary,
+        "runlog": [],
+        "snapshot": {},
+        "verification": {},
+    }
+    if state["active_context"]:
+        artifacts = _merge_artifacts(
+            artifacts,
+            _load_artifacts(
+                state["active_context"],
+                min_mtime=state["run_started_at"] if state["running"] else None,
+            ),
+        )
+    return artifacts
 
 
 def _context_hypothesis_instruction(kg: KnowledgeGraph, evidence: EvidenceStore) -> str:
@@ -1397,23 +1417,7 @@ def run_tui(target: str = "") -> None:
             state["message"] = "Sending chat to LLM ..."
 
             target_context = state["active_target"] or "no target selected"
-            artifacts = _load_artifacts(
-                state["active_target"],
-                min_mtime=state["run_started_at"] if state["running"] else None,
-            ) if state["active_target"] else {
-                "summary": "",
-                "runlog": [],
-                "snapshot": {},
-                "verification": {},
-            }
-            if state["active_context"]:
-                artifacts = _merge_artifacts(
-                    artifacts,
-                    _load_artifacts(
-                        state["active_context"],
-                        min_mtime=state["run_started_at"] if state["running"] else None,
-                    ),
-                )
+            artifacts = _current_artifacts(state)
 
             def _worker():
                 try:
@@ -1462,23 +1466,7 @@ def run_tui(target: str = "") -> None:
             worker.start()
 
         while True:
-            artifacts = _load_artifacts(
-                state["active_target"],
-                min_mtime=state["run_started_at"] if state["running"] else None,
-            ) if state["active_target"] else {
-                "summary": "No target selected yet.",
-                "runlog": [],
-                "snapshot": {},
-                "verification": {},
-            }
-            if state["active_context"]:
-                artifacts = _merge_artifacts(
-                    artifacts,
-                    _load_artifacts(
-                        state["active_context"],
-                        min_mtime=state["run_started_at"] if state["running"] else None,
-                    ),
-                )
+            artifacts = _current_artifacts(state, default_summary="No target selected yet.")
             summary = artifacts["summary"]
             runlog = artifacts["runlog"]
             snapshot = artifacts["snapshot"]
@@ -1492,36 +1480,23 @@ def run_tui(target: str = "") -> None:
             title = "SAGE TUI | Enter:run F2:login F3:burp Tab:focus j/k:chat-scroll q:quit@command Ctrl+R/F5:refresh"
             stdscr.addnstr(0, 0, title, max(1, w - 1), curses.A_BOLD)
 
-            input_label = "Target> "
-            input_width = max(1, w - len(input_label) - 1)
-            input_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "target" else 0)
-            stdscr.addnstr(1, 0, input_label, len(input_label), input_attr)
-            target_visible = _tail_display_width(state["input"], input_width)
-            _render_input_value(stdscr, 1, len(input_label), state["input"], input_width)
-            context_label = "Context> "
-            context_width = max(1, w - len(context_label) - 1)
-            context_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "context" else 0)
-            stdscr.addnstr(2, 0, context_label, len(context_label), context_attr)
-            context_visible = _tail_display_width(state["context_input"], context_width)
-            _render_input_value(stdscr, 2, len(context_label), state["context_input"], context_width)
-            command_label = "Command> "
-            command_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "command" else 0)
-            stdscr.addnstr(3, 0, command_label, len(command_label), command_attr)
-            command_width = max(1, w - len(command_label) - 1)
-            command_visible = _tail_display_width(state["command_input"], command_width)
-            _render_input_value(stdscr, 3, len(command_label), state["command_input"], command_width)
-            description_label = "Description> "
-            description_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "description" else 0)
-            stdscr.addnstr(4, 0, description_label, len(description_label), description_attr)
-            description_width = max(1, w - len(description_label) - 1)
-            description_visible = _tail_display_width(state["description_input"], description_width)
-            _render_input_value(stdscr, 4, len(description_label), state["description_input"], description_width)
-            chat_label = "Chat> "
-            chat_attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == "chat" else 0)
-            stdscr.addnstr(5, 0, chat_label, len(chat_label), chat_attr)
-            chat_width = max(1, w - len(chat_label) - 1)
-            chat_visible = _tail_display_width(state["chat_input"], chat_width)
-            _render_input_value(stdscr, 5, len(chat_label), state["chat_input"], chat_width)
+            input_fields = [
+                ("target", "input", "Target> ", 1),
+                ("context", "context_input", "Context> ", 2),
+                ("command", "command_input", "Command> ", 3),
+                ("description", "description_input", "Description> ", 4),
+                ("chat", "chat_input", "Chat> ", 5),
+            ]
+            field_label: dict[str, str] = {}
+            field_visible: dict[str, str] = {}
+            for focus_key, state_key, label, row in input_fields:
+                width = max(1, w - len(label) - 1)
+                attr = curses.A_BOLD | (curses.A_REVERSE if state["focus"] == focus_key else 0)
+                stdscr.addnstr(row, 0, label, len(label), attr)
+                field_visible[focus_key] = _tail_display_width(state[state_key], width)
+                _render_input_value(stdscr, row, len(label), state[state_key], width)
+                field_label[focus_key] = label
+            field_by_focus = {focus_key: state_key for focus_key, state_key, _, _ in input_fields}
 
             status_line = state["message"]
             if state["running"]:
@@ -1532,21 +1507,10 @@ def run_tui(target: str = "") -> None:
                 status_line = f"{status_line} [authenticated: one scan]"
             if state["burp_enabled"]:
                 status_line = f"{status_line} [burp: ready for one scan]"
-            if state["focus"] == "target":
-                cursor_x = min(w - 1, len(input_label) + _display_width(target_visible))
-                cursor_y = 1
-            elif state["focus"] == "context":
-                cursor_x = min(w - 1, len(context_label) + _display_width(context_visible))
-                cursor_y = 2
-            elif state["focus"] == "command":
-                cursor_x = min(w - 1, len(command_label) + _display_width(command_visible))
-                cursor_y = 3
-            elif state["focus"] == "description":
-                cursor_x = min(w - 1, len(description_label) + _display_width(description_visible))
-                cursor_y = 4
-            else:
-                cursor_x = min(w - 1, len(chat_label) + _display_width(chat_visible))
-                cursor_y = 5
+            cursor_focus = state["focus"] if state["focus"] in field_label else "chat"
+            cursor_row = {"target": 1, "context": 2, "command": 3, "description": 4, "chat": 5}
+            cursor_y = cursor_row[cursor_focus]
+            cursor_x = min(w - 1, len(field_label[cursor_focus]) + _display_width(field_visible[cursor_focus]))
             stdscr.move(cursor_y, cursor_x)
             stdscr.addnstr(6, 0, status_line, max(1, w - 1))
 
@@ -1662,22 +1626,10 @@ def run_tui(target: str = "") -> None:
                     _submit_chat()
                 continue
             if key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
-                field = (
-                    "input" if state["focus"] == "target"
-                    else "context_input" if state["focus"] == "context"
-                    else "command_input" if state["focus"] == "command"
-                    else "description_input" if state["focus"] == "description"
-                    else "chat_input"
-                )
+                field = field_by_focus.get(state["focus"], "chat_input")
                 state[field] = state[field][:-1]
                 continue
-            field = (
-                "input" if state["focus"] == "target"
-                else "context_input" if state["focus"] == "context"
-                else "command_input" if state["focus"] == "command"
-                else "description_input" if state["focus"] == "description"
-                else "chat_input"
-            )
+            field = field_by_focus.get(state["focus"], "chat_input")
             state[field] = _append_input(state[field], key)
 
     try:

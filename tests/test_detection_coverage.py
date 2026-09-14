@@ -13,7 +13,6 @@ from sage.core.detection_coverage import (
     _TIERS,
     confirmable_classes,
     coverage_gaps,
-    report_markdown,
     suspected_only_classes,
 )
 
@@ -54,9 +53,3 @@ def test_coverage_gaps_flags_high_severity_suspected_classes():
     assert "CodeInjectionSink" in gaps
     # A confirmed class must never appear as a gap.
     assert "SQLi" not in gaps
-
-
-def test_report_renders_all_classes():
-    report = report_markdown()
-    for name in DETECTION_COVERAGE:
-        assert name in report

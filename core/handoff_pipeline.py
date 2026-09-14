@@ -14,19 +14,14 @@ from sage.memory.evidence_store import EvidenceStore
 from sage.utils.io import write_text
 
 from sage.handoff.models import (
-    utc_now_iso,
-    BaselineObservation,
     ExploitabilityConditions,
     FinalRecommendation,
     FindingCandidate,
-    ImpactAnalysis,
     PocPlan,
     PocPreconditions,
     PocResult,
     RecommendedPocPlan,
     SafetyConstraints,
-    TestContext,
-    TestObservation,
     ValidationDecision,
 )
 from sage.handoff.poc_exporter import (
@@ -234,35 +229,6 @@ def poc_plan_from_decision(
         execution_tool=recipe.execution_tool,
         execution_params=recipe.execution_params,
         reproduction_commands=recipe.reproduction_commands,
-    )
-
-
-def poc_result_from_existing_evidence(candidate: FindingCandidate, plan: PocPlan, evidence: EvidenceStore) -> PocResult:
-    evidence_refs = [str(item.get("evidence_id")) for item in evidence.to_list() if item.get("evidence_id")]
-    return PocResult(
-        id=f"{candidate.id}-POC-RESULT",
-        finding_id=candidate.id,
-        result="inconclusive",
-        confidence=0.0,
-        risk=plan.risk,
-        result_summary="No separate PoC runner was executed by the handoff MVP; plan and existing evidence were preserved.",
-        test_context=TestContext(
-            target=candidate.target,
-            environment="authorized test environment",
-            timestamp=utc_now_iso(),
-            auth_context="unknown",
-            test_account_role=None,
-            version=None,
-            tool_used="handoff_mvp",
-        ),
-        baseline_observation=BaselineObservation(request=plan.baseline_request, response_summary="not executed"),
-        test_observation=TestObservation(request=plan.test_request, response_summary="not executed", marker_location=None),
-        diff="not executed",
-        evidence_refs=evidence_refs,
-        impact_analysis=ImpactAnalysis(),
-        limitations=["PoC execution was not automated in this safe handoff MVP path."],
-        recommended_fix=["Validate input handling and output encoding for the affected surface."],
-        next_steps=["Run an approved harmless marker PoC if policy permits."],
     )
 
 

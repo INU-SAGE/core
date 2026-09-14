@@ -53,8 +53,7 @@ def test_host_header_no_finding_when_not_reflected():
     assert ps.host_header_signal("normal page with real.host", "https://real.host/") is None
 
 
-def test_misconfig_probe_params_requires_query():
-    p = ps.misconfig_probe_params("http://t/go?next=/x")
+def test_misconfig_probe_params_at_builds_checks():
+    p = ps.misconfig_probe_params_at("http://t/go", "next", "query", "/x")
     assert p["param"] == "next"
     assert "host_header" in p["checks"]
-    assert ps.misconfig_probe_params("http://t/about") is None

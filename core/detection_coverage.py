@@ -108,21 +108,3 @@ def coverage_gaps() -> list[str]:
     )
 
 
-def report_markdown() -> str:
-    """Render the coverage table as Markdown, grouped by tier."""
-    from sage.core.confirmation import _SEVERITY_BY_CLASS
-
-    lines = ["# SAGE detection coverage", ""]
-    for tier, title in ((CONFIRMED, "Confirmed (deterministic)"), (SUSPECTED, "Suspected only")):
-        lines += [f"## {title}", "", "| class | severity | mechanism | notes |", "|---|---|---|---|"]
-        rows = sorted(
-            (c, cov) for c, cov in DETECTION_COVERAGE.items() if cov.max_tier == tier
-        )
-        for c, cov in rows:
-            sev = _SEVERITY_BY_CLASS.get(c, "?")
-            lines.append(f"| {c} | {sev} | {cov.mechanism} | {cov.notes} |")
-        lines.append("")
-    gaps = coverage_gaps()
-    if gaps:
-        lines += ["## Gaps (high/critical but suspected-only)", "", *(f"- {c}" for c in gaps), ""]
-    return "\n".join(lines)

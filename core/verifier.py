@@ -17,6 +17,21 @@ from sage.memory.evidence_store import EvidenceStore
 from sage.memory.kg import KnowledgeGraph
 from sage.utils.io import write_text
 
+_MCP_AUDIT_SUFFIX = (
+    " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
+    "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
+)
+
+_SCORING_POLICY = {
+    "pass_threshold": 70,
+    "weights": {
+        "run_health": 0.4,
+        "evidence_quality": 0.25,
+        "report_quality": 0.2,
+        "autonomy": 0.15,
+    },
+}
+
 
 @dataclass
 class VerificationJudge:
@@ -282,10 +297,7 @@ class VerificationJudge:
             + self._summarizer_json_contract()
         )
         if is_mcp_audit:
-            system_prompt += (
-                " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
-                "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
-            )
+            system_prompt += _MCP_AUDIT_SUFFIX
         user_prompt = dumps_safe_json(
             {
                 "target": target,
@@ -468,10 +480,7 @@ class VerificationJudge:
             + self._verification_json_contract()
         )
         if is_mcp_audit:
-            system_prompt += (
-                " This run is an MCP audit. Pay attention to listed tools, dangerous capabilities, tool-output instruction injection, "
-                "prompt injection markers, and whether the evidence supports a defensible exploitation path or only a suspicious signal."
-            )
+            system_prompt += _MCP_AUDIT_SUFFIX
         user_prompt = dumps_safe_json(
             {
                 "target": target,
@@ -483,15 +492,7 @@ class VerificationJudge:
                 "offline_focus": build_offline_focus_bundle(target=target, evidence=evidence),
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
-                "scoring_policy": {
-                    "pass_threshold": 70,
-                    "weights": {
-                        "run_health": 0.4,
-                        "evidence_quality": 0.25,
-                        "report_quality": 0.2,
-                        "autonomy": 0.15,
-                    },
-                },
+                "scoring_policy": _SCORING_POLICY,
             },
             ensure_ascii=True,
             max_depth=12,
@@ -542,15 +543,7 @@ class VerificationJudge:
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
                 "prior_stages": prior_stages[-2:],
-                "scoring_policy": {
-                    "pass_threshold": 70,
-                    "weights": {
-                        "run_health": 0.4,
-                        "evidence_quality": 0.25,
-                        "report_quality": 0.2,
-                        "autonomy": 0.15,
-                    },
-                },
+                "scoring_policy": _SCORING_POLICY,
             },
             ensure_ascii=True,
             max_depth=12,

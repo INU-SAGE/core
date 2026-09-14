@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
+import statistics
 from typing import Any
 
 # Canonical vuln classes and the many labels SAGE emits for each (candidates + confirmations
@@ -157,14 +158,9 @@ def score_run(
 def _percentile(values: list[float], percentile: float) -> float | None:
     if not values:
         return None
-    ordered = sorted(values)
-    if len(ordered) == 1:
-        return ordered[0]
-    position = (len(ordered) - 1) * percentile
-    lower = int(position)
-    upper = min(lower + 1, len(ordered) - 1)
-    fraction = position - lower
-    return ordered[lower] + (ordered[upper] - ordered[lower]) * fraction
+    if len(values) == 1:
+        return values[0]
+    return statistics.quantiles(values, n=100, method="inclusive")[round(percentile * 100) - 1]
 
 
 def _distribution(values: list[float]) -> dict[str, Any]:

@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import stat
-from typing import ClassVar
 
 
 SOURCE_SUFFIXES: dict[str, str] = {
@@ -111,11 +110,6 @@ def looks_binary(data: bytes) -> bool:
 class RepositoryIndexer:
     max_file_size_bytes: int = 512_000
 
-    _SOURCE_SUFFIXES: ClassVar[dict[str, str]] = SOURCE_SUFFIXES
-    _SCAN_SUFFIXES: ClassVar[frozenset[str]] = SCAN_SUFFIXES
-    _SCAN_FILE_NAMES: ClassVar[frozenset[str]] = SCAN_FILE_NAMES
-    _SKIP_DIRS: ClassVar[frozenset[str]] = SKIP_DIRS
-
     def index(self, root: str) -> dict:
         repo_root = Path(root).expanduser().resolve()
         files: list[dict] = []
@@ -133,7 +127,7 @@ class RepositoryIndexer:
             dir_names[:] = sorted(
                 name
                 for name in dir_names
-                if name not in self._SKIP_DIRS and not (current_dir / name).is_symlink()
+                if name not in SKIP_DIRS and not (current_dir / name).is_symlink()
             )
             file_names.sort()
 
@@ -150,8 +144,8 @@ class RepositoryIndexer:
                 if path.is_symlink():
                     continue
                 suffix = path.suffix.lower()
-                language = self._SOURCE_SUFFIXES.get(suffix)
-                if language is None and suffix not in self._SCAN_SUFFIXES and file_name not in self._SCAN_FILE_NAMES:
+                language = SOURCE_SUFFIXES.get(suffix)
+                if language is None and suffix not in SCAN_SUFFIXES and file_name not in SCAN_FILE_NAMES:
                     continue
 
                 try:

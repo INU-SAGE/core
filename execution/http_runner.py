@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
 import copy
 import hashlib
 import importlib
@@ -31,6 +30,9 @@ from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
 from sage.execution.signal_packs import api_exposure, ctf_wargame, generic_web, http_hygiene
 from sage.execution.probes import PROBE_REGISTRY, ProbeContext
+from sage.execution._shared import ObservationHTMLParser as _ObservationHTMLParser
+from sage.execution._shared import dedupe_observations as _shared_dedupe_observations
+from sage.execution._shared import normalize_mapping as _shared_normalize_mapping
 
 
 def _configured_max_response_bytes() -> int:
@@ -39,65 +41,6 @@ def _configured_max_response_bytes() -> int:
     except ValueError:
         configured = 2_000_000
     return max(16_384, configured)
-
-
-class _ObservationHTMLParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.links: list[str] = []
-        self.scripts: list[str] = []
-        self.forms: list[dict[str, Any]] = []
-        self.base_href = ""
-        self._title_parts: list[str] = []
-        self._in_title = False
-        self._current_form: dict[str, Any] | None = None
-
-    @property
-    def title(self) -> str:
-        return "".join(self._title_parts).strip()
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attr_map = {key.lower(): value or "" for key, value in attrs}
-        tag = tag.lower()
-        if tag == "title":
-            self._in_title = True
-            return
-        if tag == "base" and attr_map.get("href") and not self.base_href:
-            # Browsers resolve every relative URL against the first <base href>. Ignoring it
-            # makes an SPA fallback page fetched at /missing/path invent descendants such as
-            # /missing/path/assets/... forever, exhausting the scan before useful probes run.
-            self.base_href = attr_map["href"]
-            return
-        if tag == "a" and attr_map.get("href"):
-            self.links.append(attr_map["href"])
-            return
-        if tag == "script" and attr_map.get("src"):
-            self.scripts.append(attr_map["src"])
-            return
-        if tag == "form":
-            self._current_form = {
-                "action": attr_map.get("action", ""),
-                "method": (attr_map.get("method", "get") or "get").upper(),
-                "fields": [],
-            }
-            return
-        if tag in {"input", "textarea", "select"} and self._current_form is not None:
-            name = attr_map.get("name", "").strip()
-            if name:
-                self._current_form["fields"].append(name)
-
-    def handle_endtag(self, tag: str) -> None:
-        tag = tag.lower()
-        if tag == "title":
-            self._in_title = False
-            return
-        if tag == "form" and self._current_form is not None:
-            self.forms.append(self._current_form)
-            self._current_form = None
-
-    def handle_data(self, data: str) -> None:
-        if self._in_title:
-            self._title_parts.append(data)
 
 
 @dataclass
@@ -554,9 +497,7 @@ class HTTPRunner:
             "runner": "builtin",
         }
 
-    @staticmethod
-    def _normalize_mapping(value: Any) -> dict[str, Any]:
-        return value if isinstance(value, dict) else {}
+    _normalize_mapping = staticmethod(_shared_normalize_mapping)
 
     @staticmethod
     def _normalize_body(value: Any) -> Any:
@@ -1006,15 +947,7 @@ class HTTPRunner:
             observations.extend(http_hygiene.secret_leak_hints(body))
             observations.extend(http_hygiene.exposed_content_hints(response_url, body, content_type))
 
-        deduped: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for item in observations:
-            key = (str(item.get("type", "")), str(item.get("value", "")))
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(item)
-        return deduped
+        return self._dedupe_observations(observations)
 
     @staticmethod
     def _extract_js_redirects(body: str) -> list[str]:
@@ -1054,17 +987,7 @@ class HTTPRunner:
         body = self._response_text(response) if body_override is None else body_override[: self.max_response_bytes]
         return "\r\n".join(header_lines) + "\r\n\r\n" + (body or "")
 
-    @staticmethod
-    def _dedupe_observations(observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        deduped: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for item in observations:
-            key = (str(item.get("type", "")), str(item.get("value", "")))
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(item)
-        return deduped
+    _dedupe_observations = staticmethod(_shared_dedupe_observations)
 
     @staticmethod
     def _load_mcp_parser():

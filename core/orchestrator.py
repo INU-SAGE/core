@@ -68,6 +68,8 @@ from sage.utils.io import read_text
 from sage.utils.io import write_text
 from sage.utils.logger import get_logger
 
+_DEFAULT_BURP_MCP_URL = "http://127.0.0.1:9876"
+
 
 @dataclass
 class RunConfig:
@@ -106,13 +108,83 @@ class RunConfig:
     max_dangerous_browser_clicks: int = 0
     burp_enabled: bool = False
     burp_approved: bool = False
-    burp_mcp_url: str = "http://127.0.0.1:9876"
+    burp_mcp_url: str = _DEFAULT_BURP_MCP_URL
     program_policy: ProgramPolicy | None = None
 
 _KNOWN_VALUE_PATTERNS = (
     re.compile(r"(flag\{[^}]+\})", re.IGNORECASE),
     re.compile(r"(?i)\b(rand_key|password|secret|token|salt)\b.{0,80}"),
 )
+
+_SCAN_MODE_CRAWL_LIMITS = {
+    "quick": (5, 3, 8, 1, 40),
+    "balanced": (10, 6, 16, 2, 80),
+    "deep": (18, 10, 30, 3, 120),
+}
+_SCAN_MODE_CAPTURED_TEMPLATE_LIMITS = {"quick": 4, "balanced": 8, "deep": 16}
+_SCAN_MODE_CAPTURED_POINT_LIMITS = {"quick": 2, "balanced": 5, "deep": 10}
+_SCAN_MODE_IMPORTED_POINT_LIMITS = {"quick": 4, "balanced": 8, "deep": 16}
+
+
+def _differential_probe_step(
+    target: str,
+    template_id: str,
+    method: str,
+    param: str,
+    param_path: list,
+    location: str,
+    planner_source: str,
+    planner_rationale: str,
+) -> dict:
+    return {
+        "tool": "differential_probe",
+        "target": target,
+        "params": {
+            "template_id": template_id,
+            "method": method,
+            "param": param,
+            "param_path": param_path,
+            "location": location,
+            "payloads": [],
+            "adaptive_sql": True,
+            "marker": planner_payloads.DIFF_MARKER,
+        },
+        "time_based": True,
+        "planner_source": planner_source,
+        "planner_rationale": planner_rationale,
+    }
+
+
+def _oob_finding_observation(finding: dict) -> dict:
+    return {
+        "type": "oob_finding",
+        "value": finding["vuln_class"],
+        "status": finding["status"],
+        "confidence": finding["confidence"],
+        "rationale": finding["rationale"],
+        "signals": finding["signals"],
+    }
+
+
+def _authz_probe_step(
+    target: str,
+    template_id: str,
+    method: str,
+    planner_source: str,
+    planner_rationale: str,
+    extra_params: dict,
+    max_identities: int = 2,
+) -> dict:
+    params = {"template_id": template_id, "method": method, "max_identities": max_identities}
+    params.update(extra_params)
+    return {
+        "tool": "authz_probe",
+        "target": target,
+        "params": params,
+        "time_based": True,
+        "planner_source": planner_source,
+        "planner_rationale": planner_rationale,
+    }
 
 
 @dataclass
@@ -455,15 +527,7 @@ class SAGECoreOrchestrator:
         findings = build_oob_findings(probes, received)
 
         observations: list[dict] = [
-            {
-                "type": "oob_finding",
-                "value": finding["vuln_class"],
-                "status": finding["status"],
-                "confidence": finding["confidence"],
-                "rationale": finding["rationale"],
-                "signals": finding["signals"],
-            }
-            for finding in findings
+            _oob_finding_observation(finding) for finding in findings
         ]
 
         # XSS-exfil chain: a bot executed our XSS and beaconed data (its cookie/flag) back.
@@ -812,15 +876,7 @@ class SAGECoreOrchestrator:
                     time.sleep(0.1)
                 findings = build_oob_findings(probes, received)
                 test.setdefault("observations", []).extend(
-                    {
-                        "type": "oob_finding",
-                        "value": finding["vuln_class"],
-                        "status": finding["status"],
-                        "confidence": finding["confidence"],
-                        "rationale": finding["rationale"],
-                        "signals": finding["signals"],
-                    }
-                    for finding in findings
+                    _oob_finding_observation(finding) for finding in findings
                 )
                 test["poc_evidence"] = {
                     **dict(test.get("poc_evidence", {}) or {}),
@@ -1309,11 +1365,7 @@ class SAGECoreOrchestrator:
         browser_runner = getattr(self.runtime, "browser", None)
         browser_identity = str(getattr(browser_runner, "default_identity", "") or "").strip()
         if browser_identity:
-            crawl_limits = {
-                "quick": (5, 3, 8, 1, 40),
-                "balanced": (10, 6, 16, 2, 80),
-                "deep": (18, 10, 30, 3, 120),
-            }
+            crawl_limits = _SCAN_MODE_CRAWL_LIMITS
             (
                 max_pages,
                 max_menu_clicks,
@@ -1394,8 +1446,8 @@ class SAGECoreOrchestrator:
             ),
             key=lambda template: int(template.get("sequence", 0) or 0),
         )
-        template_limit = {"quick": 4, "balanced": 8, "deep": 16}.get(cfg.scan_mode, 8)
-        point_limit = {"quick": 2, "balanced": 5, "deep": 10}.get(cfg.scan_mode, 5)
+        template_limit = _SCAN_MODE_CAPTURED_TEMPLATE_LIMITS.get(cfg.scan_mode, 8)
+        point_limit = _SCAN_MODE_CAPTURED_POINT_LIMITS.get(cfg.scan_mode, 5)
         passive_only = os.environ.get("SAGE_PASSIVE_ONLY", "").strip().lower() in {
             "1", "true", "yes", "on",
         }
@@ -1427,19 +1479,14 @@ class SAGECoreOrchestrator:
                 and (replayable or active_safe)
             ):
                 captured_steps.append(
-                    {
-                        "tool": "authz_probe",
-                        "target": target,
-                        "params": {
-                            "template_id": template_id,
-                            "method": method,
-                            "expected_private": True,
-                            "max_identities": 2,
-                        },
-                        "time_based": True,
-                        "planner_source": "interactive_login_traffic",
-                        "planner_rationale": "replay login-browser request as configured identities and anonymous",
-                    }
+                    _authz_probe_step(
+                        target,
+                        template_id,
+                        method,
+                        "interactive_login_traffic",
+                        "replay login-browser request as configured identities and anonymous",
+                        {"expected_private": True},
+                    )
                 )
             if passive_only or self.profile not in {"normal", "exploit"} or not active_safe:
                 continue
@@ -1452,23 +1499,16 @@ class SAGECoreOrchestrator:
                 if not name or location not in {"query", "data", "json", "path"}:
                     continue
                 captured_steps.append(
-                    {
-                        "tool": "differential_probe",
-                        "target": target,
-                        "params": {
-                            "template_id": template_id,
-                            "method": method,
-                            "param": name,
-                            "param_path": path,
-                            "location": location,
-                            "payloads": [],
-                            "adaptive_sql": True,
-                            "marker": planner_payloads.DIFF_MARKER,
-                        },
-                        "time_based": True,
-                        "planner_source": "interactive_login_traffic",
-                        "planner_rationale": f"bounded probe of login-browser {location} field {name!r}",
-                    }
+                    _differential_probe_step(
+                        target,
+                        template_id,
+                        method,
+                        name,
+                        path,
+                        location,
+                        "interactive_login_traffic",
+                        f"bounded probe of login-browser {location} field {name!r}",
+                    )
                 )
                 captured_points += 1
         if captured_steps:
@@ -1487,7 +1527,7 @@ class SAGECoreOrchestrator:
                 for item in cfg.imported_request.get("injection_points", []) or []
                 if isinstance(item, dict)
             ]
-            point_limit = {"quick": 4, "balanced": 8, "deep": 16}.get(cfg.scan_mode, 8)
+            point_limit = _SCAN_MODE_IMPORTED_POINT_LIMITS.get(cfg.scan_mode, 8)
             imported_steps: list[dict] = [
                 {
                     "tool": "http_request",
@@ -1505,23 +1545,16 @@ class SAGECoreOrchestrator:
                 if not name or location not in {"query", "data", "json", "path", "header"}:
                     continue
                 imported_steps.append(
-                    {
-                        "tool": "differential_probe",
-                        "target": target,
-                        "params": {
-                            "template_id": template_id,
-                            "method": template_method,
-                            "param": name,
-                            "param_path": path,
-                            "location": location,
-                            "payloads": [],
-                            "adaptive_sql": True,
-                            "marker": planner_payloads.DIFF_MARKER,
-                        },
-                        "time_based": True,
-                        "planner_source": "operator_import",
-                        "planner_rationale": f"bounded imported-request differential probe at {location}:{name}",
-                    }
+                    _differential_probe_step(
+                        target,
+                        template_id,
+                        template_method,
+                        name,
+                        path,
+                        location,
+                        "operator_import",
+                        f"bounded imported-request differential probe at {location}:{name}",
+                    )
                 )
             id_points = [
                 point
@@ -1532,19 +1565,14 @@ class SAGECoreOrchestrator:
             ]
             if cfg.identities and id_points:
                 imported_steps.append(
-                    {
-                        "tool": "authz_probe",
-                        "target": target,
-                        "params": {
-                            "template_id": template_id,
-                            "method": template_method,
-                            "param": str(id_points[0].get("name", "id")),
-                            "max_identities": 2,
-                        },
-                        "time_based": True,
-                        "planner_source": "operator_import",
-                        "planner_rationale": "replay the captured object request across operator-owned identities and anonymous",
-                    }
+                    _authz_probe_step(
+                        target,
+                        template_id,
+                        template_method,
+                        "operator_import",
+                        "replay the captured object request across operator-owned identities and anonymous",
+                        {"param": str(id_points[0].get("name", "id"))},
+                    )
                 )
             url_points = [point for point in points if is_urlish_parameter(str(point.get("name", "")))]
             if self.profile == "exploit" and url_points:
@@ -1762,7 +1790,7 @@ class SAGECoreOrchestrator:
         max_dangerous_browser_clicks: int = 3,
         burp_enabled: bool = False,
         burp_approved: bool = False,
-        burp_mcp_url: str = "http://127.0.0.1:9876",
+        burp_mcp_url: str = _DEFAULT_BURP_MCP_URL,
         program_policy: ProgramPolicy | None = None,
     ) -> dict:
         run_started = time.perf_counter()
@@ -1802,7 +1830,7 @@ class SAGECoreOrchestrator:
             max_dangerous_browser_clicks=max(0, int(max_dangerous_browser_clicks or 0)),
             burp_enabled=bool(burp_enabled),
             burp_approved=bool(burp_approved),
-            burp_mcp_url=str(burp_mcp_url or "http://127.0.0.1:9876"),
+            burp_mcp_url=str(burp_mcp_url or _DEFAULT_BURP_MCP_URL),
             program_policy=program_policy,
         )
         if cfg.program_policy is not None and cfg.program_policy.in_scope:
