@@ -1,10 +1,33 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
 
 from sage.core.mcp_audit import MCPAuditRunner
 from sage.core.orchestrator import RunConfig, SAGECoreOrchestrator
+
+
+def test_add_auto_idor_identities_feeds_authz_probe_identity_list(monkeypatch):
+    # --auto-idor's self-provisioned attacker/victim pair must reach authz_probe's identity
+    # list (so its anon+A+B replay also covers whatever the crawler discovers later in the
+    # run, not just bola.py's own fixed template list), appended to — not replacing — any
+    # operator-provided --identities-file identities already configured.
+    monkeypatch.delenv("SAGE_AUTHZ_ENABLED", raising=False)
+    orchestrator = SAGECoreOrchestrator()
+    orchestrator._configure_identities([{"name": "operator", "headers": {"Authorization": "Bearer op"}}])
+
+    orchestrator._add_auto_idor_identities(
+        {"token": "attacker-tok", "user_id": 101, "email": "a@test.local"},
+        {"token": "victim-tok", "user_id": 102, "email": "b@test.local"},
+    )
+
+    names = [identity.name for identity in orchestrator.runtime.http.identities]
+    assert names == ["operator", "auto_idor_a", "auto_idor_b"]
+    tokens = {identity.name: identity.headers.get("Authorization") for identity in orchestrator.runtime.http.identities}
+    assert tokens["auto_idor_a"] == "Bearer attacker-tok"
+    assert tokens["auto_idor_b"] == "Bearer victim-tok"
+    assert os.environ.get("SAGE_AUTHZ_ENABLED") == "1"
 
 
 def test_imported_request_bootstrap_uses_only_opaque_template_metadata(tmp_path):

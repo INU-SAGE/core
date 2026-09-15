@@ -187,10 +187,14 @@ def _find_bola_by_ownership_field(post: PostFn, get: GetFn, attacker, victim) ->
     return None
 
 
-def find_bola(post: PostFn, get: GetFn) -> dict[str, Any] | None:
-    """Provision two identities and test cross-user object access. Returns a finding dict or None.
+def provision_bola_pair(post: PostFn) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Self-register+log in two throwaway accounts (attacker, victim). Returns ``None`` if
+    provisioning failed or somehow returned the same account twice.
 
-    ``post(path, json_body)`` and ``get(path, headers)`` must issue scoped requests.
+    Exposed separately from :func:`find_bola` so a caller (the orchestrator, under
+    ``--auto-idor``) can reuse the *same* two accounts both for bola's own fixed-template
+    checks and to feed the general ``authz_probe`` replay pipeline against whatever the crawler
+    discovers later in the run — without provisioning four throwaway accounts for one run.
     """
     attacker = provision_token(post)
     victim = provision_token(post)
@@ -200,7 +204,25 @@ def find_bola(post: PostFn, get: GetFn) -> dict[str, Any] | None:
         return None
     if attacker["user_id"] == victim["user_id"]:
         return None
+    return attacker, victim
 
+
+def find_bola_with_pair(
+    post: PostFn, get: GetFn, attacker: dict[str, Any], victim: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Run bola's fixed-template checks against an already-provisioned attacker/victim pair."""
     return _find_bola_by_content_marker(post, get, attacker, victim) or _find_bola_by_ownership_field(
         post, get, attacker, victim
     )
+
+
+def find_bola(post: PostFn, get: GetFn) -> dict[str, Any] | None:
+    """Provision two identities and test cross-user object access. Returns a finding dict or None.
+
+    ``post(path, json_body)`` and ``get(path, headers)`` must issue scoped requests.
+    """
+    pair = provision_bola_pair(post)
+    if pair is None:
+        return None
+    attacker, victim = pair
+    return find_bola_with_pair(post, get, attacker, victim)
