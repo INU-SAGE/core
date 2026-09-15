@@ -38,6 +38,7 @@ class WebFollowupBuilder:
     kg_values_by_type: dict[str, list[str]]
     endpoint_priority: EndpointPriority
     burp_enabled: bool = False
+    passive_only: bool = False
 
     def same_origin(self, value: str) -> bool:
         endpoint_host, _, _ = planner_text.normalize_targets(value)
@@ -80,6 +81,11 @@ class WebFollowupBuilder:
         forms: list[dict[str, Any]],
         limit: int = 2,
     ) -> None:
+        if self.passive_only:
+            # Every branch below crafts an active test payload (SQLi/SSTI/LFI/SSRF/command
+            # injection, open-redirect, GraphQL introspection) baked directly into a plain
+            # http_request/form_submit step - there is no passive variant of this method.
+            return
         scheduled = 0
         for endpoint in sorted(endpoints, key=self.interesting_rank):
             if scheduled >= limit:

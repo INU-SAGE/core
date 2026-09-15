@@ -39,6 +39,15 @@ from sage.registry.loader import load_tools_manifest
 from sage.registry.loader import load_scenarios_manifest
 from sage.targets import detect_target_spec
 
+# Every tool that sends extra requests specifically to test/exploit a candidate (as opposed to
+# passive discovery). SAGE_PASSIVE_ONLY must keep all of these off the plan queue regardless of
+# which of the several code paths below would otherwise have scheduled them - including the
+# LLM planner's own free-form tool suggestions, which no per-path gate can see in advance.
+_ACTIVE_PROBE_TOOLS = frozenset({
+    "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe",
+    "ssti_probe", "nosqli_probe", "xss_exfil_probe", "mass_assignment_probe",
+})
+
 
 def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) -> tuple:
     """Shared local-alias bundle used by both `_successful_web_followups` and `self_correct`."""
@@ -85,6 +94,10 @@ class AdaptivePlannerSelfCorrection:
             "tplmap": ["sqlmap"],
         }
     )
+    # Under SAGE_PASSIVE_ONLY, injection points that would normally become active-probe steps
+    # are recorded here instead of being discarded, so a later --passive-only run can hand them
+    # to a batch triage pass / selective re-verification instead of losing them outright.
+    pending_candidates: list[dict] = field(default_factory=list)
 
     @staticmethod
     def _artifact_root(target: str) -> str:
@@ -1177,7 +1190,7 @@ class AdaptivePlannerSelfCorrection:
             burp_worthy = bool(obs_types & {"reflection", "vuln", "api_finding", "auth_signal"})
             if burp_worthy:
                 _push_burp(next_steps, current_step_url or web_target, request_params)
-            if active_validation:
+            if active_validation and not passive_only:
                 for endpoint in endpoints[:5]:
                     if not _same_origin(endpoint) or not _quick_focus(endpoint):
                         continue
@@ -1241,7 +1254,7 @@ class AdaptivePlannerSelfCorrection:
                     )
                     # Argument-level injection: mutate each scalar variable through the
                     # differential oracle (SQLi/boolean/traversal), keeping the query intact.
-                    if active_validation and profile in {"normal", "exploit"}:
+                    if active_validation and not passive_only and profile in {"normal", "exploit"}:
                         variables = op["request"].get("variables", {}) if isinstance(op["request"], dict) else {}
                         for arg_name in list(variables)[:3]:
                             gql_step = planner_steps.render_step(
@@ -1271,7 +1284,7 @@ class AdaptivePlannerSelfCorrection:
                         break
             # API request-body injection: each field of a discovered JSON collection is
             # mutated through the differential oracle inside a full sample body (SQLi/NoSQLi).
-            if "api_form" in obs_types and active_validation and profile in {"normal", "exploit"}:
+            if "api_form" in obs_types and active_validation and not passive_only and profile in {"normal", "exploit"}:
                 for target in api_schema.api_form_targets(observations)[:4]:
                     if not _same_origin(target["endpoint"]):
                         continue
@@ -1329,7 +1342,7 @@ class AdaptivePlannerSelfCorrection:
             # on every unrelated target). The exact create endpoint is often not extractable
             # (POST /api/Users in a SPA), so supplement discovery with common registration API
             # paths — the probe self-registers and skips anything that is not a working create.
-            if active_validation and profile in {"normal", "exploit"} and discovered_reg:
+            if active_validation and not passive_only and profile in {"normal", "exploit"} and discovered_reg:
                 origin = f"{urlparse(web_target).scheme}://{urlparse(web_target).netloc}"
                 guessed_reg = [origin + path for path in (
                     "/api/Users", "/api/users", "/users", "/register", "/signup", "/api/register",
@@ -1376,7 +1389,7 @@ class AdaptivePlannerSelfCorrection:
                 fields = [str(field) for field in form.get("fields", []) if isinstance(field, str)]
                 action = str(form.get("action", "") or web_target)
                 method = str(form.get("method", "GET")).upper()
-                if active_validation:
+                if active_validation and not passive_only:
                     for rationale, payload in planner_payloads.form_payload_variants(form, tags=tags, instruction=instruction)[:3]:
                         _push_form(
                             next_steps,
@@ -1677,6 +1690,13 @@ class AdaptivePlannerSelfCorrection:
             if item_type and item_value:
                 kg_values_by_type.setdefault(item_type, []).append(item_value)
 
+        # SAGE_PASSIVE_ONLY disables all active probe channels (differential/OOB/misconfig/
+        # authz/browser), leaving only passive signal-pack detection. Used by the eval harness
+        # to measure the passive baseline vs the full multi-channel system. Computed here
+        # (rather than only later in this method) so it can also gate WebFollowupBuilder's own
+        # active-payload followups below.
+        passive_only = os.environ.get("SAGE_PASSIVE_ONLY", "").strip().lower() in {"1", "true", "yes", "on"}
+
         followups = WebFollowupBuilder(
             tool=tool,
             exit_code=exit_code,
@@ -1694,6 +1714,7 @@ class AdaptivePlannerSelfCorrection:
             kg_values_by_type=kg_values_by_type,
             endpoint_priority=self._endpoint_priority,
             burp_enabled=self.burp_enabled,
+            passive_only=passive_only,
         )
         (
             _same_origin,
@@ -1717,6 +1738,7 @@ class AdaptivePlannerSelfCorrection:
 
         target_for_llm = str(step.get("target", "")) or web_target
         current_step_url = planner_text.step_url(step)
+
         llm_suggested = self._llm_agent_next_steps(
             target=target_for_llm,
             step=step,
@@ -1730,16 +1752,17 @@ class AdaptivePlannerSelfCorrection:
             force=force,
             kg=kg,
         )
-
-        # SAGE_PASSIVE_ONLY disables all active probe channels (differential/OOB/misconfig/
-        # authz/browser), leaving only passive signal-pack detection. Used by the eval harness
-        # to measure the passive baseline vs the full multi-channel system.
-        passive_only = os.environ.get("SAGE_PASSIVE_ONLY", "").strip().lower() in {"1", "true", "yes", "on"}
+        if passive_only:
+            # The LLM planner isn't told about every deterministic gate below it, and its
+            # own tool suggestions aren't filtered anywhere else - without this, an agentic
+            # suggestion of e.g. differential_probe/authz_probe would silently defeat
+            # --passive-only's entire cost guarantee.
+            llm_suggested = [s for s in llm_suggested if str(s.get("tool", "")) not in _ACTIVE_PROBE_TOOLS]
 
         # Every injectable input point — all query parameters AND all discovered form fields
         # (POST/JSON bodies), not just the first query param of one endpoint. This is the recall
         # multiplier: the deterministic probers below target each of these points.
-        inj_points = [
+        discovered_points = [
             point
             for point in planner_payloads.injection_points(
                 planner_text.extract_endpoints(observations),
@@ -1747,7 +1770,19 @@ class AdaptivePlannerSelfCorrection:
                 max_points=50,
             )
             if _same_origin(point["url"]) and _quick_focus(point["url"])
-        ] if (exit_code == 0 and not passive_only) else []
+        ] if exit_code == 0 else []
+        if passive_only:
+            # Don't build active-probe steps for these — but don't lose them either. A later
+            # batch triage pass / selective re-verification run needs the full discovered set.
+            seen = {(p["url"], p.get("param"), p.get("location")) for p in self.pending_candidates}
+            for point in discovered_points:
+                key = (point["url"], point.get("param"), point.get("location"))
+                if key not in seen:
+                    seen.add(key)
+                    self.pending_candidates.append(point)
+            inj_points: list[dict] = []
+        else:
+            inj_points = discovered_points
 
         injection_probe_steps = planner_probe_steps.build_injection_probe_steps(
             profile=profile,

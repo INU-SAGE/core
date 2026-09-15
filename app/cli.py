@@ -604,6 +604,31 @@ def _add_run_args(parser: argparse.ArgumentParser, *, auth_examples: bool) -> No
         parser.add_argument("--auth-header", action="append", default=[], metavar="'Name: Value'", help="auth header applied to every request (repeatable)")
     parser.add_argument("--auto-auth", action="store_true", help="autonomously self-register a throwaway account, log in, and scan authenticated (authorized targets only)")
     parser.add_argument("--auto-idor", action="store_true", help="autonomously provision two accounts and test broken object-level authorization / IDOR (authorized targets only)")
+    parser.add_argument(
+        "--passive-only",
+        action="store_true",
+        help=(
+            "stage 1 of staged verification: discover broadly (crawl/dir_brute/OpenAPI ingest) "
+            "and auto-confirm only single-response findings (headers, flags, directory "
+            "listings); every discovered-but-untested injection point is written to "
+            "candidates_untested.json (labeled Unknown/unranked, since this implies --offline "
+            "too - see below - so no LLM triage runs) instead of being actively probed. Pair "
+            "with --only-candidates in a later run to actively verify just the ones you pick."
+        ),
+    )
+    parser.add_argument(
+        "--candidates-file",
+        default=None,
+        help="path to a prior --passive-only run's candidates_untested.json (stage 3 input)",
+    )
+    parser.add_argument(
+        "--only-candidates",
+        default=None,
+        help=(
+            "comma-separated candidate_id list from --candidates-file to actively probe; "
+            "skips crawling/discovery and probes only these (stage 3 of staged verification)"
+        ),
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -694,14 +719,36 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _load_local_env()
     args = _build_parser().parse_args(argv)
+    if bool(getattr(args, "passive_only", False)):
+        # --passive-only's entire point is a *guaranteed* cost ceiling: no active probes ran
+        # this stage. A denylist can catch every deterministic code path that builds one, but
+        # the LLM planner can freely invent its own test-payload-looking param values inside an
+        # otherwise-ordinary http_request suggestion - nothing can reliably tell an invented
+        # marker apart from a real observed value after the fact. So --passive-only forces
+        # --offline too: the guarantee has to come from removing the LLM's freeform step
+        # suggestions entirely, not from hoping it follows an instruction not to make one up.
+        args.offline = True
     offline_snapshot = _snapshot_env(_offline_mode_env_keys()) if bool(getattr(args, "offline", False)) else None
     if _offline_mode_enabled(args):
         _apply_offline_mode_defaults()
+    passive_only_snapshot = None
+    if bool(getattr(args, "passive_only", False)):
+        passive_only_snapshot = _snapshot_env({"SAGE_PASSIVE_ONLY"})
+        os.environ["SAGE_PASSIVE_ONLY"] = "1"
     try:
         return _main_impl(args)
     finally:
         if offline_snapshot is not None:
             _restore_env(offline_snapshot)
+        if passive_only_snapshot is not None:
+            _restore_env(passive_only_snapshot)
+
+
+def _parse_candidate_ids(raw: str | None) -> list[str] | None:
+    if not raw:
+        return None
+    ids = [item.strip() for item in str(raw).split(",") if item.strip()]
+    return ids or None
 
 
 def _execute_scan(args: argparse.Namespace, log_message: str) -> tuple[SAGECoreOrchestrator, dict]:
@@ -762,6 +809,8 @@ def _execute_scan(args: argparse.Namespace, log_message: str) -> tuple[SAGECoreO
             burp_approved=burp_approved,
             burp_mcp_url=args.burp_mcp_url,
             program_policy=program_policy,
+            candidates_file=getattr(args, "candidates_file", None),
+            only_candidates=_parse_candidate_ids(getattr(args, "only_candidates", None)),
         )
     finally:
         _clear_sensitive_runtime(orch)

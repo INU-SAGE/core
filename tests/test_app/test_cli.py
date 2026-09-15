@@ -39,6 +39,56 @@ def test_run_parser_accepts_http_budget_and_early_stop_options():
     assert args.stop_on_confirmed is False
 
 
+def test_passive_only_forces_offline_mode(monkeypatch):
+    # --passive-only's cost guarantee only holds if the LLM planner's free-form step
+    # suggestions are off entirely (a denylist can't catch a payload the LLM invents itself
+    # inside an otherwise-ordinary http_request step) - so it must imply --offline.
+    monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
+    monkeypatch.delenv("SAGE_PASSIVE_ONLY", raising=False)
+    seen = {}
+
+    def _fake_main_impl(args):
+        seen["offline"] = args.offline
+        seen["SAGE_OFFLINE_MODE"] = cli.os.environ.get("SAGE_OFFLINE_MODE")
+        seen["SAGE_PASSIVE_ONLY"] = cli.os.environ.get("SAGE_PASSIVE_ONLY")
+        return 0
+
+    monkeypatch.setattr(cli, "_main_impl", _fake_main_impl)
+    rc = cli.main(["run", "http://example.com", "--passive-only"])
+
+    assert rc == 0
+    assert seen["offline"] is True
+    assert seen["SAGE_OFFLINE_MODE"] == "1"
+    assert seen["SAGE_PASSIVE_ONLY"] == "1"
+    # both env vars are restored after main() returns, same as plain --offline already does
+    assert cli.os.environ.get("SAGE_OFFLINE_MODE") is None
+    assert cli.os.environ.get("SAGE_PASSIVE_ONLY") is None
+
+
+def test_run_parser_accepts_staged_verification_flags():
+    args = cli._build_parser().parse_args(
+        [
+            "run", "http://example.com",
+            "--passive-only",
+            "--candidates-file", "candidates_untested.json",
+            "--only-candidates", "cand-aaa,cand-bbb",
+        ]
+    )
+    assert args.passive_only is True
+    assert args.candidates_file == "candidates_untested.json"
+    assert args.only_candidates == "cand-aaa,cand-bbb"
+
+
+def test_parse_candidate_ids_splits_and_strips():
+    assert cli._parse_candidate_ids("cand-aaa, cand-bbb ,cand-ccc") == ["cand-aaa", "cand-bbb", "cand-ccc"]
+
+
+def test_parse_candidate_ids_none_or_empty_returns_none():
+    assert cli._parse_candidate_ids(None) is None
+    assert cli._parse_candidate_ids("") is None
+    assert cli._parse_candidate_ids("   ") is None
+
+
 def test_run_parser_accepts_natural_language_program_rules():
     args = cli._build_parser().parse_args(
         ["run", "https://api.example.com", "--program-rules", "초당 2회, DoS 금지"]

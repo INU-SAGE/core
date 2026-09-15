@@ -30,6 +30,58 @@ def test_add_auto_idor_identities_feeds_authz_probe_identity_list(monkeypatch):
     assert os.environ.get("SAGE_AUTHZ_ENABLED") == "1"
 
 
+def test_write_untested_candidates_writes_file_with_stable_ids(tmp_path, monkeypatch):
+    monkeypatch.setattr("sage.core.orchestrator.triage_candidates", lambda points, *, client: [
+        {**p, "suspected_class": "SQLi", "priority": "high", "rationale": "looks like an id lookup"}
+        for p in points
+    ])
+    orchestrator = SAGECoreOrchestrator()
+    orchestrator.planner.pending_candidates = [
+        {"url": "http://x/a?id=1", "param": "id", "location": "query", "method": "GET", "baseline_value": "1"},
+    ]
+
+    orchestrator._write_untested_candidates(tmp_path)
+
+    written = json.loads((tmp_path / "candidates_untested.json").read_text())
+    assert len(written["candidates"]) == 1
+    entry = written["candidates"][0]
+    assert entry["suspected_class"] == "SQLi"
+    assert entry["candidate_id"] == orchestrator._candidate_id(
+        {"url": "http://x/a?id=1", "param": "id", "location": "query"}
+    )
+
+
+def test_write_untested_candidates_noop_when_nothing_pending(tmp_path):
+    orchestrator = SAGECoreOrchestrator()
+    assert orchestrator.planner.pending_candidates == []
+
+    orchestrator._write_untested_candidates(tmp_path)
+
+    assert not (tmp_path / "candidates_untested.json").exists()
+
+
+def test_plan_from_selected_candidates_only_builds_steps_for_selected_ids(tmp_path):
+    orchestrator = SAGECoreOrchestrator(profile="exploit")
+    kept = {"url": "http://x/a?id=1", "param": "id", "location": "query", "method": "GET", "baseline_value": "1"}
+    dropped = {"url": "http://x/b?name=1", "param": "name", "location": "query", "method": "GET", "baseline_value": "1"}
+    candidates_file = tmp_path / "candidates_untested.json"
+    candidates_file.write_text(json.dumps({
+        "candidates": [
+            {**kept, "candidate_id": "cand-keep"},
+            {**dropped, "candidate_id": "cand-drop"},
+        ]
+    }))
+
+    plan, run_logs = orchestrator._plan_from_selected_candidates(
+        candidates_file=str(candidates_file), only_candidates=["cand-keep"],
+    )
+
+    assert run_logs == []
+    urls = {step.get("params", {}).get("url") or step.get("target") for step in plan}
+    assert any("id=1" in str(u) for u in urls if u)
+    assert not any("name=1" in str(u) for u in urls if u)
+
+
 def test_imported_request_bootstrap_uses_only_opaque_template_metadata(tmp_path):
     orchestrator = SAGECoreOrchestrator()
 
