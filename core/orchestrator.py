@@ -357,7 +357,7 @@ class SAGECoreOrchestrator:
         """Self-register/log in (and optionally two-identity IDOR) through the scoped, budgeted
         runner so provisioning requests are metered like the scan. Memory-only credentials."""
         from sage.core.auto_auth import provision_token
-        from sage.core.bola import find_bola
+        from sage.core.bola import find_bola_with_pair, provision_bola_pair
 
         http_runner = getattr(self.runtime, "http", None)
         if http_runner is None or not hasattr(http_runner, "scoped_json_post"):
@@ -381,11 +381,19 @@ class SAGECoreOrchestrator:
                     identity_name="auto", make_default=True,
                 )
         if auto_idor:
-            finding = find_bola(post, get)
-            if finding:
-                finding["source_tool"] = "auto_idor"
-                finding["endpoint"] = origin + str(finding.get("endpoint", ""))
-                self._seed_finding(finding, target)
+            pair = provision_bola_pair(post)
+            if pair is not None:
+                attacker, victim = pair
+                finding = find_bola_with_pair(post, get, attacker, victim)
+                if finding:
+                    finding["source_tool"] = "auto_idor"
+                    finding["endpoint"] = origin + str(finding.get("endpoint", ""))
+                    self._seed_finding(finding, target)
+                # Feed the same two self-provisioned accounts into authz_probe's identity
+                # list, so its anon+A+B replay also covers whatever the crawler discovers
+                # later in the run (basket/order/whatever the app calls it) - not just
+                # bola's own fixed template list.
+                self._add_auto_idor_identities(attacker, victim)
 
     def _seed_finding(self, finding: dict, target: str) -> None:
         """Inject an externally-obtained confirmed finding (e.g. autonomous IDOR/mass assignment)
@@ -431,6 +439,26 @@ class SAGECoreOrchestrator:
             os.environ["SAGE_AUTHZ_ENABLED"] = "1"
         else:
             os.environ.pop("SAGE_AUTHZ_ENABLED", None)
+
+    def _add_auto_idor_identities(self, attacker: dict, victim: dict) -> None:
+        """Append bola's self-provisioned attacker/victim tokens to the identity list
+        ``authz_probe`` replays against, so its general anon+A+B check also covers whatever
+        the crawler discovers later in the run — not just bola's own fixed template list.
+
+        Appends to (never replaces) any operator-provided ``--identities-file`` identities
+        configured earlier via ``_configure_identities``.
+        """
+        http_runner = getattr(self.runtime, "http", None)
+        if http_runner is None:
+            return
+        added = identities_from_config([
+            {"name": "auto_idor_a", "headers": {"Authorization": f"Bearer {attacker['token']}"}},
+            {"name": "auto_idor_b", "headers": {"Authorization": f"Bearer {victim['token']}"}},
+        ])
+        if not added:
+            return
+        http_runner.identities = list(getattr(http_runner, "identities", []) or []) + added
+        os.environ["SAGE_AUTHZ_ENABLED"] = "1"
 
     def _configure_browser(self) -> None:
         """Flag browser availability so the planner only emits DOM-XSS probes when a JS backend
