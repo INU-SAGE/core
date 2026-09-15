@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,9 @@ from sage.core.scope_guard import ScopeGuard
 from sage.core.oob_payloads import build_oob_findings, is_urlish_parameter
 from sage.core.identity import identities_from_config
 from sage.core import planner_payloads
+from sage.core import planner_probe_steps
 from sage.core import handoff_pipeline
+from sage.core.candidate_triage import triage_candidates
 from sage.execution import signal_packs
 from sage.execution.oob_collaborator import OOBListener, OOBPollClient
 from sage.execution.runner import ExecutionRuntime
@@ -1327,6 +1330,7 @@ class SAGECoreOrchestrator:
         )
         write_text(str(out_dir / "offline_focus.json"), json.dumps(offline_focus, ensure_ascii=True))
         write_candidate_files(offline_focus, out_dir)
+        self._write_untested_candidates(out_dir)
         if verification_enabled:
             verification = self._verification_judge().evaluate(
                 target=target,
@@ -1355,6 +1359,67 @@ class SAGECoreOrchestrator:
             verification=verification,
         )
         return candidate_queue, report_md, verification
+
+    @staticmethod
+    def _candidate_id(point: dict) -> str:
+        key = f"{point.get('url', '')}|{point.get('param', '')}|{point.get('location', '')}"
+        return "cand-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:10]
+
+    def _write_untested_candidates(self, out_dir: Path) -> None:
+        """Stage 1 of staged verification: under --passive-only, the planner accumulates
+        discovered-but-untested injection points (``self.planner.pending_candidates``) instead
+        of building active-probe steps for them. Triage them in one batched LLM pass (or a
+        cheap untriaged fallback) and write them out for a human to pick from before a stage-3
+        ``--only-candidates`` run actively probes just the selected ones.
+        """
+        points = list(getattr(self.planner, "pending_candidates", []) or [])
+        if not points:
+            return
+        client = None
+        if getattr(self.planner, "_llm_usable", None) is not False:
+            planner_clients = getattr(self.planner, "_planner_clients", None)
+            if callable(planner_clients):
+                try:
+                    client = planner_clients()[0][1]
+                except Exception:
+                    client = None
+        annotated = triage_candidates(points, client=client)
+        for entry in annotated:
+            entry["candidate_id"] = self._candidate_id(entry)
+        write_text(
+            str(out_dir / "candidates_untested.json"),
+            json.dumps({"candidates": annotated}, ensure_ascii=True),
+        )
+
+    def _plan_from_selected_candidates(
+        self, *, candidates_file: str, only_candidates: list[str],
+    ) -> tuple[deque, list[dict]]:
+        """Stage 3 of staged verification: build a plan directly from a prior
+        ``--passive-only`` run's untested-candidate file, filtered to the operator-selected
+        ids. Skips crawling/discovery entirely — only the selected injection points become
+        active-probe steps, via the same ``build_injection_probe_steps`` choke point normal
+        exploration uses, so every downstream scorer/confirmation path is untouched.
+        """
+        data = json.loads(read_text(str(candidates_file)))
+        entries = data.get("candidates", data) if isinstance(data, dict) else data
+        wanted = set(only_candidates)
+        points = [
+            {key: entry[key] for key in ("url", "param", "location", "method", "baseline_value") if key in entry}
+            for entry in (entries or [])
+            if isinstance(entry, dict) and str(entry.get("candidate_id", "")) in wanted
+        ]
+        steps_by_family = planner_probe_steps.build_injection_probe_steps(
+            profile=self.profile,
+            tags=set(),
+            injection_points=points,
+            completed=set(),
+            pending=set(),
+        )
+        plan: list[dict] = []
+        for family_steps in steps_by_family.values():
+            plan.extend(family_steps)
+        plan = self.scheduler.schedule(plan, profile=self.profile)
+        return deque(plan), []
 
     def _bootstrap_or_resume_plan(
         self,
@@ -1820,6 +1885,8 @@ class SAGECoreOrchestrator:
         burp_approved: bool = False,
         burp_mcp_url: str = _DEFAULT_BURP_MCP_URL,
         program_policy: ProgramPolicy | None = None,
+        candidates_file: str | None = None,
+        only_candidates: list[str] | None = None,
     ) -> dict:
         run_started = time.perf_counter()
         if stop_on_confirmed is None:
@@ -2008,11 +2075,17 @@ class SAGECoreOrchestrator:
             out_dir.mkdir(parents=True, exist_ok=True)
         snapshot_path = out_dir / "snapshot.json"
 
-        plan, run_logs = self._bootstrap_or_resume_plan(
-            target=target,
-            cfg=cfg,
-            snapshot_path=snapshot_path,
-        )
+        if candidates_file and only_candidates:
+            plan, run_logs = self._plan_from_selected_candidates(
+                candidates_file=candidates_file,
+                only_candidates=only_candidates,
+            )
+        else:
+            plan, run_logs = self._bootstrap_or_resume_plan(
+                target=target,
+                cfg=cfg,
+                snapshot_path=snapshot_path,
+            )
 
         state = ExecState(
             plan=plan,
