@@ -97,6 +97,41 @@ def test_http_request_self_correct_skips_static_assets_and_limits_followups():
     assert "http://example.com/graphql" in http_urls
 
 
+def test_http_request_self_correct_does_not_starve_js_bundles_behind_asset_path_noise():
+    # Regression: a live --passive-only crawl of an Angular SPA root (Juice Shop) discovered
+    # main.js/polyfills.js/chunk-*.js as <script src> endpoints but the crawl never actually
+    # fetched any of them - only a favicon under /assets/public/ - because (a) the old
+    # limit=1 only ever queued a single same-priority followup per page, and (b) ".js" and
+    # generic "/assets/"//static/" paths shared the same score, so alphabetical tie-break
+    # arbitrarily picked the favicon over the app's own bundle. main.js is the single highest-
+    # value passive discovery point for an SPA (core/js_routes.py extracts its whole API
+    # surface), so starving it out defeated the point of following script tags at all.
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}}
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/assets/public/favicon_js.ico"},
+        {"type": "endpoint", "value": "http://example.com/chunk-aaaa.js"},
+        {"type": "endpoint", "value": "http://example.com/chunk-bbbb.js"},
+        {"type": "endpoint", "value": "http://example.com/chunk-cccc.js"},
+        {"type": "endpoint", "value": "http://example.com/main.js"},
+    ]
+
+    next_steps = planner.self_correct(
+        step=step, result={"exit_code": 0}, observations=observations, profile="exploit",
+        completed_tools=set(), pending_tools=set(), scan_mode="balanced",
+        instruction="find issues", force=True,
+    )
+
+    http_urls = [
+        item["params"].get("url")
+        for item in next_steps
+        if item["tool"] == "http_request" and isinstance(item.get("params"), dict)
+    ]
+    assert "http://example.com/main.js" in http_urls
+    assert len([u for u in http_urls if str(u).endswith(".js")]) > 1
+
+
 def test_http_request_self_correct_schedules_browser_only_when_needed():
     planner = AdaptivePlannerSelfCorrection(llm=None)
     planner._llm_usable = False

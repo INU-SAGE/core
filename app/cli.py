@@ -611,9 +611,19 @@ def _add_run_args(parser: argparse.ArgumentParser, *, auth_examples: bool) -> No
             "stage 1 of staged verification: discover broadly (crawl/dir_brute/OpenAPI ingest) "
             "and auto-confirm only single-response findings (headers, flags, directory "
             "listings); every discovered-but-untested injection point is written to "
-            "candidates_untested.json (labeled Unknown/unranked, since this implies --offline "
-            "too - see below - so no LLM triage runs) instead of being actively probed. Pair "
-            "with --only-candidates in a later run to actively verify just the ones you pick."
+            "candidates_untested.json instead of being actively probed. Implies --offline "
+            "(so entries are labeled Unknown/unranked) unless --triage-with-llm is also given. "
+            "Pair with --only-candidates in a later run to actively verify just the ones you pick."
+        ),
+    )
+    parser.add_argument(
+        "--triage-with-llm",
+        action="store_true",
+        help=(
+            "with --passive-only, skip the --offline default so candidate_triage.py gets a real "
+            "LLM client for one batched annotation pass over candidates_untested.json. Safe "
+            "because --passive-only always blocks the planner's free-form step-suggestion call "
+            "outright (not just its output), independent of this flag."
         ),
     )
     parser.add_argument(
@@ -719,14 +729,13 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _load_local_env()
     args = _build_parser().parse_args(argv)
-    if bool(getattr(args, "passive_only", False)):
+    if bool(getattr(args, "passive_only", False)) and not bool(getattr(args, "triage_with_llm", False)):
         # --passive-only's entire point is a *guaranteed* cost ceiling: no active probes ran
-        # this stage. A denylist can catch every deterministic code path that builds one, but
-        # the LLM planner can freely invent its own test-payload-looking param values inside an
-        # otherwise-ordinary http_request suggestion - nothing can reliably tell an invented
-        # marker apart from a real observed value after the fact. So --passive-only forces
-        # --offline too: the guarantee has to come from removing the LLM's freeform step
-        # suggestions entirely, not from hoping it follows an instruction not to make one up.
+        # this stage. core/planner.py separately blocks the LLM planner's free-form step
+        # suggestion call outright under SAGE_PASSIVE_ONLY (not just its output), so forcing
+        # --offline here is no longer load-bearing for that guarantee - it's just the default
+        # for a plain --passive-only run. --triage-with-llm opts out of it specifically so
+        # candidate_triage.py's one batched annotation call can use a real LLM client.
         args.offline = True
     offline_snapshot = _snapshot_env(_offline_mode_env_keys()) if bool(getattr(args, "offline", False)) else None
     if _offline_mode_enabled(args):

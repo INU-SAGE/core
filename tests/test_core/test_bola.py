@@ -24,6 +24,19 @@ def test_jwt_integer_claims_ignores_non_jwt_tokens():
     assert _jwt_integer_claims("not.valid") == []
 
 
+def test_jwt_integer_claims_survives_maliciously_deep_nesting():
+    # The payload comes back from the target server we're scanning, not from us - a hostile
+    # or broken server returning a deeply nested claim must not crash the whole run with an
+    # uncaught RecursionError (this token is provisioned before any real scanning happens).
+    depth = 3000
+    body = ("{\"a\":" * depth) + "{\"id\": 5}" + ("}" * depth)
+    header = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(body.encode()).rstrip(b"=").decode()
+    token = f"{header}.{payload}.sig"
+
+    assert _jwt_integer_claims(token) == []
+
+
 def _make_backend(*, vulnerable: bool):
     """Fake app: registration assigns incrementing ids; GET /api/Users/{id} returns that user's
     object (vulnerable) or only the caller's own / 403 (secure)."""
