@@ -40,9 +40,8 @@ def test_run_parser_accepts_http_budget_and_early_stop_options():
 
 
 def test_passive_only_forces_offline_mode(monkeypatch):
-    # --passive-only's cost guarantee only holds if the LLM planner's free-form step
-    # suggestions are off entirely (a denylist can't catch a payload the LLM invents itself
-    # inside an otherwise-ordinary http_request step) - so it must imply --offline.
+    # By default, plain --passive-only still implies --offline (only --triage-with-llm opts
+    # out of this - see test_passive_only_with_triage_with_llm_does_not_force_offline below).
     monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
     monkeypatch.delenv("SAGE_PASSIVE_ONLY", raising=False)
     seen = {}
@@ -63,6 +62,30 @@ def test_passive_only_forces_offline_mode(monkeypatch):
     # both env vars are restored after main() returns, same as plain --offline already does
     assert cli.os.environ.get("SAGE_OFFLINE_MODE") is None
     assert cli.os.environ.get("SAGE_PASSIVE_ONLY") is None
+
+
+def test_passive_only_with_triage_with_llm_does_not_force_offline(monkeypatch):
+    # --triage-with-llm opts out of --passive-only's default --offline so
+    # candidate_triage.py's batched annotation pass can use a real LLM client. This is only
+    # safe because core/planner.py blocks the planner's free-form step-suggestion call
+    # outright under SAGE_PASSIVE_ONLY, regardless of offline mode.
+    monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
+    monkeypatch.delenv("SAGE_PASSIVE_ONLY", raising=False)
+    seen = {}
+
+    def _fake_main_impl(args):
+        seen["offline"] = args.offline
+        seen["SAGE_OFFLINE_MODE"] = cli.os.environ.get("SAGE_OFFLINE_MODE")
+        seen["SAGE_PASSIVE_ONLY"] = cli.os.environ.get("SAGE_PASSIVE_ONLY")
+        return 0
+
+    monkeypatch.setattr(cli, "_main_impl", _fake_main_impl)
+    rc = cli.main(["run", "http://example.com", "--passive-only", "--triage-with-llm"])
+
+    assert rc == 0
+    assert seen["offline"] is False
+    assert seen["SAGE_OFFLINE_MODE"] is None
+    assert seen["SAGE_PASSIVE_ONLY"] == "1"
 
 
 def test_run_parser_accepts_staged_verification_flags():

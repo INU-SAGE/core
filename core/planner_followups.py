@@ -19,6 +19,21 @@ from sage.core.deterministic import validation_requests_for_endpoint
 
 EndpointPriority = Callable[[str], tuple[int, int, str]]
 
+# Common REST collection names that co-occur with each other in typical web-app APIs
+# (e-commerce, account management). Purely a passive-discovery hint: GET only, no payload,
+# no LLM - lets a bounded crawl reach a sibling resource (a basket/orders endpoint next to a
+# discovered products/users one) it would otherwise only stumble into if a page happened to
+# trigger it.
+_SIBLING_RESOURCE_NAMES = (
+    "basket", "baskets", "cart", "carts", "orders", "order",
+    "feedback", "feedbacks", "reviews", "review", "addresses", "address", "users", "user",
+)
+# Single-word API roots that are infrastructure, not a resource collection - guessing
+# siblings off of these would just be noise.
+_NON_RESOURCE_API_ROOTS = frozenset({
+    "docs", "doc", "swagger", "openapi", "health", "status", "version", "ping", "metrics", "admin",
+})
+
 
 @dataclass
 class WebFollowupBuilder:
@@ -73,6 +88,37 @@ class WebFollowupBuilder:
             deduped.append(endpoint)
         for endpoint in deduped[:limit]:
             self.push_http(next_steps, endpoint, {"method": "GET", "url": endpoint})
+
+    def sibling_resource_followups(self, next_steps: list[dict], endpoints: list[str]) -> None:
+        """For a bare API-collection-root endpoint (``/api/{x}`` or ``/rest/{x}``, no further
+        path segment, no query), also GET a small bounded set of common sibling resource names
+        under the same prefix. Pure passive discovery - a plain GET with no injected payload -
+        so unlike active-payload followups this needs neither an LLM nor active-probe budget,
+        and stays on regardless of passive_only. This is how a fixed crawl reaches a sibling
+        resource (a basket/orders endpoint next to a discovered products/users one) it would
+        otherwise only stumble into if some page happened to trigger it.
+        """
+        seen_prefixes: set[str] = set()
+        for endpoint in endpoints:
+            if not endpoint or not self.same_origin(endpoint) or not self.quick_focus(endpoint):
+                continue
+            parsed = urlparse(endpoint)
+            if parsed.query:
+                continue
+            segments = [segment for segment in parsed.path.split("/") if segment]
+            if len(segments) != 2 or segments[0] not in ("api", "rest"):
+                continue
+            root = segments[1].lower()
+            if root in _NON_RESOURCE_API_ROOTS or "." in root:
+                continue
+            prefix = f"{parsed.scheme}://{parsed.netloc}/{segments[0]}"
+            if prefix in seen_prefixes:
+                continue
+            seen_prefixes.add(prefix)
+            for name in _SIBLING_RESOURCE_NAMES:
+                if name == root:
+                    continue
+                self.push_http(next_steps, endpoint, {"method": "GET", "url": f"{prefix}/{name}"})
 
     def endpoint_validation_followups(
         self,

@@ -39,15 +39,6 @@ from sage.registry.loader import load_tools_manifest
 from sage.registry.loader import load_scenarios_manifest
 from sage.targets import detect_target_spec
 
-# Every tool that sends extra requests specifically to test/exploit a candidate (as opposed to
-# passive discovery). SAGE_PASSIVE_ONLY must keep all of these off the plan queue regardless of
-# which of the several code paths below would otherwise have scheduled them - including the
-# LLM planner's own free-form tool suggestions, which no per-path gate can see in advance.
-_ACTIVE_PROBE_TOOLS = frozenset({
-    "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe",
-    "ssti_probe", "nosqli_probe", "xss_exfil_probe", "mass_assignment_probe",
-})
-
 
 def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) -> tuple:
     """Shared local-alias bundle used by both `_successful_web_followups` and `self_correct`."""
@@ -68,6 +59,7 @@ def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) 
         followups.extract_mcp_call_candidates,
         followups.push_form,
         followups.push_browser,
+        followups.sibling_resource_followups,
     )
 
 
@@ -594,7 +586,12 @@ class AdaptivePlannerSelfCorrection:
             score += 4
         if any(token in lowered for token in ("search", "query", "filter", "id=")):
             score += 3
-        if any(token in lowered for token in (".js", "/static/", "/assets/")):
+        if lowered.endswith(".js"):
+            # An SPA's entire API surface commonly lives only as string literals inside its own
+            # script bundle (see core/js_routes.py), never in server-rendered HTML links - so a
+            # bundle is worth more than being merely under a generic /static//assets/ path.
+            score += 5
+        elif any(token in lowered for token in ("/static/", "/assets/")):
             score += 2
         if lowered.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".css")):
             score -= 3
@@ -1130,6 +1127,7 @@ class AdaptivePlannerSelfCorrection:
             _extract_mcp_call_candidates,
             _push_form,
             _push_browser,
+            _sibling_resource_followups,
         ) = _bind_followup_helpers(followups, planner_steps)
         diff_probe_steps = deterministic["differential"]
         oob_probe_steps = deterministic["oob"]
@@ -1171,8 +1169,15 @@ class AdaptivePlannerSelfCorrection:
                     forms.append(parsed_form)
             _source_directed_webdav_followups(next_steps)
             _privileged_document_followups(next_steps)
-            _endpoint_followups(next_steps, endpoints, limit=1)
+            _sibling_resource_followups(next_steps, endpoints)
             _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
+            # Was a flat limit=1: on a page with several same-priority links (e.g. an SPA shell's
+            # several script tags), that starved every followup but the alphabetically-first one
+            # for the life of the crawl. Runs after validation followups (which claim budget for
+            # anything payload-worthy first, since those are strictly more valuable than a bare
+            # GET to the same URL) so raising this no longer steals their budget - it only spends
+            # whatever the shared per-call http budget has left.
+            _endpoint_followups(next_steps, endpoints, limit=http_budget_limit)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
             # JSON record schema becomes POST-body injection points (see core.api_schema).
             api_endpoints = [
@@ -1733,31 +1738,35 @@ class AdaptivePlannerSelfCorrection:
             _extract_mcp_call_candidates,
             _push_form,
             _push_browser,
+            _sibling_resource_followups,
         ) = _bind_followup_helpers(followups, planner_steps)
         _interesting_rank = followups.interesting_rank
 
         target_for_llm = str(step.get("target", "")) or web_target
         current_step_url = planner_text.step_url(step)
 
-        llm_suggested = self._llm_agent_next_steps(
-            target=target_for_llm,
-            step=step,
-            result=result,
-            observations=observations,
-            completed_tools=completed,
-            pending_tools=pending,
-            profile=profile,
-            scan_mode=scan_mode,
-            instruction=instruction,
-            force=force,
-            kg=kg,
-        )
         if passive_only:
-            # The LLM planner isn't told about every deterministic gate below it, and its
-            # own tool suggestions aren't filtered anywhere else - without this, an agentic
-            # suggestion of e.g. differential_probe/authz_probe would silently defeat
-            # --passive-only's entire cost guarantee.
-            llm_suggested = [s for s in llm_suggested if str(s.get("tool", "")) not in _ACTIVE_PROBE_TOOLS]
+            # Skip the call itself, not just its output: even filtered by tool name, the LLM
+            # can invent a payload-shaped marker inside an otherwise-ordinary http_request
+            # suggestion that no denylist catches (found live against Juice Shop). Blocking the
+            # call outright - rather than hoping post-filtering is airtight - is what lets
+            # --triage-with-llm hand candidate_triage.py a real LLM client without reopening
+            # this path.
+            llm_suggested: list[dict] = []
+        else:
+            llm_suggested = self._llm_agent_next_steps(
+                target=target_for_llm,
+                step=step,
+                result=result,
+                observations=observations,
+                completed_tools=completed,
+                pending_tools=pending,
+                profile=profile,
+                scan_mode=scan_mode,
+                instruction=instruction,
+                force=force,
+                kg=kg,
+            )
 
         # Every injectable input point — all query parameters AND all discovered form fields
         # (POST/JSON bodies), not just the first query param of one endpoint. This is the recall

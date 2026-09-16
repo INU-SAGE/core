@@ -365,6 +365,55 @@ def test_orchestrator_allows_scoped_remote_exploit(monkeypatch, tmp_path):
     assert result["target"] == "http://example.com"
 
 
+def test_web_scan_without_explicit_scope_is_restricted_to_target_host_not_left_open(monkeypatch, tmp_path):
+    # An empty scope_allowlist disables scope checking entirely downstream (see
+    # execution/counting_proxy.py's `not self.allowlist or ...` fail-open checks), so the one
+    # safety net in run() that auto-fills the target host when --scope is omitted must never
+    # regress into leaving the allowlist empty.
+    monkeypatch.setattr(
+        "sage.core.orchestrator.load_tools_manifest",
+        lambda: {
+            "tools": {"http_request": {"outputs": [], "policy": {}}},
+            "settings": {"safety": {"allowlist": [], "max_concurrency": 1}},
+        },
+    )
+    monkeypatch.setattr(
+        SAGECoreOrchestrator,
+        "_target_root_dir",
+        classmethod(lambda cls, project_root, target: tmp_path / "artifacts" / "target"),
+    )
+
+    class _StubPlanner:
+        _retry_count = {}
+
+        def bootstrap_plan(self, **kwargs):
+            return [{"tool": "http_request", "target": kwargs["target"], "params": {"url": kwargs["target"] + "/"}}]
+
+        def ingest_result(self, step, result):
+            return list(result.get("observations", []))
+
+        def self_correct(self, *args, **kwargs):
+            return []
+
+    captured = {}
+
+    class _StubRuntime:
+        def execute(self, step, manifest):
+            captured["scope_allowlist"] = step.get("scope_allowlist")
+            return {"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": "", "observations": []}
+
+    class _StubJudge:
+        def evaluate(self, **kwargs):
+            return {"verdict": "pass", "final_score": 75, "reason": "ok", "next_actions": []}
+
+    monkeypatch.setattr("sage.core.orchestrator.VerificationJudge", _StubJudge)
+
+    orchestrator = SAGECoreOrchestrator(planner=_StubPlanner(), runtime=_StubRuntime())
+    orchestrator.run(target="http://example.com")
+
+    assert captured["scope_allowlist"] == ["example.com"]
+
+
 def test_runlog_summary_includes_dual_planner_step_metadata():
     summary = SAGECoreOrchestrator._summarize_run_logs(
         [

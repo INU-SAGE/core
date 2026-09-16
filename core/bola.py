@@ -84,11 +84,6 @@ def _jwt_integer_claims(token: str) -> list[int]:
     parts = token.split(".")
     if len(parts) != 3:
         return []
-    try:
-        padded = parts[1] + "=" * (-len(parts[1]) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded))
-    except (ValueError, TypeError, UnicodeDecodeError):
-        return []
 
     values: list[int] = []
 
@@ -99,7 +94,14 @@ def _jwt_integer_claims(token: str) -> list[int]:
         elif isinstance(obj, int) and not isinstance(obj, bool):
             values.append(obj)
 
-    walk(payload)
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded))
+        walk(payload)
+    except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+        # The token's payload came from the target server we're scanning, not from us - a
+        # malformed or maliciously deep-nested claim structure must not crash the whole run.
+        return []
     return values
 
 

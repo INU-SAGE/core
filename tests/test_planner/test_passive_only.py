@@ -93,21 +93,24 @@ def test_passive_only_disables_mass_assignment_registration_probe(monkeypatch):
     assert not any(s.get("tool") == "mass_assignment_probe" for s in steps)
 
 
-def test_passive_only_filters_llm_suggested_active_probe_steps(monkeypatch):
-    # Real bug found live: the LLM planner can freely suggest any tool name as its own idea
-    # (e.g. "differential_probe" directly on the current target), and nothing downstream of
-    # _llm_agent_next_steps filtered that by passive_only - so an agentic suggestion silently
-    # defeated the entire --passive-only cost guarantee.
+def test_passive_only_skips_llm_free_form_suggestion_call_entirely(monkeypatch):
+    # Real bug found live: the LLM planner can invent a payload-shaped marker inside an
+    # otherwise-ordinary http_request suggestion (not just a recognizable active-probe tool
+    # name) that no after-the-fact denylist reliably catches. So under --passive-only, the
+    # call to _llm_agent_next_steps must never happen at all - not just have its output
+    # filtered - which is also what makes --triage-with-llm safe to add elsewhere.
     monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
     monkeypatch.setenv("SAGE_PASSIVE_ONLY", "1")
+    calls = []
 
     class _StubLLM:
         def generate_json(self, system_prompt, user_prompt):
+            calls.append(1)
             return {
                 "rationale": "try a differential probe",
                 "next_steps": [
                     {"tool": "differential_probe", "target": "http://example.com", "params": {"url": "http://example.com", "param": "q", "location": "query"}},
-                    {"tool": "http_request", "target": "http://example.com", "params": {"url": "http://example.com/other"}},
+                    {"tool": "http_request", "target": "http://example.com", "params": {"url": "http://example.com/other?SAGE_REFLECT_7f3a=1"}},
                 ],
             }
 
@@ -118,8 +121,9 @@ def test_passive_only_filters_llm_suggested_active_probe_steps(monkeypatch):
         completed_tools=set(), pending_tools=set(), scan_mode="balanced",
         instruction="find issues", force=True,
     )
+    assert calls == []
     assert not any(s.get("tool") == "differential_probe" for s in steps)
-    assert any(s.get("tool") == "http_request" for s in steps)
+    assert not any("SAGE_REFLECT_7f3a" in str(s) for s in steps)
 
 
 def test_passive_only_disables_endpoint_validation_followups(monkeypatch):
