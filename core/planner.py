@@ -68,6 +68,7 @@ def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) 
         followups.extract_mcp_call_candidates,
         followups.push_form,
         followups.push_browser,
+        followups.sibling_resource_followups,
     )
 
 
@@ -1130,6 +1131,7 @@ class AdaptivePlannerSelfCorrection:
             _extract_mcp_call_candidates,
             _push_form,
             _push_browser,
+            _sibling_resource_followups,
         ) = _bind_followup_helpers(followups, planner_steps)
         diff_probe_steps = deterministic["differential"]
         oob_probe_steps = deterministic["oob"]
@@ -1172,6 +1174,7 @@ class AdaptivePlannerSelfCorrection:
             _source_directed_webdav_followups(next_steps)
             _privileged_document_followups(next_steps)
             _endpoint_followups(next_steps, endpoints, limit=1)
+            _sibling_resource_followups(next_steps, endpoints)
             _endpoint_validation_followups(next_steps, endpoints, forms, limit=4 if scan_mode == "deep" or profile == "exploit" else 2)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
             # JSON record schema becomes POST-body injection points (see core.api_schema).
@@ -1733,6 +1736,7 @@ class AdaptivePlannerSelfCorrection:
             _extract_mcp_call_candidates,
             _push_form,
             _push_browser,
+            _sibling_resource_followups,
         ) = _bind_followup_helpers(followups, planner_steps)
         _interesting_rank = followups.interesting_rank
 

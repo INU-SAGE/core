@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import platform
+import shutil
 import ssl
 import sys
 import threading
@@ -444,6 +445,58 @@ def test_container_runner_can_use_image_entrypoint(monkeypatch):
 
     assert result["exit_code"] == 0
     assert captured["command"][-2:] == ["probe:latest", "http://example.com"]
+
+
+@pytest.mark.skipif(not shutil.which("docker"), reason="requires docker for container egress isolation")
+def test_container_runner_docker_internal_network_blocks_direct_bypass():
+    upstream, url = _server()
+    runner = ContainerRunner(request_budget=HTTPRequestBudget(max_requests=3))
+    # The marker distinguishes real isolation from an environment-level firewall that merely
+    # filters the HTTP response: a --internal Docker network has no default route at all, so a
+    # bypass attempt fails at the socket layer ("Network is unreachable"), not with an HTTP
+    # response. A non-isolated network (e.g. "bridge") would get a reachable-but-filtered reply
+    # here instead, which must NOT be confused with real isolation.
+    script = (
+        "import sys, urllib.request as u\n"
+        "print(u.urlopen(sys.argv[1], timeout=5).read().decode())\n"
+        "opener = u.build_opener(u.ProxyHandler({{}}))\n"
+        "try:\n"
+        "    opener.open('http://1.1.1.1', timeout=3)\n"
+        "    print('direct-open')\n"
+        "except OSError as e:\n"
+        "    print('direct-blocked:' + repr(e))\n"
+    )
+    tool = {
+        "runners": {
+            "container": {
+                "image": "python:3.12-slim",
+                "command": "python3",
+                "network_access": "http",
+                "args": ["-c", script, "{target}"],
+            }
+        }
+    }
+    try:
+        result = runner.run(
+            {
+                "tool": "metered",
+                "target": url,
+                "scope_allowlist": ["127.0.0.1"],
+                "params": {},
+                "timeout_sec": 30,
+            },
+            tool,
+        )
+        assert result["exit_code"] == 0, result.get("stderr")
+        assert "metered-ok" in result["stdout"]
+        assert "direct-open" not in result["stdout"]
+        # Not just "blocked" (a filtered-but-reachable reply would also print a "blocked"-shaped
+        # line) - the internal network must have no route at all.
+        assert "Network is unreachable" in result["stdout"]
+        assert result["network_egress_enforcement"] == "docker_internal_network"
+    finally:
+        upstream.shutdown()
+        upstream.server_close()
 
 
 def test_success_without_proxy_traffic_is_not_reported_as_exact(monkeypatch):
