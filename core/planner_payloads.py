@@ -252,7 +252,7 @@ def differential_probe_params_at(
             pair for pair in generate_boolean_pairs(base_value, limit=6) if pair.get("mode") == "paired"
         ][:5],
         "adaptive_sql": True,
-        "max_sql_variants": 6,
+        "max_sql_variants": 10,
         "marker": DIFF_MARKER,
     }
 

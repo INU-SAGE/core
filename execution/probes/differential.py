@@ -10,9 +10,10 @@ import requests
 
 from sage.core.diff_scorer import ResponseSnapshot, boolean_oracle, diff_signals, paired_boolean_oracle
 from sage.core.response_evidence import canonical_body
-from sage.core import sql_payloads
+from sage.core import adaptive_sql, sql_payloads
 from sage.core import waf_escalator
 from sage.execution.probes.base import ProbeContext, register
+from sage.execution.signal_packs import ctf_wargame
 
 
 @register("differential_probe")
@@ -45,6 +46,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     marker = str(marker) if marker else None
     url = str(materialized_baseline["url"]) if template_id else ctx.build_url(target, request_cfg)
     allowlist = ctx.scope_allowlist(step)
+    wargame_observations: list[dict[str, Any]] = []
+    wargame_enabled = "ctf_wargame" in set(step.get("signal_packs", []) or [])
 
     denial = ctx.scope_denial(url, allowlist)
     if denial is not None:
@@ -124,6 +127,13 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             )
         except (requests.Timeout, requests.RequestException) as exc:
             return None, {"error": str(exc)}, (time.perf_counter() - start) * 1000.0
+        if wargame_enabled:
+            # Persist only the goal signal; the actual flag remains redacted and never enters
+            # observations, reports, or logs.
+            wargame_observations.extend(
+                item for item in ctf_wargame.impact_hints(ctx.response_text(response))
+                if item.get("type") != "secret"
+            )
         return response, denial, (time.perf_counter() - start) * 1000.0
 
     base_resp, base_denial, base_ms = send(baseline_value)
@@ -163,6 +173,7 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
 
     findings: list[dict[str, Any]] = []
     blocked_payloads: list[str] = []
+    sql_filter_signals: list[str] = []
     adaptive_sql_text: list[str] = []
     stdout_lines = [f"baseline {param}={baseline_value!r} -> {baseline.status} ({base_ms:.0f}ms, {baseline.length}b)"]
     for payload in payloads:
@@ -182,6 +193,10 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
         )
         if not pair and waf_escalator.looks_blocked(test.status, test.body):
             blocked_payloads.append(payload)
+        if waf_escalator.looks_blocked(test.status, test.body) or 500 <= test.status < 600:
+            sql_filter_signals.append(
+                f"status={test.status}; blocked={waf_escalator.looks_blocked(test.status, test.body)}; dialect={sql_payloads.infer_dialect(test.body)}"
+            )
         stdout_lines.append(f"test {param}={payload!r} -> {test.status} ({ms:.0f}ms, {test.length}b) diff={[f['vuln_class'] for f in pair]}")
 
     # WAF-bypass escalation: if a payload was blocked and produced no finding, propose
@@ -242,17 +257,25 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     configured_variants = request_cfg.get("boolean_variants", [])
     configured_variants = configured_variants if isinstance(configured_variants, list) else []
     try:
-        max_sql_variants = max(1, min(int(request_cfg.get("max_sql_variants", 6) or 6), 8))
+        max_sql_variants = max(1, min(int(request_cfg.get("max_sql_variants", 10) or 10), 10))
     except (TypeError, ValueError):
-        max_sql_variants = 6
+        max_sql_variants = 10
     boolean_variants: list[dict[str, Any]] = []
     if request_cfg.get("adaptive_sql"):
+        generated_pairs = sql_payloads.generate_boolean_pairs(
+            baseline_value,
+            observed_text="\n".join(adaptive_sql_text),
+            limit=max_sql_variants,
+        )
         boolean_variants.extend(
-            sql_payloads.generate_boolean_pairs(
-                baseline_value,
-                observed_text="\n".join(adaptive_sql_text),
+            adaptive_sql.adaptive_boolean_pairs(
+                generated_pairs,
+                signals=sql_filter_signals,
+                llm=ctx.llm,
                 limit=max_sql_variants,
             )
+            if sql_filter_signals
+            else generated_pairs
         )
     boolean_variants.extend(item for item in configured_variants if isinstance(item, dict))
     deduped_variants: list[dict[str, Any]] = []
@@ -342,6 +365,12 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
                 break
 
     observations = ctx.diff_findings_to_observations(findings)
+    seen_wargame: set[tuple[str, str]] = set()
+    for item in wargame_observations:
+        key = (str(item.get("type", "")), str(item.get("value", "")))
+        if key not in seen_wargame:
+            seen_wargame.add(key)
+            observations.append(item)
     return {
         "observations": observations,
         "stdout": "\n".join(stdout_lines),

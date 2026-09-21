@@ -913,6 +913,42 @@ class HTTPRunner:
             for field in fields:
                 observations.append({"type": "parameter", "value": field, "confidence": 0.8})
 
+        # A successful replay proves the request shape even when OpenAPI omits a raw Request
+        # body (common in FastAPI and custom handlers). Preserve field names, never values, so
+        # the deterministic planner can validate the same JSON/form boundary next.
+        request_method = str(request_cfg.get("method", "GET") or "GET").upper()
+        if request_method != "GET":
+            for mapping_key, enctype in (
+                ("json", "application/json"),
+                ("data", "application/x-www-form-urlencoded"),
+            ):
+                mapping = self._normalize_mapping(request_cfg.get(mapping_key))
+                fields = [str(field) for field in mapping if str(field).strip()]
+                if not fields:
+                    continue
+                replayed_form = {
+                    "action": response_url,
+                    "method": request_method,
+                    "enctype": enctype,
+                    "fields": fields,
+                    "source_url": response_url,
+                }
+                known = self.known_forms.setdefault(response_url, [])
+                if replayed_form not in known:
+                    known.append(replayed_form)
+                observations.append(
+                    {
+                        "type": "form",
+                        "value": json.dumps(replayed_form, ensure_ascii=True),
+                        "confidence": 0.95,
+                        "source": "executed_request",
+                    }
+                )
+                observations.extend(
+                    {"type": "parameter", "value": field, "confidence": 0.95}
+                    for field in fields
+                )
+
         request_values: list[str] = []
         for mapping_key in ("params", "data", "json"):
             mapping = self._normalize_mapping(request_cfg.get(mapping_key))
