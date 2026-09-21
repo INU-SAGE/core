@@ -115,6 +115,7 @@ def build_injection_probe_steps(
                 f"differential validation probe on '{point['param']}' ({point['location']})"
             ),
             enabled=profile in {"normal", "exploit"},
+            generic_fallback_limit=1,
         ),
         "oob": build(
             "oob_probe",

@@ -356,6 +356,17 @@ class SAGECoreOrchestrator:
     def _is_multi_instance_tool(tool_name: str) -> bool:
         return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "mass_assignment_probe"}
 
+    def _dedupe_plan(self, steps: list[dict]) -> list[dict]:
+        seen: set[str] = set()
+        unique: list[dict] = []
+        for step in steps:
+            signature = self._step_signature(step)
+            if signature in seen:
+                continue
+            seen.add(signature)
+            unique.append(step)
+        return unique
+
     def _run_autonomous_auth(self, target: str, scope_allowlist: list[str], *, auto_auth: bool, auto_idor: bool) -> None:
         """Self-register/log in (and optionally two-identity IDOR) through the scoped, budgeted
         runner so provisioning requests are metered like the scan. Memory-only credentials."""
@@ -1688,7 +1699,7 @@ class SAGECoreOrchestrator:
                     }
                 )
             planned = imported_steps + planned
-        planned = self.scheduler.schedule(planned, profile=self.profile)
+        planned = self.scheduler.schedule(self._dedupe_plan(planned), profile=self.profile)
         return deque(planned), []
 
     def _finalize_run(
@@ -1797,6 +1808,9 @@ class SAGECoreOrchestrator:
                 or int(metrics.get("network_approximate_steps", 0) or 0)
                 or int(metrics.get("network_tls_interception_failures", 0) or 0)
             )
+        request_breakdown = getattr(getattr(self.runtime, "http", None), "request_breakdown", None)
+        if callable(request_breakdown):
+            metrics["request_count_by_operation"] = request_breakdown()
         try:
             metrics["artifact_bytes"] = sum(
                 path.stat().st_size for path in out_dir.rglob("*") if path.is_file()
@@ -1963,6 +1977,9 @@ class SAGECoreOrchestrator:
             max_retries=max_retries,
             retry_backoff_sec=retry_backoff_sec,
         )
+        reset_request_metrics = getattr(getattr(self.runtime, "http", None), "reset_request_metrics", None)
+        if callable(reset_request_metrics):
+            reset_request_metrics()
         if hasattr(self.runtime, "configure_network_budget"):
             self.runtime.configure_network_budget(http_budget)
         elif hasattr(self.runtime, "http") and hasattr(self.runtime.http, "request_budget"):

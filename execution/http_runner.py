@@ -67,10 +67,16 @@ class HTTPRunner:
     tls_verify: bool | str = True
     request_count: int = 0
     response_bytes: int = 0
+    requests_by_operation: dict[str, int] = field(default_factory=dict)
     _metrics_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _discovery_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _run_metrics: ContextVar[dict[str, int] | None] = field(
         default_factory=lambda: ContextVar("sage_http_run_metrics", default=None),
+        init=False,
+        repr=False,
+    )
+    _request_operation: ContextVar[str] = field(
+        default_factory=lambda: ContextVar("sage_http_request_operation", default="unattributed"),
         init=False,
         repr=False,
     )
@@ -121,21 +127,25 @@ class HTTPRunner:
                 known = response_url
         return known
 
-    def _record_request(self, *, charge_budget: bool = True) -> None:
+    def _record_request(self, *, method: str = "", url: str = "", charge_budget: bool = True) -> None:
         if charge_budget and self.request_budget is not None:
             self.request_budget.acquire(channel="builtin_http")
+        path = urlparse(str(url or "")).path or "/"
+        operation = str(self._request_operation.get() or "unattributed")
+        key = f"{operation}|{str(method or 'UNKNOWN').upper()}|{path}"
         with self._metrics_lock:
             self.request_count += 1
+            self.requests_by_operation[key] = self.requests_by_operation.get(key, 0) + 1
             run_metrics = self._run_metrics.get()
             if run_metrics is not None:
                 run_metrics["requests"] += 1
 
-    def _open_request_lease(self) -> HTTPRequestLease | None:
+    def _open_request_lease(self, *, method: str = "", url: str = "") -> HTTPRequestLease | None:
         if self.request_budget is None:
-            self._record_request(charge_budget=False)
+            self._record_request(method=method, url=url, charge_budget=False)
             return None
         lease = self.request_budget.open_request(channel="builtin_http")
-        self._record_request(charge_budget=False)
+        self._record_request(method=method, url=url, charge_budget=False)
         return lease
 
     @staticmethod
@@ -159,7 +169,7 @@ class HTTPRunner:
         max_retries = self.request_budget.max_retries if self.request_budget is not None else 0
         attempt = 0
         while True:
-            lease = self._open_request_lease()
+            lease = self._open_request_lease(method=method, url=url)
             try:
                 request_method = getattr(session, "request", None)
                 kwargs = {
@@ -264,6 +274,16 @@ class HTTPRunner:
     def metrics_snapshot(self) -> tuple[int, int]:
         with self._metrics_lock:
             return self.request_count, self.response_bytes
+
+    def request_breakdown(self) -> dict[str, int]:
+        with self._metrics_lock:
+            return dict(sorted(self.requests_by_operation.items()))
+
+    def reset_request_metrics(self) -> None:
+        with self._metrics_lock:
+            self.request_count = 0
+            self.response_bytes = 0
+            self.requests_by_operation.clear()
 
     @staticmethod
     def _session_key(target: str) -> str:
@@ -1068,7 +1088,7 @@ class HTTPRunner:
         def _worker() -> None:
             lease: HTTPRequestLease | None = None
             try:
-                lease = self._open_request_lease()
+                lease = self._open_request_lease(method="GET", url=target)
                 response = requests.get(
                     target,
                     headers={"Accept": "text/event-stream"},
@@ -1210,7 +1230,7 @@ class HTTPRunner:
                     denial = self._scope_denial(post_url, allowlist)
                     if denial is not None:
                         return denial
-                    lease = self._open_request_lease()
+                    lease = self._open_request_lease(method="POST", url=post_url)
                     try:
                         rpc_response = requests.post(
                             post_url,
@@ -1368,6 +1388,7 @@ class HTTPRunner:
     def run(self, step: dict, tool: dict) -> dict:
         run_metrics = self._run_metrics.get()
         token = None
+        operation_token = self._request_operation.set(str(step.get("tool", "") or "unattributed"))
         if run_metrics is None:
             run_metrics = {"requests": 0, "response_bytes": 0}
             token = self._run_metrics.set(run_metrics)
@@ -1387,6 +1408,7 @@ class HTTPRunner:
                     "budget_exhausted": True,
                 }
         finally:
+            self._request_operation.reset(operation_token)
             if token is not None:
                 self._run_metrics.reset(token)
         with self._metrics_lock:

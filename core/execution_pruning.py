@@ -119,11 +119,26 @@ class ConfirmationPruner:
         add_metric: Callable[[str, int], None],
         budget_exhausted: bool = False,
     ) -> int:
+        return self.prune_where(
+            lambda step: self.should_prune(step, budget_exhausted=budget_exhausted),
+            queued_at=queued_at,
+            add_metric=add_metric,
+        )
+
+    def prune_where(
+        self,
+        predicate: Callable[[dict], bool],
+        *,
+        queued_at: dict[int, float],
+        add_metric: Callable[[str, int], None],
+        metric_name: str = "steps_pruned",
+    ) -> int:
+        """Remove queued steps matching a run-time fact and repair pending indexes."""
         kept = deque()
         pruned: list[dict] = []
         while self.state.plan:
             candidate = self.state.plan.popleft()
-            if self.should_prune(candidate, budget_exhausted=budget_exhausted):
+            if predicate(candidate):
                 pruned.append(candidate)
             else:
                 kept.append(candidate)
@@ -137,5 +152,5 @@ class ConfirmationPruner:
             ):
                 self.state.pending_tools.discard(tool_name)
         if pruned:
-            add_metric("steps_pruned", len(pruned))
+            add_metric(metric_name, len(pruned))
         return len(pruned)

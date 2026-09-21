@@ -10,6 +10,7 @@ instruction tags. Pure functions with no planner state, extracted from
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
@@ -17,6 +18,15 @@ from sage.core.sql_payloads import generate_boolean_pairs
 
 
 _FOCUSED_VULN_TAGS = {"sqli", "xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig", "idor"}
+_SQLISH_PARAM_TOKENS = {
+    "id", "q", "query", "search", "filter", "where", "sort", "order",
+    "type", "category", "cat", "name", "title", "keyword", "email", "user", "account",
+    "password", "pass", "pw",
+}
+
+
+def _param_tokens(param: str) -> set[str]:
+    return {token for token in re.split(r"[^a-z0-9]+", str(param or "").lower()) if token}
 
 
 def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
@@ -40,7 +50,7 @@ def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
         return bool(focused & tool_tags)
 
     if tool == "differential_probe":
-        return True
+        return bool(_param_tokens(lowered) & _SQLISH_PARAM_TOKENS)
     if tool == "oob_probe":
         return any(token in lowered for token in ("url", "uri", "host", "domain", "ip", "callback", "webhook", "xml", "file", "cmd", "command", "ping"))
     if tool == "misconfig_probe":
@@ -80,6 +90,8 @@ def probe_priority(tool: str, point: dict[str, Any], tags: set[str]) -> int:
         return 100 if focused else 60
     if focused:
         return 0
+    if tool == "differential_probe" and _looks_like_text_input(baseline):
+        return 1
     if tool == "oob_probe" and _looks_like_absolute_url(baseline):
         return 55
     if tool == "misconfig_probe" and (
@@ -243,16 +255,13 @@ def differential_probe_params_at(
         "baseline_value": base_value,
         "payloads": [
             f"{base_value}'",
-            f"{base_value} OR '1'='1",
-            "../../../../../../../../etc/passwd",
-            DIFF_MARKER,
         ],
         "boolean": {"true": f"{base_value} AND 1=1", "false": f"{base_value} AND 1=2"},
         "boolean_variants": [
             pair for pair in generate_boolean_pairs(base_value, limit=6) if pair.get("mode") == "paired"
         ][:5],
         "adaptive_sql": True,
-        "max_sql_variants": 10,
+        "max_sql_variants": 6,
         "marker": DIFF_MARKER,
     }
 

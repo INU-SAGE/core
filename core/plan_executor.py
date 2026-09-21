@@ -35,6 +35,27 @@ _HIGH_VALUE_TOOLS = frozenset({
 })
 
 
+def _openapi_surface_found(observations: list[dict]) -> bool:
+    return any(
+        str(item.get("source", "")).lower() == "openapi"
+        and str(item.get("type", "")) in {"endpoint", "form"}
+        for item in observations
+    )
+
+
+def _redundant_after_openapi(step: dict) -> bool:
+    tool = str(step.get("tool", ""))
+    if tool == "dir_brute":
+        return True
+    if tool != "http_request":
+        return False
+    params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+    if str(params.get("method", "GET")).upper() != "GET":
+        return False
+    location = str(params.get("url", "") or params.get("path", "")).lower()
+    return any(token in location for token in ("openapi", "swagger", "api-docs"))
+
+
 @dataclass
 class ExecState:
     """Mutable execution state shared across plan-draining waves within a single run.
@@ -344,6 +365,13 @@ class PlanExecutor:
                         state.completed_step_signatures.add(signature)
 
                     remember_confirmations(step, observations)
+                    if _openapi_surface_found(observations):
+                        pruner.prune_where(
+                            _redundant_after_openapi,
+                            queued_at=queued_at,
+                            add_metric=add_metric,
+                            metric_name="discovery_steps_pruned",
+                        )
                     budget_exhausted = bool(result.get("budget_exhausted", False))
                     prune_pending(budget_exhausted=budget_exhausted)
 

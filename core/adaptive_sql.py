@@ -67,6 +67,12 @@ def adaptive_boolean_pairs(
 ) -> list[dict[str, Any]]:
     """Try up to two model proposals, then interleave ordinary and deterministic pairs."""
     source = [pair for pair in pairs if isinstance(pair, dict)]
+    if any("dialect=unknown" in signal for signal in signals):
+        source.sort(
+            key=lambda pair: 0
+            if pair.get("lineage", {}).get("context") == "single_quote_or_comment"
+            else 1
+        )
     proposed = _llm_pairs(source, signals, llm, min(limit, 2)) if llm is not None else []
     llm_pairs: list[dict[str, Any]] = []
     for item in proposed:
@@ -94,6 +100,7 @@ def adaptive_boolean_pairs(
     expanded: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     ordered: list[dict[str, Any]] = list(llm_pairs)
+    evasion_first = any("dialect=unknown" in signal for signal in signals)
     for index, pair in enumerate(source):
         true_value, false_value = _mixed_case(str(pair.get("true", ""))), _mixed_case(str(pair.get("false", "")))
         fallback = {
@@ -107,7 +114,7 @@ def adaptive_boolean_pairs(
                 "non_extractive": True,
             },
         }
-        ordered.extend((pair, fallback))
+        ordered.extend((fallback, pair) if evasion_first else (pair, fallback))
     for candidate in ordered:
         key = (str(candidate.get("true", "")), str(candidate.get("false", "")))
         if key in seen or not is_safe_boolean_pair(*key):
