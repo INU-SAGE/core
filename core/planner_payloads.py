@@ -74,6 +74,14 @@ def _looks_like_text_input(value: str) -> bool:
     return not text.isdecimal()
 
 
+def is_probe_marker(value: str) -> bool:
+    lowered = str(value or "").lower()
+    return bool(re.search(r"\bsage(?:[_-][a-z0-9]+)*[_-]marker\b", lowered)) or any(
+        marker in lowered
+        for marker in ("<sage-browser>", "sage_reflect", "sage_diff", "sage_marker", "{{payload}}")
+    )
+
+
 def probe_priority(tool: str, point: dict[str, Any], tags: set[str]) -> int:
     """Rank an injection point for a probe family without causing broad fan-out.
 
@@ -86,6 +94,8 @@ def probe_priority(tool: str, point: dict[str, Any], tags: set[str]) -> int:
     baseline = str(point.get("baseline_value", "") or "")
     focused = tags & _FOCUSED_VULN_TAGS
 
+    if is_probe_marker(baseline):
+        return 0
     if probe_compatible(tool, param, tags):
         return 100 if focused else 60
     if focused:

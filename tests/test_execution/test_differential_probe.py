@@ -205,6 +205,43 @@ def test_imported_json_request_is_mutated_in_memory_without_persisting_credentia
     assert "private" not in str(step)
 
 
+def test_imported_empty_field_uses_configured_nonempty_baseline():
+    runner = HTTPRunner()
+    seen = []
+
+    class _Session:
+        def request(self, **kwargs):
+            seen.append(kwargs)
+            return _Resp(200, "[]")
+
+    runner.sessions["http://example.com"] = _Session()
+    runner.configure_request_template(
+        {
+            "template_id": "empty-filter",
+            "method": "POST",
+            "url": "http://example.com/jobs",
+            "headers": {"Content-Type": "application/json"},
+            "body_kind": "json",
+            "body": {"job_type": ""},
+        }
+    )
+    runner.run(
+        {
+            "tool": "differential_probe",
+            "target": "http://example.com/jobs",
+            "params": {
+                "template_id": "empty-filter",
+                "param": "job_type",
+                "location": "json",
+                "baseline_value": "sage",
+            },
+        },
+        _tool(),
+    )
+
+    assert seen[0]["json"]["job_type"] == "sage"
+
+
 def test_adaptive_sql_grammar_records_successful_payload_lineage():
     true_body = "record\n" * 500
 

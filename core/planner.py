@@ -77,6 +77,7 @@ class AdaptivePlannerSelfCorrection:
     _secondary_llm_usable: bool | None = None
     _primary_llm_client: LLMClient | None = field(default=None, init=False, repr=False)
     _secondary_llm_client: LLMClient | None = field(default=None, init=False, repr=False)
+    _agent_replans: int = field(default=0, init=False, repr=False)
 
     _fallback_tools: dict[str, list[str]] = field(
         default_factory=lambda: {
@@ -342,6 +343,39 @@ class AdaptivePlannerSelfCorrection:
         if self._llm_usable is False:
             return []
 
+        step_tool = str(step.get("tool", ""))
+        observation_types = {str(item.get("type", "")) for item in observations}
+        form_has_fields = any(
+            bool((planner_text.safe_json_structure(item.get("value", "")) or {}).get("fields"))
+            for item in observations
+            if str(item.get("type", "")) == "form"
+            and isinstance(planner_text.safe_json_structure(item.get("value", "")), dict)
+        )
+        actionable_vuln = any(
+            str(item.get("value", "")).startswith(
+                ("flag_like_", "sql_", "server_error_", "secret_", "unauthenticated_")
+            )
+            for item in observations
+            if str(item.get("type", "")) == "vuln"
+        )
+        actionable_capability = any(
+            str(item.get("value", "")) in {
+                "challenge_goal_reached", "sql_input_reaches_parser", "valid_credentials_found"
+            }
+            for item in observations
+            if str(item.get("type", "")) == "capability"
+        )
+        high_signal = bool(
+            observation_types
+            & {
+                "auth_signal", "auth_surface",
+                "diff_finding", "exposure", "parameter", "reflection", "secret",
+            }
+        ) or form_has_fields or actionable_vuln or actionable_capability
+        if step_tool != "bootstrap" and scan_mode == "quick":
+            if self._agent_replans >= 2 or not high_signal:
+                return []
+
         tools_manifest = load_tools_manifest()
         if not self.burp_enabled:
             tools_manifest = {
@@ -453,10 +487,12 @@ class AdaptivePlannerSelfCorrection:
 
         if not self._acquire_llm_call("planner_primary"):
             return []
+        if step_tool != "bootstrap":
+            self._agent_replans += 1
         try:
             llm_result = client.generate_json(system_prompt=system_prompt, user_prompt=dumps_safe_json(user_prompt))
             self._llm_usable = True
-            return self._review_llm_result(
+            planned = self._review_llm_result(
                 target=target,
                 current_step=step,
                 observations=observations,
@@ -470,6 +506,17 @@ class AdaptivePlannerSelfCorrection:
                 tools_manifest=tools_manifest,
                 available_evidence_ids=available_evidence_ids,
             )
+            tags = planner_text.instruction_tags(instruction)
+            browser_grounded = bool(
+                tags & {"browser", "xss"}
+                or observation_types & {"auth_signal", "auth_surface", "dom_sink", "reflection"}
+            )
+            if scan_mode == "quick" and not browser_grounded:
+                planned = [
+                    item for item in planned
+                    if str(item.get("tool", "")) not in {"browser_visit", "dom_xss_probe"}
+                ]
+            return planned
         except LLMClientError:
             self._llm_usable = False
             return []
@@ -608,8 +655,27 @@ class AdaptivePlannerSelfCorrection:
         if scan_mode == "deep":
             return True
         obs_types = {str(item.get("type", "")) for item in observations}
-        if "form" in obs_types or "auth_surface" in obs_types:
+        if "auth_surface" in obs_types:
             return True
+        for item in observations:
+            if str(item.get("type", "")) != "form":
+                continue
+            form = planner_text.safe_json_structure(item.get("value", ""))
+            fields = form.get("fields", []) if isinstance(form, dict) else []
+            if any(
+                token in str(field).lower()
+                for field in fields
+                for token in ("user", "email", "login", "pass", "otp", "mfa")
+            ):
+                return True
+        if "form" in obs_types:
+            endpoint_paths = {
+                urlparse(str(item.get("value", ""))).path or "/"
+                for item in observations
+                if str(item.get("type", "")) == "endpoint"
+            }
+            if any(path not in {"", "/"} for path in endpoint_paths):
+                return True
         endpoints = [str(item.get("value", "")).lower() for item in observations if str(item.get("type", "")) == "endpoint"]
         if any(value.endswith(".js") or "/login" in value or "/signin" in value for value in endpoints):
             return True
@@ -880,20 +946,21 @@ class AdaptivePlannerSelfCorrection:
             if "sqli" in tags and scan_mode in {"balanced", "deep"}:
                 plan.append({"tool": "sqlmap", "target": web_target, "params": {}, "time_based": True})
 
-            # Agentic bootstrap: ask model for additional context-aware first moves.
-            llm_seed = self._llm_agent_next_steps(
-                target=target,
-                step={"tool": "bootstrap", "target": target},
-                result={"exit_code": 0},
-                observations=[],
-                completed_tools=set(),
-                pending_tools={str(item.get("tool")) for item in plan if item.get("tool")},
-                profile=profile,
-                scan_mode=scan_mode,
-                instruction=instruction,
-                force=force,
-                kg=kg,
-            )
+            # Quick mode gives the model the first concrete form/parameter evidence instead of
+            # asking it to guess from an empty bootstrap context.
+            llm_seed = [] if scan_mode == "quick" else self._llm_agent_next_steps(
+                    target=target,
+                    step={"tool": "bootstrap", "target": target},
+                    result={"exit_code": 0},
+                    observations=[],
+                    completed_tools=set(),
+                    pending_tools={str(item.get("tool")) for item in plan if item.get("tool")},
+                    profile=profile,
+                    scan_mode=scan_mode,
+                    instruction=instruction,
+                    force=force,
+                    kg=kg,
+                )
             plan.extend(llm_seed)
             return plan
 
@@ -1221,7 +1288,14 @@ class AdaptivePlannerSelfCorrection:
                 or "auth_surface" in obs_types
                 or any("graphql" in endpoint.lower() for endpoint in endpoints[:2])
             ):
-                _push_browser(next_steps, current_step_url or web_target, {"url": current_step_url or web_target})
+                _push_browser(
+                    next_steps,
+                    current_step_url or web_target,
+                    {
+                        "url": current_step_url or web_target,
+                        "capture_safe_forms": "form" in obs_types,
+                    },
+                )
             if "parameter" in obs_types and "xss" in tags:
                 _push(next_steps, "dalfox", web_target)
             if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
@@ -1549,19 +1623,19 @@ class AdaptivePlannerSelfCorrection:
                     path = list(point.get("path", []) or [name])
                     if not name or location not in {"query", "data", "json", "path"}:
                         continue
-                    diff_step = planner_steps.render_step(
-                        "differential_probe",
-                        web_target,
+                    diff_params = planner_payloads.differential_probe_params_at(
+                        "", name, location, "sage", method
+                    )
+                    diff_params.pop("url", None)
+                    diff_params.update(
                         {
                             "template_id": template_id,
-                            "method": method,
-                            "param": name,
                             "param_path": path,
-                            "location": location,
-                            "payloads": [],
-                            "adaptive_sql": True,
-                            "marker": planner_payloads.DIFF_MARKER,
-                        },
+                            "waf_escalate": True,
+                        }
+                    )
+                    diff_step = planner_steps.render_step(
+                        "differential_probe", web_target, diff_params
                     )
                     diff_step["planner_source"] = "browser_traffic"
                     diff_step["planner_rationale"] = (
@@ -1772,6 +1846,11 @@ class AdaptivePlannerSelfCorrection:
         # Every injectable input point — all query parameters AND all discovered form fields
         # (POST/JSON bodies), not just the first query param of one endpoint. This is the recall
         # multiplier: the deterministic probers below target each of these points.
+        openapi_surface = any(
+            str(item.get("source", "")).lower() == "openapi"
+            and str(item.get("type", "")) in {"endpoint", "form"}
+            for item in observations
+        )
         discovered_points = [
             point
             for point in planner_payloads.injection_points(
@@ -1779,7 +1858,7 @@ class AdaptivePlannerSelfCorrection:
                 observations,
                 max_points=50,
             )
-            if _same_origin(point["url"]) and _quick_focus(point["url"])
+            if _same_origin(point["url"]) and (openapi_surface or _quick_focus(point["url"]))
         ] if exit_code == 0 else []
         if passive_only:
             # Don't build active-probe steps for these — but don't lose them either. A later
@@ -1870,9 +1949,20 @@ class AdaptivePlannerSelfCorrection:
             if value.startswith(("sink:dom_xss:", "sink:template_unescaped:"))
         ]
         focused_vuln_intent = tags & {"sqli", "xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig", "idor"}
+        form_values = [
+            item.get("value", "")
+            for item in observations
+            if str(item.get("type", "")) == "form"
+        ] + kg_values_by_type.get("form", [])
+        discovered_forms = xss_chain.parse_forms(form_values)
+        browser_forms = [
+            form for form in discovered_forms
+            if "json" not in str(form.get("enctype", "")).lower()
+            and planner_payloads.browser_actions_for_form(form)
+        ]
         browser_xss_signal = (not focused_vuln_intent or "xss" in focused_vuln_intent) and (
             explicit_browser_xss
-            or "form" in obs_types
+            or bool(browser_forms)
             or dom_sink_observed
             or bool(sast_xss_hints)
             or differential_reflection
@@ -1902,13 +1992,7 @@ class AdaptivePlannerSelfCorrection:
                 if query_params:
                     candidates.append((endpoint, query_params[0][0], []))
 
-            form_values = [
-                item.get("value", "")
-                for item in observations
-                if str(item.get("type", "")) == "form"
-            ] + kg_values_by_type.get("form", [])
-            discovered_forms = xss_chain.parse_forms(form_values)
-            for form in discovered_forms[:6]:
+            for form in browser_forms[:6]:
                 actions = planner_payloads.browser_actions_for_form(form)
                 source_url = str(form.get("source_url", "") or web_target)
                 if actions and _same_origin(source_url) and _quick_focus(source_url):

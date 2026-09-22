@@ -414,8 +414,8 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
     ]
     if misconfig:
         add(
-            "SecurityMisconfiguration", CONFIRMED, "low", 0.6,
-            "The response is missing recommended security headers or sets cookies without HttpOnly/Secure/SameSite.",
+            "SecurityMisconfiguration", LIKELY, "low", 0.6,
+            "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
             sorted(misconfig),
             idx.evidence_ids(*[("vuln", v) for v in misconfig]),
         )
@@ -424,6 +424,27 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
         findings + _collect_diff_findings(evidence) + _collect_oob_findings(evidence) + _collect_sast_findings(evidence),
         evidence.to_list(),
     )
+    roots = [item for item in findings if item.get("vuln_class") != "FlagCapture"]
+    for finding in findings:
+        if finding.get("vuln_class") != "FlagCapture":
+            finding.setdefault("finding_kind", "root_cause")
+            continue
+        evidence_ids = set(finding.get("evidence_ids", []) or [])
+        candidates = [
+            item for item in roots
+            if evidence_ids & set(item.get("evidence_ids", []) or [])
+        ]
+        root = max(
+            candidates,
+            key=lambda item: (
+                _STATUS_RANK.get(str(item.get("status", "")), 0),
+                float(item.get("confidence", 0.0)),
+            ),
+            default=None,
+        )
+        finding["finding_kind"] = "impact_evidence"
+        if root is not None:
+            finding["root_cause_class"] = root.get("vuln_class")
     findings.sort(key=lambda f: (_STATUS_RANK.get(f["status"], 0), f["confidence"]), reverse=True)
     return findings
 
@@ -432,6 +453,8 @@ def summarize(findings: list[dict[str, Any]]) -> dict[str, int]:
     """Count findings by status tier."""
     summary = {CONFIRMED: 0, LIKELY: 0, SUSPECTED: 0}
     for finding in findings:
+        if finding.get("finding_kind") == "impact_evidence":
+            continue
         status = finding.get("status", "")
         if status in summary:
             summary[status] += 1

@@ -35,6 +35,17 @@ _HIGH_VALUE_TOOLS = frozenset({
 })
 
 
+def _step_priority(step: dict) -> int:
+    tool = str(step.get("tool", ""))
+    if tool == "differential_probe":
+        return 0
+    if tool in _HIGH_VALUE_TOOLS or tool == "browser_visit":
+        return 1
+    if tool in {"dir_brute", "ffuf", "dirsearch", "katana"}:
+        return 3
+    return 2
+
+
 def _openapi_surface_found(observations: list[dict]) -> bool:
     return any(
         str(item.get("source", "")).lower() == "openapi"
@@ -73,6 +84,7 @@ class ExecState:
     pending_step_signatures: set[str] = field(default_factory=set)
     confirmed_families: set[str] = field(default_factory=set)
     confirmed_probe_keys: set[tuple[str, str, str]] = field(default_factory=set)
+    goal_reached: bool = False
     metrics: dict[str, float | int] = field(default_factory=dict)
 
 
@@ -152,6 +164,7 @@ class PlanExecutor:
             stop_on_confirmed=bool(cfg.stop_on_confirmed),
             targeted_families=targeted_families,
             step_signature=self._step_signature,
+            competitive_pruning=str(cfg.scan_mode).lower() == "quick",
         )
         remember_confirmations = pruner.remember_confirmations
         should_prune = pruner.should_prune
@@ -376,7 +389,7 @@ class PlanExecutor:
                     prune_pending(budget_exhausted=budget_exhausted)
 
                     planner_started = time.perf_counter()
-                    next_steps = [] if budget_exhausted else self.planner.self_correct(
+                    next_steps = [] if budget_exhausted or state.goal_reached else self.planner.self_correct(
                             step,
                             result,
                             observations=observations,
@@ -441,13 +454,11 @@ class PlanExecutor:
                         next_step.setdefault("planner_source", "heuristic")
                         next_step.setdefault("planner_rationale", f"follow-up after {tool_name} exit={result.get('exit_code')}")
                         log.info("self_correct_append", extra={"step": next_step})
-                        if next_tool in _HIGH_VALUE_TOOLS:
-                            state.plan.appendleft(next_step)  # confirm findings before budget runs out
-                        else:
-                            state.plan.append(next_step)
+                        state.plan.append(next_step)
                         queued_at[id(next_step)] = time.perf_counter()
                         state.pending_tools.add(next_tool)
                         state.pending_step_signatures.add(next_signature)
+                    state.plan = deque(sorted(state.plan, key=_step_priority))
                     completed_since_checkpoint += 1
 
                 # Process every completed result before refilling slots so a confirmation or

@@ -38,6 +38,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             materialized_baseline = ctx.materialize_request_template(template_id)
         except (KeyError, TypeError, ValueError):
             return {"observations": [], "stdout": "", "stderr": "invalid imported request probe point", "exit_code": 2, "runner": "builtin"}
+        if baseline_value in {None, ""}:
+            baseline_value = str(request_cfg.get("baseline_value", "sage"))
         method = str(materialized_baseline["method"])
     else:
         baseline_value = str(request_cfg.get("baseline_value", "1"))

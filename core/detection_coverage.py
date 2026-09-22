@@ -18,8 +18,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 CONFIRMED = "confirmed"
+LIKELY = "likely"
 SUSPECTED = "suspected"
-_TIERS = {CONFIRMED, SUSPECTED}
+_TIERS = {CONFIRMED, LIKELY, SUSPECTED}
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,7 @@ DETECTION_COVERAGE: dict[str, Coverage] = {
     "SensitiveObjectExposure": Coverage("confirmation exposed-object detector", CONFIRMED),
     "ValidCredentials": Coverage("confirmation authenticated-response detector", CONFIRMED),
     "DebugInfoDisclosure": Coverage("confirmation debug-artifact detector", CONFIRMED),
-    "SecurityMisconfiguration": Coverage("confirmation misconfiguration detector", CONFIRMED),
+    "SecurityMisconfiguration": Coverage("confirmation misconfiguration detector", LIKELY),
 
     # --- Suspected only: SAST/heuristic reachability, no dynamic confirmation ---
     "CodeInjectionSink": Coverage(
@@ -106,5 +107,3 @@ def coverage_gaps() -> list[str]:
         for c in suspected_only_classes()
         if _SEVERITY_BY_CLASS.get(c) in {"high", "critical"}
     )
-
-

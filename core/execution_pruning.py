@@ -36,6 +36,8 @@ _FAMILY_BY_TOOL = {
     "authz_probe": "idor",
 }
 
+_COMPETING_INJECTION_FAMILIES = {"sqli", "ssti", "nosqli"}
+
 
 @dataclass
 class ConfirmationPruner:
@@ -43,6 +45,7 @@ class ConfirmationPruner:
     stop_on_confirmed: bool
     targeted_families: set[str]
     step_signature: Callable[[dict], str]
+    competitive_pruning: bool = False
 
     def step_family(self, step: dict) -> str:
         tool_name = str(step.get("tool", "") or "")
@@ -73,6 +76,12 @@ class ConfirmationPruner:
 
     def remember_confirmations(self, step: dict, observations: list[dict]) -> int:
         added = 0
+        if any(
+            (str(item.get("type", "")) == "capability" and str(item.get("value", "")) == "challenge_goal_reached")
+            or (str(item.get("type", "")) == "vuln" and str(item.get("value", "")) == "flag_like_secret_disclosed")
+            for item in observations
+        ):
+            self.state.goal_reached = True
         for item in observations:
             if (
                 str(item.get("type", "")) != "diff_finding"
@@ -91,11 +100,12 @@ class ConfirmationPruner:
         return added
 
     def should_prune(self, step: dict, *, budget_exhausted: bool = False) -> bool:
+        goal_satisfied = bool(self.stop_on_confirmed and self.state.goal_reached)
         target_satisfied = bool(
             self.stop_on_confirmed
             and self.targeted_families & self.state.confirmed_families
         )
-        if budget_exhausted or target_satisfied:
+        if budget_exhausted or goal_satisfied or target_satisfied:
             target = str(step.get("target", "") or "")
             params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
             return target.startswith(("http://", "https://")) or str(
@@ -104,6 +114,16 @@ class ConfirmationPruner:
         family = self.step_family(step)
         if not family:
             return False
+        if self.competitive_pruning and family in _COMPETING_INJECTION_FAMILIES:
+            _, surface, param = self.probe_key(step, family)
+            if any(
+                confirmed_family in _COMPETING_INJECTION_FAMILIES
+                and confirmed_family != family
+                and confirmed_surface == surface
+                and confirmed_param == param
+                for confirmed_family, confirmed_surface, confirmed_param in self.state.confirmed_probe_keys
+            ):
+                return True
         if self.probe_key(step, family) in self.state.confirmed_probe_keys:
             return True
         return bool(

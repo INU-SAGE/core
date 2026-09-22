@@ -12,6 +12,7 @@ fold into confirmation exactly like differential findings.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
@@ -91,7 +92,12 @@ def cors_signal(origin_sent: str, acao: str, acac: str) -> dict[str, Any] | None
 def host_header_signal(body: str, location: str, *, marker_host: str = HOST_HEADER_MARKER) -> dict[str, Any] | None:
     """Confirm Host header injection: an attacker-controlled Host is reflected into the
     response body (an absolute link) or a redirect Location."""
-    if marker_host in (body or "") or marker_host in (location or "") or _redirect_host(location) == marker_host:
+    absolute_link = re.search(
+        rf"https?://{re.escape(marker_host)}(?::\d+)?(?:[/?#]|$)",
+        body or "",
+        flags=re.IGNORECASE,
+    )
+    if absolute_link or _redirect_host(location) == marker_host:
         return _finding(
             "HostHeaderInjection", CONFIRMED, 0.8,
             "An attacker-controlled Host header was reflected into the response (link or redirect), "

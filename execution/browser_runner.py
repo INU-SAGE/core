@@ -688,6 +688,23 @@ class BrowserRunner:
                     page.click(click_selector)
                     page.wait_for_load_state(wait_until, timeout=timeout * 1000)
                 action_trace = execute_browser_actions(page, actions, timeout_ms=min(timeout * 1000, 10000))
+                if request_cfg.get("capture_safe_forms") and not (fill or click_selector or actions):
+                    traffic.capture_safe_writes = True
+                    try:
+                        self._explore_page_buttons(
+                            page,
+                            origin=f"{parsed_target.scheme}://{parsed_target.netloc}",
+                            queued=[],
+                            trace=action_trace,
+                            seen_buttons=set(),
+                            max_clicks=1,
+                            max_stateful_clicks=0,
+                            allow_dangerous=False,
+                            max_dangerous_clicks=0,
+                            timeout_ms=min(timeout * 1000, 10000),
+                        )
+                    finally:
+                        traffic.capture_safe_writes = False
                 # A default interactive-login identity means this is an authenticated browser
                 # visit even when older planner steps do not carry the explicit crawl flag.
                 if bool(request_cfg.get("authenticated_crawl", bool(self.default_identity))):

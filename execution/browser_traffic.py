@@ -100,6 +100,7 @@ class BrowserTrafficRecorder:
         self._dependencies: list[dict[str, str]] = []
         self._sequence = 0
         self._lock = threading.Lock()
+        self.capture_safe_writes = False
 
     @staticmethod
     def _request_key(request: Any) -> object:
@@ -207,7 +208,7 @@ class BrowserTrafficRecorder:
                 replayable
                 or (
                     method in {"POST", "PUT", "PATCH"}
-                    and _ACTIVE_SAFE_PATH.search(parsed.path)
+                    and (_ACTIVE_SAFE_PATH.search(parsed.path) or (self.capture_safe_writes and points))
                     and not auth_flow
                     and not transport_flow
                     and not redacted

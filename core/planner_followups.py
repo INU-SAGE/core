@@ -13,7 +13,7 @@ import json
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
-from sage.core import planner_steps, planner_text, wargame
+from sage.core import planner_payloads, planner_steps, planner_text, wargame
 from sage.core.deterministic import validation_requests_for_endpoint
 
 
@@ -60,6 +60,8 @@ class WebFollowupBuilder:
         return endpoint_host == self.host
 
     def quick_focus(self, value: str) -> bool:
+        if planner_payloads.is_probe_marker(value):
+            return False
         if self.scan_mode != "quick" or self.focus_path == "/":
             return True
         candidate_path = urlparse(value).path.rstrip("/") or "/"
@@ -406,14 +408,20 @@ class WebFollowupBuilder:
         browser_url = str(request_payload.get("url", "") or target)
         if not self.quick_focus(browser_url):
             return
-        signature_payload = {"url": planner_text.canonical_endpoint(browser_url)}
+        browser_request = {"url": browser_url}
+        if request_payload.get("capture_safe_forms"):
+            browser_request["capture_safe_forms"] = True
+        signature_payload = {
+            **browser_request,
+            "url": planner_text.canonical_endpoint(browser_url),
+        }
         self._push_rendered_step(
             next_steps,
             "browser_visit",
             target,
             planner_text.canonical_endpoint(target),
             signature_payload,
-            {"url": browser_url},
+            browser_request,
             planner_steps.render_browser_visit_step,
             "heuristic",
             f"browser rendering follow-up after {self.tool} exit={self.exit_code}",

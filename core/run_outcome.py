@@ -12,7 +12,8 @@ from typing import Any, Iterable, Mapping
 
 def build_run_outcomes(result: Mapping[str, Any], findings: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     items = list(findings)
-    counts = {name: sum(str(item.get("status", "")) == name for item in items) for name in ("confirmed", "likely", "suspected")}
+    root_findings = [item for item in items if item.get("finding_kind") != "impact_evidence"]
+    counts = {name: sum(str(item.get("status", "")) == name for item in root_findings) for name in ("confirmed", "likely", "suspected")}
     if counts["confirmed"]:
         finding_status = "confirmed"
     elif counts["likely"]:
@@ -21,7 +22,7 @@ def build_run_outcomes(result: Mapping[str, Any], findings: Iterable[Mapping[str
         finding_status = "suspected"
     else:
         finding_status = "inconclusive"
-    return {
+    outcome = {
         "finding_outcome": {"status": finding_status, "counts": counts, "authority": "deterministic_confirmation"},
         "run_quality": {
             "verdict": str(result.get("verdict", "inconclusive")),
@@ -30,3 +31,12 @@ def build_run_outcomes(result: Mapping[str, Any], findings: Iterable[Mapping[str
             "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth",
         },
     }
+    impact = next((item for item in items if item.get("finding_kind") == "impact_evidence"), None)
+    if impact is not None:
+        outcome["goal_outcome"] = {
+            "status": str(impact.get("status", "confirmed")),
+            "goal": str(impact.get("vuln_class", "FlagCapture")),
+            "root_cause_class": impact.get("root_cause_class"),
+            "authority": "deterministic_confirmation",
+        }
+    return outcome

@@ -2014,6 +2014,8 @@ class SAGECoreOrchestrator:
             self.planner._llm_usable = None
         if hasattr(self.planner, "_secondary_llm_usable"):
             self.planner._secondary_llm_usable = None
+        if hasattr(self.planner, "_agent_replans"):
+            self.planner._agent_replans = 0
         if budget.max_llm_calls <= 0:
             if hasattr(self.planner, "_llm_usable"):
                 self.planner._llm_usable = False

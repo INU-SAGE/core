@@ -562,7 +562,11 @@ class VerificationJudge:
         result["confirmation_summary"] = confirmation_summarize(findings)
         status_order = {"confirmed": 3, "likely": 2, "suspected": 1}
         strongest = max(
-            (str(item.get("status", "")).lower() for item in findings),
+            (
+                str(item.get("status", "")).lower()
+                for item in findings
+                if item.get("finding_kind") != "impact_evidence"
+            ),
             key=lambda status: status_order.get(status, 0),
             default="inconclusive",
         )
@@ -748,17 +752,28 @@ class VerificationJudge:
         if result.get("reason"):
             lines.append(f"- reason: {result.get('reason')}")
         confirmations = result.get("confirmations", []) or []
-        if confirmations:
+        root_findings = [item for item in confirmations if item.get("finding_kind") != "impact_evidence"]
+        impact_evidence = [item for item in confirmations if item.get("finding_kind") == "impact_evidence"]
+        if root_findings:
             summary = result.get("confirmation_summary", {}) or {}
             lines.extend([
                 "",
                 "## Confirmed Findings",
                 f"- confirmed: {summary.get('confirmed', 0)}, likely: {summary.get('likely', 0)}, suspected: {summary.get('suspected', 0)}",
             ])
-            for finding in confirmations:
+            for finding in root_findings:
                 lines.append(
                     f"- [{finding.get('status', '-')}] {finding.get('vuln_class', '-')} "
                     f"(severity={finding.get('severity', '-')}, confidence={finding.get('confidence', '-')}): "
+                    f"{finding.get('rationale', '')}"
+                )
+        if impact_evidence:
+            lines.extend(["", "## Impact Evidence"])
+            for finding in impact_evidence:
+                root = finding.get("root_cause_class") or "unresolved root cause"
+                lines.append(
+                    f"- [{finding.get('status', '-')}] {finding.get('vuln_class', '-')} "
+                    f"(impact of {root}, confidence={finding.get('confidence', '-')}): "
                     f"{finding.get('rationale', '')}"
                 )
         lines.extend(["", "## Dimension Scores"])

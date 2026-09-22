@@ -118,3 +118,18 @@ def test_recorder_does_not_replay_socket_transport_session_requests():
     assert metadata["active_safe"] is False
     assert metadata["expected_private"] is False
     assert "secret-session" not in json.dumps(recorder.observations())
+
+
+def test_safe_filter_click_allows_immediate_body_probe_on_generic_api_path():
+    recorder = BrowserTrafficRecorder("http://example.test")
+    recorder.capture_safe_writes = True
+    recorder.record_request(
+        _Request(
+            "http://example.test/jobs",
+            method="POST",
+            content_type="application/json",
+            post_data='{"job_type":""}',
+        )
+    )
+
+    assert _metadata(recorder)[0]["active_safe"] is True
