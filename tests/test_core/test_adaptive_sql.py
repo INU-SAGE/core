@@ -67,7 +67,7 @@ def test_safe_llm_pair_is_prioritized_and_keeps_lineage():
     assert expanded[0]["lineage"]["non_extractive"] is True
 
 
-def test_default_call_budget_leaves_one_adaptive_call_and_two_verification_calls(monkeypatch):
+def test_default_call_budget_is_ten(monkeypatch):
     monkeypatch.delenv("SAGE_MAX_LLM_CALLS", raising=False)
     budget = CandidateCRSBudget.from_env()
-    assert budget.max_llm_calls == 7
+    assert budget.max_llm_calls == 10

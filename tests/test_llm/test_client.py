@@ -445,3 +445,25 @@ def test_non_positive_output_cap_is_omitted(monkeypatch):
 
     assert client._generate_openai_text("sys", "user") == "ok"
     assert "max_tokens" not in captured["payload"]
+
+
+def test_generate_anthropic_json_uses_messages_api_and_api_key_header(monkeypatch):
+    client = LLMClient(
+        base_url="https://api.anthropic.com/v1",
+        model="claude-sonnet-4-6",
+        api_key="test-key",
+        provider="anthropic",
+    )
+    captured = {}
+
+    def _fake_request_json(url: str, payload: dict, headers=None):
+        captured.update(url=url, payload=payload, headers=headers)
+        return {"content": [{"type": "text", "text": '{"ok": true}'}], "usage": {"input_tokens": 2, "output_tokens": 1}}
+
+    monkeypatch.setattr(client, "_request_json", _fake_request_json)
+
+    assert client.generate_json("sys", "user") == {"ok": True}
+    assert captured["url"] == "https://api.anthropic.com/v1/messages"
+    assert captured["headers"]["x-api-key"] == "test-key"
+    assert captured["headers"]["anthropic-version"] == "2023-06-01"
+    assert captured["payload"]["system"] == "sys"

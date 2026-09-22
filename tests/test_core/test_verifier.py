@@ -234,10 +234,11 @@ def test_verifier_runs_multi_stage_pipeline(monkeypatch):
     assert result["verification_stages"][-1]["stage"] == "poc_review"
 
 
-def test_verifier_returns_last_success_when_pipeline_stage_fails(monkeypatch):
+def test_verifier_continues_to_poc_reviewer_when_pipeline_stage_fails(monkeypatch):
     monkeypatch.setenv("SAGE_ENABLE_SECONDARY_REVIEW", "1")
     monkeypatch.setenv("SAGE_REVIEW_PRIMARY_LLM_MODEL", "gpt-stage")
     monkeypatch.setenv("SAGE_REVIEW_SECONDARY_LLM_MODEL", "claude-stage")
+    monkeypatch.setenv("SAGE_POC_LLM_MODEL", "gpt-poc-stage")
 
     def _fake_from_env(prefix: str):
         mapping = {
@@ -265,9 +266,9 @@ def test_verifier_returns_last_success_when_pipeline_stage_fails(monkeypatch):
     )
 
     assert result["judge_mode"] == "llm_pipeline"
-    assert result["final_score"] == 80
+    assert result["final_score"] == 95
     assert "peer_review unavailable" in result["llm_error"]
-    assert result["verification_stages"][-1]["status"] == "error"
+    assert [item["status"] for item in result["verification_stages"]] == ["ok", "error", "ok"]
 
 
 def test_verifier_pipeline_falls_back_when_stage_schema_is_invalid(monkeypatch):

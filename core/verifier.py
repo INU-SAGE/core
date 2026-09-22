@@ -709,7 +709,6 @@ class VerificationJudge:
                 )
                 last_success = llm_result
             except LLMClientError as exc:
-                result = dict(last_success or baseline)
                 stages.append(
                     {
                         "stage": stage_name,
@@ -718,17 +717,24 @@ class VerificationJudge:
                         "error": str(exc),
                     }
                 )
-                result["judge_mode"] = "llm_pipeline" if last_success else result.get("judge_mode", "heuristic")
-                result["verification_stages"] = stages
-                result["llm_error"] = str(exc)
-                return self._enforce_execution_requirement(result, profile=profile, evidence=evidence)
+                # A provider outage or malformed response in one role must not suppress the
+                # independent later reviewer. Preserve the error and continue the pipeline.
+                continue
 
         if last_success is None:
-            return self._enforce_execution_requirement(baseline, profile=profile, evidence=evidence)
+            result = dict(baseline)
+            result["verification_stages"] = stages
+            errors = [str(item.get("error", "")) for item in stages if item.get("status") == "error"]
+            if errors:
+                result["llm_error"] = "; ".join(errors)
+            return self._enforce_execution_requirement(result, profile=profile, evidence=evidence)
 
         result = dict(last_success)
         result["judge_mode"] = "llm_pipeline" if len(stages) > 1 else "llm"
         result["verification_stages"] = stages
+        errors = [str(item.get("error", "")) for item in stages if item.get("status") == "error"]
+        if errors:
+            result["llm_error"] = "; ".join(errors)
         return self._enforce_execution_requirement(result, profile=profile, evidence=evidence)
 
     @staticmethod

@@ -377,6 +377,35 @@ class HTTPRunner:
             return None
         return int(response.status_code), self._response_text(response)
 
+    def scoped_session_request(
+        self,
+        session: requests.Session,
+        *,
+        method: str,
+        url: str,
+        data: dict[str, str] | None,
+        allowlist: list[str],
+    ) -> tuple[int, str, str, dict[str, str]] | None:
+        """Bounded, scoped form/session request for explicit autonomous-auth workflows."""
+        try:
+            response, denial = self._request_with_scope(
+                session,
+                method=method.upper(),
+                url=url,
+                params=data or {} if method.upper() == "GET" else {},
+                data=data or {} if method.upper() != "GET" else None,
+                json_body=None,
+                headers={},
+                timeout=20,
+                allow_redirects=False,
+                allowlist=allowlist,
+            )
+        except (requests.Timeout, requests.RequestException):
+            return None
+        if denial is not None or response is None:
+            return None
+        return int(response.status_code), self._response_text(response), str(response.url), dict(response.headers)
+
     def clear_sensitive_state(self) -> None:
         self.identities = []
         self.request_templates.clear()

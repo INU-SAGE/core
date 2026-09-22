@@ -192,7 +192,7 @@ Useful controls:
 
 - `--max-candidates N`: keep the top N candidates for triage
 - `--llm-budget-usd N`: annotate the run with a soft LLM budget
-- `SAGE_MAX_LLM_CALLS`: intended maximum LLM calls for budget-aware extensions
+- `SAGE_MAX_LLM_CALLS`: intended maximum LLM calls for budget-aware extensions (default: `10`)
 - `SAGE_ENABLE_PATCH_GENERATION=1`: explicitly opt into future patch-generation paths
 
 Recommended `Codex -> Claude -> Codex` split:

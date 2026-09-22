@@ -408,6 +408,27 @@ class SAGECoreOrchestrator:
                 # later in the run (basket/order/whatever the app calls it) - not just
                 # bola's own fixed template list.
                 self._add_auto_idor_identities(attacker, victim)
+            else:
+                # JSON/Bearer provisioning cannot cover classic server-rendered applications.
+                # The explicit --auto-idor mode also permits this bounded form/session fallback.
+                from requests import Session, utils
+                from sage.core.form_idor import find_form_idor
+
+                finding, identities = find_form_idor(
+                    lambda session, method, url, data: http_runner.scoped_session_request(
+                        session, method=method, url=url, data=data, allowlist=allowlist,
+                    ),
+                    Session,
+                    lambda session: utils.dict_from_cookiejar(session.cookies),
+                    origin,
+                )
+                added = identities_from_config(identities)
+                if added:
+                    http_runner.identities = list(getattr(http_runner, "identities", []) or []) + added
+                    os.environ["SAGE_AUTHZ_ENABLED"] = "1"
+                if finding:
+                    finding["source_tool"] = "auto_idor_form"
+                    self._seed_finding(finding, target)
 
     def _seed_finding(self, finding: dict, target: str) -> None:
         """Inject an externally-obtained confirmed finding (e.g. autonomous IDOR/mass assignment)

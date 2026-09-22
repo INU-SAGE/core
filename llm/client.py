@@ -90,6 +90,10 @@ class LLMClient:
         target = base_url or self.base_url
         return f"{target.rstrip('/')}/api/chat"
 
+    def _anthropic_messages_url(self, base_url: str | None = None) -> str:
+        target = base_url or self.base_url
+        return f"{target.rstrip('/')}/messages"
+
     @staticmethod
     def _extract_json_object(text: str) -> dict[str, Any]:
         text = text.strip()
@@ -107,19 +111,19 @@ class LLMClient:
         except json.JSONDecodeError as exc:
             raise LLMClientError(f"model response contained invalid JSON: {exc}") from exc
 
-    def _request_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _request_json(self, url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
         if self.usage_ledger is not None and not self.usage_ledger.can_start():
             raise LLMClientError("LLM cost budget exhausted")
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        request_headers = {"Content-Type": "application/json", **(headers or {})}
+        if self.api_key and "Authorization" not in request_headers and "x-api-key" not in request_headers:
+            request_headers["Authorization"] = f"Bearer {self.api_key}"
         encoded_payload = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         started = time.perf_counter()
         try:
             response = self._session.post(
                 url,
                 data=encoded_payload,
-                headers=headers,
+                headers=request_headers,
                 timeout=self.timeout_sec,
                 verify=not self.skip_ssl_verify,
             )
@@ -194,6 +198,8 @@ class LLMClient:
     @staticmethod
     def _infer_provider_from_url(base_url: str) -> str:
         normalized = base_url.strip().lower().rstrip("/")
+        if "api.anthropic.com" in normalized:
+            return "anthropic"
         if ":11434" in normalized and not normalized.endswith("/v1"):
             return "ollama"
         return "openai"
@@ -248,7 +254,7 @@ class LLMClient:
 
     def _provider_kind(self) -> str:
         provider = self.provider.strip().lower()
-        if provider in {"openai", "ollama"}:
+        if provider in {"openai", "ollama", "anthropic"}:
             return provider
         if provider != "auto":
             raise LLMClientError(f"unsupported llm provider: {self.provider}")
@@ -258,7 +264,7 @@ class LLMClient:
         provider = self.provider.strip().lower()
         candidates: list[tuple[str, str, str]] = []
 
-        if provider in {"openai", "ollama"}:
+        if provider in {"openai", "ollama", "anthropic"}:
             return [(provider, self.base_url, self.model)]
 
         if self.base_url.strip():
@@ -372,6 +378,8 @@ class LLMClient:
                 if provider == "ollama":
                     self._ensure_ollama_running()
                     model = self._resolve_ollama_model(base_url, requested_model)
+                elif provider == "anthropic":
+                    model = requested_model
                 else:
                     model = self._resolve_openai_model(base_url, requested_model)
                 self._resolved_config = (provider, base_url, model)
@@ -507,14 +515,40 @@ class LLMClient:
             raise LLMClientError("empty llm response content")
         return str(content).strip()
 
+    def _generate_anthropic(self, system_prompt: str, user_prompt: str, *, as_json: bool, base_url: str, model: str) -> dict[str, Any] | str:
+        payload = {
+            "model": model,
+            "max_tokens": self.max_output_tokens or 4096,
+            "temperature": 0.1 if as_json else 0.2,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        parsed = self._request_json(
+            self._anthropic_messages_url(base_url),
+            payload,
+            headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01"},
+        )
+        content = "".join(
+            str(part.get("text", ""))
+            for part in parsed.get("content", [])
+            if isinstance(part, dict) and part.get("type") == "text"
+        ).strip()
+        if not content:
+            raise LLMClientError("empty llm response content")
+        return self._extract_json_object(content) if as_json else content
+
     def generate_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         provider, base_url, model = self._resolve_runtime_config()
         if provider == "openai":
             return self._generate_openai_json(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)
+        if provider == "anthropic":
+            return self._generate_anthropic(system_prompt, user_prompt, as_json=True, base_url=base_url, model=model)
         return self._generate_ollama_json(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)
 
     def generate_text(self, system_prompt: str, user_prompt: str) -> str:
         provider, base_url, model = self._resolve_runtime_config()
         if provider == "openai":
             return self._generate_openai_text(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)
+        if provider == "anthropic":
+            return self._generate_anthropic(system_prompt, user_prompt, as_json=False, base_url=base_url, model=model)
         return self._generate_ollama_text(system_prompt=system_prompt, user_prompt=user_prompt, base_url=base_url, model=model)

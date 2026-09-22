@@ -280,7 +280,7 @@ class HTTPRequestBudget:
 @dataclass(frozen=True)
 class CandidateCRSBudget:
     max_candidates: int = 5
-    max_llm_calls: int = 7
+    max_llm_calls: int = 10
     llm_budget_usd: float | None = None
 
     @classmethod
@@ -290,7 +290,7 @@ class CandidateCRSBudget:
         llm_budget_usd: float | None = None,
     ) -> "CandidateCRSBudget":
         raw_candidates = os.environ.get("SAGE_MAX_CANDIDATES", "5")
-        raw_calls = os.environ.get("SAGE_MAX_LLM_CALLS", "7")
+        raw_calls = os.environ.get("SAGE_MAX_LLM_CALLS", "10")
         try:
             default_candidates = max(0, int(raw_candidates))
         except ValueError:
@@ -298,7 +298,7 @@ class CandidateCRSBudget:
         try:
             default_calls = max(0, int(raw_calls))
         except ValueError:
-            default_calls = 7
+            default_calls = 10
         return cls(
             max_candidates=max_candidates if max_candidates is not None else default_candidates,
             max_llm_calls=default_calls,
