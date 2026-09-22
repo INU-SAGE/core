@@ -118,7 +118,7 @@ def test_sql_probe_uses_one_parser_probe_and_evasion_first():
     params = differential_probe_params_at(
         "http://example.com/jobs", "job_type", "json", "sage", "POST"
     )
-    assert params["payloads"] == ["sage'"]
+    assert params["payloads"] == ["sage'", "SAGE_DIFF_MARK7"]
     assert params["max_sql_variants"] == 6
 
     pairs = generate_boolean_pairs("sage", limit=6)

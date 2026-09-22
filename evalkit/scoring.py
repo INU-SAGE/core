@@ -67,6 +67,7 @@ def canonical_class(label: str) -> str:
 class RunScore:
     target: str
     expected: list[str]
+    confirmation_expected: list[str] | None = None
     detected: list[str] = field(default_factory=list)          # expected classes seen (any tier)
     confirmed: list[str] = field(default_factory=list)         # expected classes confirmed
     missed: list[str] = field(default_factory=list)
@@ -81,12 +82,14 @@ class RunScore:
 
     @property
     def confirmed_recall(self) -> float:
-        return len(self.confirmed) / len(self.expected) if self.expected else 1.0
+        expected = self.expected if self.confirmation_expected is None else self.confirmation_expected
+        return len(self.confirmed) / len(expected) if expected else 1.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "target": self.target,
             "expected": self.expected,
+            "confirmation_expected": self.confirmation_expected,
             "detected": self.detected,
             "confirmed": self.confirmed,
             "missed": self.missed,
@@ -118,6 +121,7 @@ def score_run(
     *,
     target: str,
     expected_classes: list[str],
+    confirmation_expected_classes: list[str] | None = None,
     candidates: list[dict[str, Any]] | None = None,
     confirmations: list[dict[str, Any]] | None = None,
     expected_flag: bool = False,
@@ -132,12 +136,18 @@ def score_run(
     """
     expected = [canonical_class(c) for c in expected_classes]
     expected_set = set(expected)
+    confirmation_expected = (
+        None
+        if confirmation_expected_classes is None
+        else [canonical_class(c) for c in confirmation_expected_classes]
+    )
 
     detected_any = _classes_from_candidates(candidates) | _classes_from_confirmations(confirmations, only_confirmed=False)
     confirmed_set = _classes_from_confirmations(confirmations, only_confirmed=True)
 
     detected = sorted(expected_set & detected_any)
-    confirmed = sorted(expected_set & confirmed_set)
+    confirmed_scope = expected if confirmation_expected is None else confirmation_expected
+    confirmed = sorted(set(confirmed_scope) & confirmed_set)
     missed = sorted(expected_set - detected_any)
     false_positives = sorted(confirmed_set - expected_set)
 
@@ -145,6 +155,7 @@ def score_run(
     return RunScore(
         target=target,
         expected=expected,
+        confirmation_expected=confirmation_expected,
         detected=detected,
         confirmed=confirmed,
         missed=missed,
@@ -181,6 +192,10 @@ def aggregate(scores: list[RunScore]) -> dict[str, Any]:
     total_expected = sum(len(s.expected) for s in scores)
     total_detected = sum(len(s.detected) for s in scores)
     total_confirmed = sum(len(s.confirmed) for s in scores)
+    total_confirmation_expected = sum(
+        len(s.expected if s.confirmation_expected is None else s.confirmation_expected)
+        for s in scores
+    )
     total_fp = sum(len(s.false_positives) for s in scores)
     flags_expected = [s for s in scores if s.flag_expected]
     flags_captured = sum(1 for s in flags_expected if s.flag_captured)
@@ -255,7 +270,11 @@ def aggregate(scores: list[RunScore]) -> dict[str, Any]:
         "total_confirmed": total_confirmed,
         "false_positives": total_fp,
         "recall": round(total_detected / total_expected, 4) if total_expected else 1.0,
-        "confirmed_recall": round(total_confirmed / total_expected, 4) if total_expected else 1.0,
+        "confirmed_recall": (
+            round(total_confirmed / total_confirmation_expected, 4)
+            if total_confirmation_expected
+            else 1.0
+        ),
         "flag_capture_rate": round(flags_captured / len(flags_expected), 4) if flags_expected else None,
         "per_class": per_class,
         "performance": {

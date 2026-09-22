@@ -265,6 +265,7 @@ def differential_probe_params_at(
         "baseline_value": base_value,
         "payloads": [
             f"{base_value}'",
+            DIFF_MARKER,
         ],
         "boolean": {"true": f"{base_value} AND 1=1", "false": f"{base_value} AND 1=2"},
         "boolean_variants": [

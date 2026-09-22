@@ -178,6 +178,23 @@ def test_score_target_bridges_harness_and_scoring():
     assert score.metrics["candidate_top_k_recall"]["3"] == 0.0
 
 
+def test_score_target_excludes_likely_only_classes_from_confirmed_recall():
+    spec = TargetSpec(
+        name="headers",
+        target="http://x",
+        expected_classes=["OpenRedirect", "SecurityMisconfiguration"],
+    )
+    output = RunOutput(confirmations=[
+        {"vuln_class": "OpenRedirect", "status": "confirmed"},
+        {"vuln_class": "SecurityMisconfiguration", "status": "likely"},
+    ])
+
+    score = score_target(spec, output)
+
+    assert score.confirmation_expected == ["OpenRedirect"]
+    assert score.confirmed_recall == 1.0
+
+
 def test_score_target_reports_candidate_rank_and_request_efficiency():
     spec = TargetSpec(
         name="demo",

@@ -19,6 +19,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+from sage.core.detection_coverage import confirmable_classes
 from sage.evalkit.scoring import RunScore, canonical_class, score_run
 
 
@@ -397,9 +398,13 @@ def run_target(
 
 
 def score_target(spec: TargetSpec, output: RunOutput) -> RunScore:
+    confirmable = {canonical_class(item) for item in confirmable_classes()}
     score = score_run(
         target=spec.name,
         expected_classes=spec.expected_classes,
+        confirmation_expected_classes=[
+            item for item in spec.expected_classes if canonical_class(item) in confirmable
+        ],
         candidates=output.candidates,
         confirmations=output.confirmations,
         expected_flag=spec.expected_flag,
