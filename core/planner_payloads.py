@@ -303,8 +303,8 @@ def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *
 
     for endpoint in endpoints:
         parsed = urlparse(endpoint)
-        lowered_path = parsed.path.lower()
-        if any(token in lowered_path for token in ("soap", "xml")) and "wsdl" not in lowered_path:
+        endpoint_name = parsed.path.rsplit("/", 1)[-1].lower()
+        if re.match(r"(?:soap|xml)(?:$|[._-])", endpoint_name) and "wsdl" not in endpoint_name:
             add(endpoint, "__xml_body__", "raw", "POST", "<r>sage</r>")
         if not parsed.query:
             continue
