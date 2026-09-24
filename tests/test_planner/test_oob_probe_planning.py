@@ -39,3 +39,14 @@ def test_normal_profile_does_not_generate_oob_probe():
 
 def test_no_oob_probe_without_query_params():
     assert _oob_steps(_run("exploit", endpoint="http://example.com/about")) == []
+
+
+def test_xml_endpoint_schedules_raw_xxe_probe_only_in_exploit_profile():
+    probes = _oob_steps(_run("exploit", endpoint="http://example.com/soap_service"))
+    assert any(
+        step["params"]["location"] == "raw"
+        and step["params"]["families"] == ["xxe"]
+        and step["params"]["method"] == "POST"
+        for step in probes
+    )
+    assert _oob_steps(_run("normal", endpoint="http://example.com/soap_service")) == []

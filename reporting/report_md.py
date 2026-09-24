@@ -429,6 +429,10 @@ def build_markdown_report(
     candidate_items = candidates or CandidateQueue.from_evidence(target=target, evidence=evidence).to_dict().get("candidates", [])
     findings = confirm_findings(evidence)
     counts = confirmation_summarize(findings)
+    confirmed_impact_count = sum(
+        finding.get("finding_kind") == "impact_evidence" and finding.get("status") == "confirmed"
+        for finding in findings
+    )
     candidate_rows = _group_candidates(candidate_items, findings)
 
     lines = [
@@ -437,7 +441,8 @@ def build_markdown_report(
         f"- Target: `{_escape_cell(target)}`",
         f"- Generated: `{ts}`",
         f"- Overall risk: **{_overall_risk(findings)}**",
-        f"- Deterministic findings: `{counts.get('confirmed', 0)} confirmed`, `{counts.get('likely', 0)} likely`, `{counts.get('suspected', 0)} suspected`",
+        f"- Root-cause findings: `{counts.get('confirmed', 0)} confirmed`, `{counts.get('likely', 0)} likely`, `{counts.get('suspected', 0)} suspected`",
+        f"- Confirmed impact evidence: `{confirmed_impact_count}`",
         f"- Candidate surfaces: `{len(candidate_rows)}`",
         "",
         "## Executive Summary",
@@ -446,6 +451,11 @@ def build_markdown_report(
         lines.append(
             f"SAGE confirmed {counts['confirmed']} finding(s) using execution-linked evidence. "
             "The sections below separate proven behavior from unverified candidates and reviewer judgment."
+        )
+    elif confirmed_impact_count:
+        lines.append(
+            f"SAGE captured {confirmed_impact_count} confirmed impact evidence item(s), but the associated root cause remains unconfirmed. "
+            "Complete the listed causal verification before disclosure."
         )
     elif counts.get("likely", 0):
         lines.append(

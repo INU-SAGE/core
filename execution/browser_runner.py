@@ -773,7 +773,11 @@ class BrowserRunner:
             stored_form = {
                 "action": action,
                 "method": method,
+                "enctype": str(form.get("enctype", "") or ""),
                 "fields": fields,
+                "file_fields": [
+                    field for field in form.get("file_fields", []) if isinstance(field, str)
+                ],
                 "source_url": final_url,
             }
             observations.append(
@@ -783,6 +787,15 @@ class BrowserRunner:
                     "confidence": 0.85,
                 }
             )
+            if any(
+                any(token in field.lower() for token in ("pickle", "serial", "object"))
+                for field in stored_form["file_fields"]
+            ):
+                observations.append({
+                    "type": "candidate_signal",
+                    "value": f"UnsafeDeserialization:{action}",
+                    "confidence": 0.70,
+                })
             for field in fields:
                 observations.append({"type": "parameter", "value": field, "confidence": 0.8})
         body_lower = html.lower()

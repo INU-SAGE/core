@@ -423,8 +423,9 @@ class AdaptivePlannerSelfCorrection:
             "target must be one of: host, web, same, target. "
             "Prefer structured http_request actions for web interaction, keep noise low, and avoid destructive commands. "
             "When forms or parameters are visible, prefer explicit request fields instead of generic revisit steps. "
-            "For high-signal endpoints such as login, graphql, sqli, ssti, lfi, ssrf, command, cmd, or redirect flows, "
+            "For high-signal endpoints such as login, graphql, SOAP/XML, file upload, sqli, ssti, lfi, ssrf, command, cmd, or redirect flows, "
             "propose concrete validation payloads in params/data/fields when you have enough context from observations. "
+            "For an XML/SOAP endpoint and an operator-provided file-read goal, authenticate with supplied credentials, reuse the observed XML body shape, and test one bounded file entity with literal and missing-file controls before generic enumeration. "
             "If you do not have enough context for a concrete payload, prefer a conservative follow-up over guessing. "
             "If the observations, stdout/stderr, source snippets, or instruction suggest crypto-oracle behavior, credential recovery, or a likely flag/challenge secret, "
             "prefer concrete extraction and proof over more reconnaissance, and treat recovered flag-like values as the primary goal. "
@@ -624,7 +625,7 @@ class AdaptivePlannerSelfCorrection:
     def _endpoint_priority(endpoint: str) -> tuple[int, int, str]:
         lowered = (endpoint or "").lower()
         score = 0
-        if any(token in lowered for token in ("sqli", "ssti", "ssrf", "lfi", "command", "cmd", "redirect")):
+        if any(token in lowered for token in ("sqli", "ssti", "ssrf", "lfi", "command", "cmd", "redirect", "soap", "wsdl", "/xml")):
             score += 7
         if any(token in lowered for token in ("login", "signin", "auth", "oauth", "session")):
             score += 6
@@ -1469,11 +1470,37 @@ class AdaptivePlannerSelfCorrection:
                 for path in self._wargame_probe_paths()[:3]:
                     _push_http(next_steps, web_target, {"method": "GET", "path": path, "params": {"_sage_auth_probe": "1"}})
             for form in forms[:3]:
-                fields = [str(field) for field in form.get("fields", []) if isinstance(field, str)]
+                file_fields = [
+                    str(field) for field in form.get("file_fields", []) if isinstance(field, str)
+                ]
+                fields = [
+                    str(field) for field in form.get("fields", [])
+                    if isinstance(field, str) and field not in file_fields
+                ]
                 action = str(form.get("action", "") or web_target)
                 method = str(form.get("method", "GET")).upper()
+                serialized_file = next(
+                    (
+                        field for field in file_fields
+                        if any(token in field.lower() for token in ("pickle", "serial", "object"))
+                    ),
+                    "",
+                )
+                if active_validation and not passive_only and serialized_file:
+                    _push_form(
+                        next_steps,
+                        action,
+                        {
+                            "source_url": str(form.get("source_url", web_target)),
+                            "action": action,
+                            "method": method,
+                            "fields": {field: "sage" for field in fields if field not in file_fields},
+                            "files": {serialized_file: "SAGE_INVALID_SERIALIZED_OBJECT"},
+                        },
+                    )
                 if active_validation and not passive_only:
-                    for rationale, payload in planner_payloads.form_payload_variants(form, tags=tags, instruction=instruction)[:3]:
+                    text_form = {**form, "fields": fields}
+                    for rationale, payload in planner_payloads.form_payload_variants(text_form, tags=tags, instruction=instruction)[:3]:
                         _push_form(
                             next_steps,
                             action,
@@ -1710,7 +1737,22 @@ class AdaptivePlannerSelfCorrection:
         )
         merge_limit = 8 + len(deterministic_probes)
         if llm_suggested:
-            return _merge_steps(llm_suggested, deterministic_probes, limit=merge_limit)
+            # Keep bounded default-login attempts alongside LLM advice. An LLM can identify the
+            # right authenticated workflow yet guess the wrong default credentials; dropping
+            # these deterministic form variants then makes every post-login surface unreachable.
+            auth_forms = [
+                item for item in next_steps
+                if item.get("tool") == "form_submit"
+                and isinstance(item.get("params", {}).get("fields"), dict)
+                and (
+                    bool(item.get("params", {}).get("files"))
+                    or (
+                        any("pass" in str(name).lower() for name in item["params"]["fields"])
+                        and any(token in str(name).lower() for name in item["params"]["fields"] for token in ("user", "login", "email", "account"))
+                    )
+                )
+            ]
+            return _merge_steps(llm_suggested, auth_forms + deterministic_probes, limit=merge_limit)
         return _merge_steps(next_steps, deterministic_probes, limit=merge_limit)
 
 

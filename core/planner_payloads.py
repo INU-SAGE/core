@@ -157,7 +157,7 @@ def form_payload_variants(
     ):
         variants.append(("single default credential probe", dict(base)))
         if username_field and password_field:
-            for username, password in (("guest", "guest"), ("test", "test"), ("user", "user")):
+            for username, password in (("user", "user"), ("guest", "guest"), ("test", "test")):
                 credential_probe = dict(base)
                 credential_probe[username_field] = username
                 credential_probe[password_field] = password
@@ -225,7 +225,8 @@ def query_payload_variants(
 
 def browser_actions_for_form(form: dict[str, Any]) -> list[dict[str, str]]:
     """Build a structured payload+submit sequence for a discovered text-like form field."""
-    fields = field_names(form)
+    file_fields = set(form.get("file_fields", []) or [])
+    fields = [field for field in field_names(form) if field not in file_fields]
     if not fields:
         return []
     preferred = [
@@ -238,7 +239,9 @@ def browser_actions_for_form(form: dict[str, Any]) -> list[dict[str, str]]:
         for field in fields
         if not any(token in field.lower() for token in ("pass", "token", "csrf", "secret", "file"))
     ]
-    field = (preferred or safe_fallback or fields)[0]
+    if not preferred and not safe_fallback:
+        return []
+    field = (preferred or safe_fallback)[0]
     escaped = field.replace("\\", "\\\\").replace('"', '\\"')
     selector = f'[name="{escaped}"]'
     return [
@@ -300,6 +303,9 @@ def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *
 
     for endpoint in endpoints:
         parsed = urlparse(endpoint)
+        lowered_path = parsed.path.lower()
+        if any(token in lowered_path for token in ("soap", "xml")) and "wsdl" not in lowered_path:
+            add(endpoint, "__xml_body__", "raw", "POST", "<r>sage</r>")
         if not parsed.query:
             continue
         for name, value in parse_qsl(parsed.query, keep_blank_values=True):
@@ -319,7 +325,11 @@ def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *
         method = str(form.get("method", "GET")).upper()
         enctype = str(form.get("enctype", "") or "").lower()
         location = "json" if "json" in enctype else ("data" if method != "GET" else "query")
-        fields = [field for field in (form.get("fields", []) or []) if isinstance(field, str) and field.strip()]
+        file_fields = set(form.get("file_fields", []) or [])
+        fields = [
+            field for field in (form.get("fields", []) or [])
+            if isinstance(field, str) and field.strip() and field not in file_fields
+        ]
         for field in fields:
             if isinstance(field, str) and field.strip():
                 add(action, field, location, method, baseline_value_for_field(field))

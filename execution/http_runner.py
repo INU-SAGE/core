@@ -28,6 +28,8 @@ from sage.core.api_schema import extract_json_fields
 from sage.core.identity import Identity
 from sage.core.scope_guard import ScopeGuard
 from sage.execution import signal_packs
+from sage.execution.jwt_replay import replay_unsigned_jwt
+from sage.execution.xxe_causal import confirm_file_entity
 from sage.execution.signal_packs import api_exposure, ctf_wargame, generic_web, http_hygiene
 from sage.execution.probes import PROBE_REGISTRY, ProbeContext
 from sage.execution._shared import ObservationHTMLParser as _ObservationHTMLParser
@@ -948,7 +950,16 @@ class HTTPRunner:
             action = urljoin(document_base_url, str(form.get("action", "") or ""))
             method = str(form.get("method", "GET")).upper()
             fields = [field for field in form.get("fields", []) if isinstance(field, str)]
-            stored_form = {"action": action, "method": method, "fields": fields, "source_url": response_url}
+            stored_form = {
+                "action": action,
+                "method": method,
+                "enctype": str(form.get("enctype", "") or ""),
+                "fields": fields,
+                "file_fields": [
+                    field for field in form.get("file_fields", []) if isinstance(field, str)
+                ],
+                "source_url": response_url,
+            }
             self.known_forms.setdefault(response_url, []).append(stored_form)
             observations.append(
                 {
@@ -957,6 +968,15 @@ class HTTPRunner:
                     "confidence": 0.85,
                 }
             )
+            if any(
+                any(token in field.lower() for token in ("pickle", "serial", "object"))
+                for field in stored_form["file_fields"]
+            ):
+                observations.append({
+                    "type": "candidate_signal",
+                    "value": f"UnsafeDeserialization:{action}",
+                    "confidence": 0.70,
+                })
             if any(field.lower() in {"username", "password", "email"} for field in fields):
                 observations.append({"type": "auth_surface", "value": action or response_url, "confidence": 0.82})
             for field in fields:
@@ -1045,13 +1065,13 @@ class HTTPRunner:
     def _extract_js_redirects(body: str) -> list[str]:
         redirects: list[str] = []
         for pattern in (
-            r"window\.location\.href\s*=\s*['\"]([^'\"]+)['\"]",
-            r"location\.href\s*=\s*['\"]([^'\"]+)['\"]",
-            r"window\.location\s*=\s*['\"]([^'\"]+)['\"]",
+            r"window\.location\.href\s*=\s*['\"`]([^'\"`]+)['\"`]",
+            r"location\.href\s*=\s*['\"`]([^'\"`]+)['\"`]",
+            r"window\.location\s*=\s*['\"`]([^'\"`]+)['\"`]",
         ):
             for match in re.finditer(pattern, body or "", flags=re.IGNORECASE):
-                value = match.group(1).strip()
-                if value:
+                value = re.sub(r"\$\{[^}]+\}", "1", match.group(1)).strip()
+                if value and value not in redirects:
                     redirects.append(value)
         return redirects
 
@@ -1403,16 +1423,91 @@ class HTTPRunner:
                 if key not in submitted_fields
             ]
             action = urlunparse(parsed_action._replace(query=urlencode(retained_query, doseq=True)))
+        headers = self._normalize_mapping(request_cfg.get("headers"))
+        body: Any = fields if method != "GET" else {}
+        file_values = request_cfg.get("files", {})
+        if file_values and (
+            not isinstance(file_values, dict)
+            or not file_values
+            or any(
+                name not in form.get("file_fields", [])
+                or content != "SAGE_INVALID_SERIALIZED_OBJECT"
+                for name, content in file_values.items()
+            )
+        ):
+            return {
+                "observations": [], "stdout": "", "stderr": "unsafe multipart payload blocked",
+                "exit_code": 403, "runner": "builtin",
+            }
+        if method != "GET" and file_values:
+            prepared = requests.Request(
+                method,
+                action,
+                data=fields,
+                files={
+                    str(name): (
+                        f"{name}.bin",
+                        str(content).encode("utf-8"),
+                        "application/octet-stream",
+                    )
+                    for name, content in file_values.items()
+                },
+            ).prepare()
+            action = str(prepared.url)
+            body = prepared.body
+            headers = {**headers, "Content-Type": str(prepared.headers["Content-Type"])}
         payload = {
             "method": method,
             "url": action,
             "params": fields if method == "GET" else {},
-            "data": fields if method != "GET" else {},
-            "headers": request_cfg.get("headers", {}),
+            "data": body,
+            "headers": headers,
             "allow_redirects": request_cfg.get("allow_redirects", True),
         }
         synthetic_step = {**step, "tool": "http_request", "params": payload}
-        return self.run(synthetic_step, {"runners": {"builtin": {"kind": "http_request"}}})
+        wargame = "ctf_wargame" in (step.get("signal_packs") or [])
+        session = self._session(action) if wargame else None
+        prior_cookies = {cookie.name: cookie.value for cookie in session.cookies} if session is not None else {}
+        result = self.run(synthetic_step, {"runners": {"builtin": {"kind": "http_request"}}})
+        if session is None or result.get("exit_code") != 0:
+            return result
+        cookies = [(cookie.name, cookie.value) for cookie in session.cookies]
+        if not any(prior_cookies.get(name) != value and value.count(".") == 2 for name, value in cookies):
+            return result
+        landing_url = str(result.get("poc_evidence", {}).get("request_url", ""))
+        if self._session_key(landing_url) != self._session_key(action):
+            return result
+        allowlist = self._scope_allowlist(step)
+        with requests.Session() as control_session:
+            control_session.verify = self.tls_verify
+
+            def scoped_get(url: str, headers: dict[str, str]) -> requests.Response | None:
+                response, _ = self._request_with_scope(
+                    control_session,
+                    method="GET",
+                    url=url,
+                    params={},
+                    data=None,
+                    json_body=None,
+                    headers=headers,
+                    timeout=min(int(step.get("timeout_sec", 60)), 30),
+                    allow_redirects=False,
+                    allowlist=allowlist,
+                    apply_session_defaults=False,
+                )
+                return response
+
+            try:
+                observations, summary = replay_unsigned_jwt(
+                    cookies=cookies, landing_url=landing_url, scoped_get=scoped_get
+                )
+            except (HTTPRequestBudgetExceeded, requests.RequestException) as exc:
+                result["stderr"] = f"JWT replay stopped: {exc}"
+                return result
+        result["observations"].extend(observations)
+        if summary:
+            result["stdout"] += "\n" + summary
+        return result
 
     def run(self, step: dict, tool: dict) -> dict:
         run_metrics = self._run_metrics.get()
@@ -1546,6 +1641,28 @@ class HTTPRunner:
             packs=step.get("signal_packs"),
             response_url_override=persisted_response_url,
         )
+        if (
+            "ctf_wargame" in (step.get("signal_packs") or [])
+            and method == "POST"
+            and isinstance(data, str)
+            and "xml" in str(headers.get("Content-Type", headers.get("content-type", ""))).lower()
+            and any(item.get("value") == "flag_like_secret_disclosed" for item in observations)
+            and any(token in urlparse(url).path.lower() for token in ("soap", "xml"))
+        ):
+            def send_xml_control(body: str) -> requests.Response | None:
+                control, denial = self._request_with_scope(
+                    session, method=method, url=url, params=params, data=body,
+                    json_body=None, headers=headers, timeout=timeout,
+                    allow_redirects=False, allowlist=allowlist,
+                )
+                return None if denial is not None else control
+
+            try:
+                xxe_finding = confirm_file_entity(data, response, send_xml_control)
+            except (HTTPRequestBudgetExceeded, requests.RequestException):
+                xxe_finding = None
+            if xxe_finding is not None:
+                observations.append(xxe_finding)
         title = next((item["value"][6:] for item in observations if item.get("type") == "service" and str(item.get("value", "")).startswith("title:")), "")
         stdout_lines = [
             f"URL: {persisted_response_url}",

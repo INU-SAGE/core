@@ -76,6 +76,29 @@ def test_report_confirmed_findings_empty_state():
     assert "No deterministic findings confirmed" in report
 
 
+def test_report_separates_flag_impact_from_unconfirmed_root_cause():
+    evidence = EvidenceStore(
+        items=[
+            {
+                "evidence_id": "evi-flag",
+                "step": {"tool": "http_request", "target": "http://t", "params": {}},
+                "runner": "builtin",
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": "",
+                "observations": [{"type": "secret", "value": "FLAG{redacted}", "confidence": 0.99}],
+            }
+        ],
+        claims=[],
+    )
+
+    report = build_markdown_report("http://t", KnowledgeGraph(), evidence)
+
+    assert "Root-cause findings: `0 confirmed`" in report
+    assert "Confirmed impact evidence: `1`" in report
+    assert "captured 1 confirmed impact evidence" in report
+
+
 def test_candidate_status_is_scoped_to_matching_surface():
     candidates = [
         {

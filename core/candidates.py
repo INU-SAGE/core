@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-import json
 import re
 from typing import Any
 
@@ -59,6 +58,7 @@ class CandidateQueue:
         ("SQLi", re.compile(r"\bsqli\b|sql[ _]?injection|sql[ _]?(?:error|syntax)|\bsql\b")),
         ("SensitiveFileExposure", re.compile(r"exposed_(?:env|git)|directory[ _-]?listing|sensitive[ _-]?file[ _-]?exposure")),
         ("LFI", re.compile(r"\blfi\b|file_read|/etc/passwd|path[ _-]?traversal")),
+        ("UnsafeDeserialization", re.compile(r"\b(?:unsafe[ _-]?)?deserializ|\bunserializ")),
         ("SSRF", re.compile(r"\bssrf\b")),
         ("IDOR", re.compile(r"\bidor\b|object identifier|insecure direct")),
         ("CSRF", re.compile(r"\bcsrf\b|cross[ _-]?site request")),
@@ -84,8 +84,6 @@ class CandidateQueue:
             score += 0.12
         if obs_type in {"candidate_signal", "auth_signal", "attack_surface"}:
             score += 0.1
-        if obs_type in {"form", "parameter"}:
-            score += 0.04
         if tool in {"http_request", "form_submit", "browser_visit"}:
             score += 0.08
         if any(token in stdout.lower() for token in ("flag{", "uid=", "gid=", "root:x:0:0", "secret", "token")):
@@ -121,8 +119,6 @@ class CandidateQueue:
                     "candidate_signal",
                     "attack_surface",
                     "auth_signal",
-                    "form",
-                    "parameter",
                     "diff_finding",
                     "oob_finding",
                 }:
@@ -143,22 +139,6 @@ class CandidateQueue:
                     prefix, rest = value.split(":", 1)
                     vuln_class = cls._class_from_text(prefix)
                     candidate_surface = rest or surface
-                elif obs_type == "form":
-                    vuln_class = "InputValidation"
-                    try:
-                        parsed = json.loads(value)
-                    except Exception:
-                        parsed = {}
-                    if isinstance(parsed, dict):
-                        candidate_surface = str(parsed.get("action") or surface)
-                        fields = parsed.get("fields")
-                        if isinstance(fields, list) and fields:
-                            candidate_parameter = str(fields[0])
-                elif obs_type == "parameter":
-                    vuln_class = cls._class_from_text(f"parameter {value} {surface}")
-                    if vuln_class == "Other":
-                        vuln_class = "InputValidation"
-                    candidate_parameter = value or parameter
                 else:
                     vuln_class = cls._class_from_text(f"{obs_type} {value} {stdout[:500]}")
                 score = cls._score_signal(obs_type, value, confidence, tool, stdout)
@@ -216,7 +196,15 @@ class CandidateQueue:
                 existing.source_tools = sorted(meta["tools"])
                 existing.signal_types = sorted(meta["signal_types"])
 
-        ordered = sorted(by_key.values(), key=lambda item: item.score, reverse=True)
+        ordered = sorted(
+            by_key.values(),
+            key=lambda item: (
+                "diff_finding" in item.signal_types or "oob_finding" in item.signal_types,
+                item.vuln_class not in {"Other", "InputValidation", "InfoLeak"},
+                item.score,
+            ),
+            reverse=True,
+        )
         if limit is not None and limit >= 0:
             ordered = ordered[:limit]
         return cls(candidates=ordered)

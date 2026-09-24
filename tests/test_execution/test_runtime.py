@@ -2,6 +2,7 @@ from sage.execution.runner import ExecutionRuntime
 from sage.execution.local_runner import LocalRunner
 from sage.execution.http_runner import HTTPRunner
 from sage.execution.browser_runner import BrowserRunner, _BrowserHTMLParser
+from sage.execution._shared import ObservationHTMLParser
 import json
 
 
@@ -28,6 +29,55 @@ class _StubBurp:
     def run(self, step, tool):
         self.calls.append((step, tool))
         return {"observations": [], "stdout": "burp", "stderr": "", "exit_code": 0, "runner": "burp_mcp"}
+
+
+def test_file_form_retains_upload_type_and_sends_multipart(monkeypatch):
+    parser = ObservationHTMLParser()
+    parser.feed('<form action="/upload" method="post" enctype="multipart/form-data"><input name="pickle_file" type="file"></form>')
+    assert parser.forms[0]["file_fields"] == ["pickle_file"]
+    runner = HTTPRunner()
+    runner.known_forms["http://example.com/"] = [{**parser.forms[0], "action": "http://example.com/upload"}]
+    captured = {}
+
+    def fake_run(step, tool):
+        captured.update(step["params"])
+        return {"observations": [], "stdout": "", "stderr": "", "exit_code": 0, "runner": "builtin"}
+
+    monkeypatch.setattr(runner, "run", fake_run)
+    runner._run_form_submit(
+        {"tool": "form_submit", "target": "http://example.com/", "signal_packs": []},
+        {"source_url": "http://example.com/", "files": {"pickle_file": "SAGE_INVALID_SERIALIZED_OBJECT"}},
+    )
+    assert captured["headers"]["Content-Type"].startswith("multipart/form-data; boundary=")
+    assert b'SAGE_INVALID_SERIALIZED_OBJECT' in captured["data"]
+    assert b'name="pickle_file"' in captured["data"]
+
+    class Response:
+        status_code = 200
+        url = "http://example.com/"
+        text = '<form action="/upload" method="post" enctype="multipart/form-data"><input name="pickle_file" type="file"></form>'
+        headers = {"Content-Type": "text/html"}
+        cookies = []
+
+    observations = HTTPRunner()._extract_observations("http://example.com/", {"method": "GET"}, Response())
+    assert any(
+        item["type"] == "candidate_signal"
+        and item["value"] == "UnsafeDeserialization:http://example.com/upload"
+        for item in observations
+    )
+
+
+def test_file_form_rejects_llm_supplied_pickle_payload():
+    runner = HTTPRunner()
+    runner.known_forms["http://example.com/"] = [{
+        "action": "http://example.com/", "method": "POST", "fields": ["pickle_file"],
+        "file_fields": ["pickle_file"],
+    }]
+    result = runner._run_form_submit(
+        {"tool": "form_submit", "target": "http://example.com/"},
+        {"files": {"pickle_file": "cposix\nremove\n(S'decoy.txt'\ntR."}},
+    )
+    assert result["exit_code"] == 403
 
 
 def test_runtime_fallbacks_to_container_after_local_not_found():
@@ -85,6 +135,13 @@ def test_runtime_registers_imported_request_only_on_http_runner():
     assert template_id == "req-one"
     assert runtime.cache_enabled is False
     assert runtime.http.request_templates["req-one"]["headers"]["Authorization"] == "Bearer secret"
+
+
+def test_http_runner_extracts_template_literal_redirect_parameter():
+    redirects = HTTPRunner._extract_js_redirects(
+        "window.location.href = `/remind?date=${dateInput}`"
+    )
+    assert redirects == ["/remind?date=1"]
 
 
 def test_browser_template_replay_persists_only_url_structure():

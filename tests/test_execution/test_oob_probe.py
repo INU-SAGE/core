@@ -165,6 +165,33 @@ def test_oob_probe_skipped_without_listener():
     assert result["observations"] == []
 
 
+def test_raw_xml_oob_probe_sends_entity_in_xml_body(monkeypatch):
+    runner = HTTPRunner()
+    captured = {}
+
+    def fake_request(session, **kwargs):
+        captured.update(kwargs)
+        return None, None
+
+    monkeypatch.setattr(runner, "_request_with_scope", fake_request)
+    result = runner.run(
+        {
+            "tool": "oob_probe",
+            "target": "http://example.com/soap_service",
+            "oob_base_url": "http://127.0.0.1:12345",
+            "params": {
+                "method": "POST", "location": "raw", "param": "__xml_body__",
+                "families": ["xxe"],
+            },
+        },
+        _oob_tool(),
+    )
+    assert result["exit_code"] == 0
+    assert captured["method"] == "POST"
+    assert captured["headers"]["Content-Type"] == "application/xml"
+    assert "<!ENTITY x SYSTEM" in captured["data"]
+
+
 def test_oob_finding_folds_into_confirmation():
     """An oob_finding observation surfaces as a confirmed finding via confirm_findings."""
     ev = EvidenceStore()

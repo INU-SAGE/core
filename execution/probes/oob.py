@@ -92,7 +92,10 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             json_body = materialized.get("json")
             headers = ctx.normalize_mapping(materialized.get("headers"))
         elif param:
-            if location == "data":
+            if location == "raw":
+                data = value
+                headers = {"Content-Type": "application/xml"}
+            elif location == "data":
                 data = {param: value}
             else:
                 params = {param: value}

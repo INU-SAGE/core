@@ -70,6 +70,48 @@ def test_candidate_queue_limit_keeps_top_k():
     assert queue.candidates[1].surface.endswith("/2")
 
 
+def test_forms_and_parameter_names_do_not_displace_vulnerability_evidence():
+    evidence = EvidenceStore()
+    for index in range(8):
+        evidence.add(
+            step={"tool": "http_request", "target": f"http://example.com/form/{index}"},
+            result={"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": ""},
+            observations=[
+                {"type": "form", "value": '{"fields":["password"]}', "confidence": 0.95},
+                {"type": "parameter", "value": "password", "confidence": 0.95},
+            ],
+        )
+    evidence.add(
+        step={"tool": "oob_probe", "target": "http://example.com/soap_service"},
+        result={"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{"type": "oob_finding", "value": "XXE", "status": "confirmed", "confidence": 0.93}],
+    )
+    queue = CandidateQueue.from_evidence("http://example.com", evidence, limit=5)
+    assert [candidate.vuln_class for candidate in queue.candidates] == ["XXE"]
+
+
+def test_specific_unverified_candidate_is_kept_ahead_of_generic_noise():
+    evidence = EvidenceStore()
+    for index in range(8):
+        evidence.add(
+            step={"tool": "http_request", "target": f"http://example.com/{index}"},
+            result={"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": ""},
+            observations=[{"type": "vuln", "value": "server_error_from_input", "confidence": 0.95}],
+        )
+    evidence.add(
+        step={"tool": "http_request", "target": "http://example.com/upload"},
+        result={"runner": "builtin", "exit_code": 0, "stdout": "", "stderr": ""},
+        observations=[{
+            "type": "candidate_signal",
+            "value": "UnsafeDeserialization:http://example.com/upload",
+            "confidence": 0.65,
+        }],
+    )
+    queue = CandidateQueue.from_evidence("http://example.com", evidence, limit=5)
+    assert queue.candidates[0].vuln_class == "UnsafeDeserialization"
+    assert queue.candidates[0].state == "discovered"
+
+
 def test_candidate_queue_promotes_deterministic_surface_signals():
     evidence = EvidenceStore()
     evidence.add(

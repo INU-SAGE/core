@@ -105,13 +105,17 @@ class ObservationHTMLParser(HTMLParser):
             self._current_form = {
                 "action": attr_map.get("action", ""),
                 "method": (attr_map.get("method", "get") or "get").upper(),
+                "enctype": attr_map.get("enctype", ""),
                 "fields": [],
+                "file_fields": [],
             }
             return
         if tag in {"input", "textarea", "select"} and self._current_form is not None:
             name = attr_map.get("name", "").strip()
             if name:
                 self._current_form["fields"].append(name)
+                if tag == "input" and attr_map.get("type", "").lower() == "file":
+                    self._current_form["file_fields"].append(name)
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()

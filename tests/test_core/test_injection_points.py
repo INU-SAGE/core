@@ -36,6 +36,15 @@ def test_json_form_uses_json_location():
     assert pts[0]["location"] == "json"
 
 
+def test_file_input_is_not_a_text_injection_point():
+    form = _form("http://t/upload", "POST", ["pickle_file", "note"], enctype="multipart/form-data")
+    value = json.loads(form["value"])
+    value["file_fields"] = ["pickle_file"]
+    form["value"] = json.dumps(value)
+    pts = injection_points([], [form])
+    assert [point["param"] for point in pts] == ["note"]
+
+
 def test_query_and_form_points_combine_and_dedupe():
     pts = injection_points(
         ["http://t/s?q=1", "http://t/s?q=1"],  # duplicate endpoint

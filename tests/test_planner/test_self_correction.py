@@ -1,4 +1,5 @@
 from sage.core.planner import AdaptivePlannerSelfCorrection
+import json
 import shlex
 
 
@@ -57,6 +58,50 @@ def test_self_correction_prefers_llm_steps_over_heuristic_followups(monkeypatch)
     next_steps = planner.self_correct(step, result, observations=observations, scan_mode="balanced")
 
     assert [item["tool"] for item in next_steps] == ["whatweb"]
+
+
+def test_self_correction_keeps_default_login_attempt_when_llm_suggests_other_work(monkeypatch):
+    monkeypatch.delenv("SAGE_OFFLINE_MODE", raising=False)
+
+    class _StubLLM:
+        def generate_json(self, system_prompt: str, user_prompt: str):
+            return {"rationale": "Inspect the login page.", "next_steps": [{"tool": "whatweb", "target": "web", "params": {}}]}
+
+    planner = AdaptivePlannerSelfCorrection(llm=_StubLLM())
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "url": "http://example.com/login"}}
+    observations = [{"type": "form", "value": "{\"action\": \"http://example.com/login\", \"method\": \"POST\", \"fields\": [\"username\", \"password\"], \"source_url\": \"http://example.com/login\"}"}]
+
+    next_steps = planner.self_correct(
+        step=step, result={"exit_code": 0}, observations=observations, profile="exploit",
+        completed_tools=set(), pending_tools=set(), scan_mode="quick", instruction="authorized wargame SSTI", force=True,
+    )
+
+    form_fields = [item["params"]["fields"] for item in next_steps if item["tool"] == "form_submit"]
+    assert {"username": "user", "password": "user"} in form_fields
+
+
+def test_serialized_upload_form_keeps_safe_malformed_probe():
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    form = {
+        "action": "http://example.com/upload",
+        "method": "POST",
+        "enctype": "multipart/form-data",
+        "fields": ["pickle_file"],
+        "file_fields": ["pickle_file"],
+        "source_url": "http://example.com/",
+    }
+    steps = planner.self_correct(
+        step={"tool": "http_request", "target": "http://example.com/", "params": {}},
+        result={"exit_code": 0},
+        observations=[{"type": "form", "value": json.dumps(form)}],
+        profile="exploit", scan_mode="quick", instruction="authorized wargame", force=True,
+    )
+    assert any(
+        step["tool"] == "form_submit"
+        and step["params"].get("files") == {"pickle_file": "SAGE_INVALID_SERIALIZED_OBJECT"}
+        for step in steps
+    )
 
 
 def test_http_request_self_correct_skips_static_assets_and_limits_followups():

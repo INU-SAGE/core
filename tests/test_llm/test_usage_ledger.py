@@ -23,3 +23,20 @@ def test_missing_provider_cost_is_reported_honestly():
     assert ledger.summary()["known_provider_cost_usd"] == 0.0
     assert ledger.summary()["provider_cost_complete"] is False
     assert ledger.summary()["cost_enforcement"] == "lower_bound_only_provider_cost_missing"
+
+
+def test_known_model_uses_versioned_rate_card_when_provider_omits_cost():
+    ledger = LLMUsageLedger(max_cost_usd=1.0)
+    ledger.record(
+        envelope={"usage": {"input_tokens": 1_000_000, "output_tokens": 100_000, "input_tokens_details": {"cached_tokens": 100_000}}},
+        provider="openai",
+        model="gpt-5.6-luna",
+        role="planner",
+        latency_ms=1,
+        status="ok",
+    )
+    summary = ledger.summary()
+    assert summary["provider_cost_usd"] is None
+    assert summary["estimated_cost_usd"] == 0.302
+    assert summary["rate_card_version"] == "2026-09-24"
+    assert summary["cost_enforcement"] == "enforced_from_rate_card_estimate"

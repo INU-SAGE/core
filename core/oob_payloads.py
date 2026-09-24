@@ -76,8 +76,10 @@ def family_payload(family: str, base_value: str, callback_url: str) -> str | Non
     return None
 
 
-def _families_for_param(name: str, baseline_value: str = "") -> list[str]:
+def _families_for_param(name: str, baseline_value: str = "", location: str = "query") -> list[str]:
     lowered = name.lower()
+    if location == "raw" and "xml" in lowered:
+        return ["xxe"]
     families: list[str] = []
     if is_urlish_parameter(lowered) or is_absolute_url_value(baseline_value):
         families.append("ssrf")
@@ -96,7 +98,7 @@ def _families_for_param(name: str, baseline_value: str = "") -> list[str]:
 
 def oob_probe_params_at(url: str, param: str, location: str, baseline_value: str, method: str = "GET") -> dict[str, Any] | None:
     """Build ``oob_probe`` params for a specific injection point (any param / body field)."""
-    families = _families_for_param(param, baseline_value)
+    families = _families_for_param(param, baseline_value, location)
     if not families:
         return None
     return {
