@@ -25,6 +25,8 @@ evidence = [
 ]
 dev = [
   "pytest>=8.0",
+  # starlette.testclient needs httpx; without it the UI tests abort collection.
+  "httpx>=0.27",
 ]
 dashboard = [
   "fastapi>=0.115",

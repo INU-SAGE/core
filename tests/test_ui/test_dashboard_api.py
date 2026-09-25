@@ -11,8 +11,14 @@ from pathlib import Path
 
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="dashboard extra not installed")
-from fastapi.testclient import TestClient  # noqa: E402
+# TestClient needs both fastapi and httpx. Guard both, and import through the guard,
+# so a machine without the dashboard extra skips these tests instead of failing the
+# whole suite at collection time.
+pytest.importorskip("fastapi", reason="dashboard extra not installed")
+pytest.importorskip("httpx", reason="dev extra not installed")
+TestClient = pytest.importorskip(
+    "fastapi.testclient", reason="dashboard extra not installed"
+).TestClient
 
 from ui.server.app import create_app  # noqa: E402
 from ui.server.artifacts import ArtifactNotFound, ArtifactStore  # noqa: E402
