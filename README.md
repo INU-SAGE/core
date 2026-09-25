@@ -476,6 +476,45 @@ discovered form fields to drive custom DOM widgets, turn DOM/unescaped-output SA
 into browser confirmation steps, and—only in an authorized exploit profile—chain a confirmed
 XSS parameter into a same-origin report/bot form discovered from collected form observations.
 
+## Web Dashboard
+
+A browser dashboard for browsing the artifact store and starting scans. It is an
+operator tool bound to loopback: the API can execute scans, so do not expose the port.
+
+```bash
+python3 -m pip install -e '.[dashboard]' --no-build-isolation
+(cd ui/web && npm install && npm run build)
+sage-dashboard                      # http://127.0.0.1:8787
+```
+
+During frontend work, run the API and the Vite dev server side by side; Vite proxies
+`/api` to port 8787:
+
+```bash
+sage-dashboard &
+(cd ui/web && npm run dev)          # http://127.0.0.1:5173
+```
+
+Screens:
+
+- **Targets** — search and page through every `artifacts/<target>/` directory, then drill
+  into its runs.
+- **Run** — verdict, score, and budget tiles, plus tabs for the candidate queue, findings
+  with their linked evidence JSON, verification dimensions and confirmation records,
+  metrics, and the generated reports.
+- **Scans** — start a run with a profile, scan mode, request/RPS caps, and instruction;
+  watch its log stream live over server-sent events; stop it; jump to its artifacts.
+
+Safety properties the dashboard enforces:
+
+- **A scope rule is mandatory.** An empty allowlist makes `ScopeGuard` permit every host,
+  so the API refuses to start a scan without one.
+- **No shell.** Scans run as an argv list through `subprocess`, never a shell string, and
+  every option is validated against a fixed set before it reaches that list.
+- **No client-built paths.** Target, run, and evidence names are resolved by exact match
+  against a directory listing, so `..` cannot escape `artifacts/`.
+- Scans run in their own process group, so stopping one also stops the tools it spawned.
+
 ## Artifacts
 
 Runs write outputs under target-scoped artifact directories:

@@ -26,9 +26,14 @@ evidence = [
 dev = [
   "pytest>=8.0",
 ]
+dashboard = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+]
 
 [project.scripts]
 sage = "sage.app.cli:main"
+sage-dashboard = "ui.server.__main__:main"
 
 [tool.setuptools]
 include-package-data = false
