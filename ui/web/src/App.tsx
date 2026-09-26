@@ -1,4 +1,4 @@
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
 import TargetsPage from "./pages/TargetsPage";
 import TargetRunsPage from "./pages/TargetRunsPage";
 import RunPage from "./pages/RunPage";
@@ -8,24 +8,25 @@ import ScanDetailPage from "./pages/ScanDetailPage";
 export default function App() {
   return (
     <div className="shell">
-      <nav className="rail">
-        <div className="rail-mark">SAGE</div>
-        <NavLink to="/targets" className="rail-link">Targets</NavLink>
-        <NavLink to="/scans" className="rail-link">Scans</NavLink>
-        <p className="rail-note">
-          Operator tool that can start scans. Bind it to 127.0.0.1 only.
-        </p>
-      </nav>
-      <main className="canvas">
-        <Routes>
-          <Route path="/" element={<Navigate to="/targets" replace />} />
-          <Route path="/targets" element={<TargetsPage />} />
-          <Route path="/targets/:target" element={<TargetRunsPage />} />
-          <Route path="/targets/:target/:run" element={<RunPage />} />
-          <Route path="/scans" element={<ScansPage />} />
-          <Route path="/scans/:scanId" element={<ScanDetailPage />} />
-          <Route path="*" element={<div className="blank"><strong>No such page.</strong>Pick a target or a scan on the left.</div>} />
-        </Routes>
+      <aside className="rail">
+        <Link to="/targets" className="rail-brand" aria-label="SAGE 홈">SAGE</Link>
+        <nav className="rail-nav" aria-label="주 메뉴">
+          <NavLink to="/targets" className="rail-link">Target</NavLink>
+          <NavLink to="/scans" className="rail-link">스캔</NavLink>
+        </nav>
+      </aside>
+      <main className="workspace">
+        <div className="canvas">
+          <Routes>
+            <Route path="/" element={<Navigate to="/targets" replace />} />
+            <Route path="/targets" element={<TargetsPage />} />
+            <Route path="/targets/:target" element={<TargetRunsPage />} />
+            <Route path="/targets/:target/:run" element={<RunPage />} />
+            <Route path="/scans" element={<ScansPage />} />
+            <Route path="/scans/:scanId" element={<ScanDetailPage />} />
+            <Route path="*" element={<div className="blank"><strong>페이지를 찾을 수 없습니다.</strong>왼쪽 메뉴에서 대상 또는 스캔을 선택하세요.</div>} />
+          </Routes>
+        </div>
       </main>
     </div>
   );

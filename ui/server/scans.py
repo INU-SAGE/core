@@ -50,6 +50,21 @@ class ScanOptions:
     max_rps: float | None = None
     max_wall_time: float | None = None
     max_candidates: int | None = None
+    llm_budget_usd: float | None = None
+    program_rules: str = ""
+    passive_only: bool = False
+    triage_with_llm: bool = False
+    auto_auth: bool = False
+    auto_idor: bool = False
+    wargame: bool = False
+    poc: bool = False
+    burp: bool = False
+    interactive_login: bool = False
+    login_url: str = ""
+    login_complete_url: str = ""
+    login_browser: str = "chromium"
+    login_timeout: int = 300
+    auth_scope: list[str] = field(default_factory=list)
 
     @classmethod
     def parse(cls, payload: dict[str, Any]) -> "ScanOptions":
@@ -91,6 +106,44 @@ class ScanOptions:
         instruction = str(payload.get("instruction", "") or "").strip()
         if len(instruction) > 2000:
             raise ScanRequestError("instruction is too long")
+        program_rules = str(payload.get("program_rules", "") or "").strip()
+        if len(program_rules) > 10_000:
+            raise ScanRequestError("program_rules is too long")
+        passive_only = _flag(payload, "passive_only")
+        triage_with_llm = _flag(payload, "triage_with_llm")
+        offline = _flag(payload, "offline")
+        wargame = _flag(payload, "wargame")
+        poc = _flag(payload, "poc")
+        burp = _flag(payload, "burp")
+        if triage_with_llm and not passive_only:
+            raise ScanRequestError("triage_with_llm requires passive_only")
+        if triage_with_llm and offline:
+            raise ScanRequestError("triage_with_llm cannot run offline")
+        if passive_only and (wargame or poc or burp):
+            raise ScanRequestError("passive_only cannot use wargame, poc, or burp")
+        interactive_login = _flag(payload, "interactive_login")
+        login_url = str(payload.get("login_url", "") or "").strip()
+        complete_url = str(payload.get("login_complete_url", "") or "").strip()
+        login_browser = str(payload.get("login_browser", "chromium") or "chromium").strip()
+        auth_scope = payload.get("auth_scope") or []
+        if not isinstance(auth_scope, list) or len(auth_scope) > 16:
+            raise ScanRequestError("auth_scope must be a list of at most 16 host rules")
+        auth_scope = [str(item).strip() for item in auth_scope if str(item).strip()]
+        if any(not _SCOPE_RULE.fullmatch(rule) for rule in auth_scope):
+            raise ScanRequestError("invalid auth_scope rule")
+        if login_browser not in {"chromium", "chrome", "msedge"}:
+            raise ScanRequestError("login_browser must be chromium, chrome, or msedge")
+        if len(login_url) > 2048 or len(complete_url) > 2048:
+            raise ScanRequestError("login URL is too long")
+        if interactive_login:
+            if not complete_url:
+                raise ScanRequestError("login_complete_url is required for dashboard login")
+            if login_url:
+                parsed_login = urlparse(login_url)
+                if parsed_login.scheme not in {"http", "https"} or not parsed_login.hostname:
+                    raise ScanRequestError("login_url must be an http or https URL")
+        elif login_url or complete_url or auth_scope:
+            raise ScanRequestError("login options require interactive_login")
 
         return cls(
             target=target,
@@ -98,11 +151,26 @@ class ScanOptions:
             profile=profile,
             scan_mode=scan_mode,
             instruction=instruction,
-            offline=bool(payload.get("offline", False)),
+            offline=offline or (passive_only and not triage_with_llm),
             max_requests=_optional_int(payload.get("max_requests"), "max_requests", 1, 1_000_000),
             max_rps=_optional_float(payload.get("max_rps"), "max_rps", 0.01, 1000.0),
             max_wall_time=_optional_float(payload.get("max_wall_time"), "max_wall_time", 1.0, 86_400.0),
             max_candidates=_optional_int(payload.get("max_candidates"), "max_candidates", 1, 1000),
+            llm_budget_usd=_optional_float(payload.get("llm_budget_usd"), "llm_budget_usd", 0.01, 10_000.0),
+            program_rules=program_rules,
+            passive_only=passive_only,
+            triage_with_llm=triage_with_llm,
+            auto_auth=_flag(payload, "auto_auth"),
+            auto_idor=_flag(payload, "auto_idor"),
+            wargame=wargame,
+            poc=poc,
+            burp=burp,
+            interactive_login=interactive_login,
+            login_url=login_url,
+            login_complete_url=complete_url,
+            login_browser=login_browser,
+            login_timeout=_optional_int(payload.get("login_timeout", 300), "login_timeout", 1, 3600) or 300,
+            auth_scope=auth_scope,
         )
 
     def argv(self) -> list[str]:
@@ -131,7 +199,39 @@ class ScanOptions:
             argv += ["--max-wall-time", str(self.max_wall_time)]
         if self.max_candidates is not None:
             argv += ["--max-candidates", str(self.max_candidates)]
+        if self.llm_budget_usd is not None:
+            argv += ["--llm-budget-usd", str(self.llm_budget_usd)]
+        if self.program_rules:
+            argv += ["--program-rules", self.program_rules]
+        if self.passive_only:
+            argv.append("--passive-only")
+        if self.triage_with_llm:
+            argv.append("--triage-with-llm")
+        if self.auto_auth:
+            argv.append("--auto-auth")
+        if self.auto_idor:
+            argv.append("--auto-idor")
+        if self.wargame:
+            argv.append("--wargame")
+        if self.poc:
+            argv.append("--poc")
+        if self.burp:
+            argv += ["--burp", "--approve-burp"]
+        if self.interactive_login:
+            argv += ["--interactive-login", "--login-complete-url", self.login_complete_url]
+            argv += ["--login-browser", self.login_browser, "--login-timeout", str(self.login_timeout)]
+            if self.login_url:
+                argv += ["--login-url", self.login_url]
+            for rule in self.auth_scope:
+                argv += ["--auth-scope", rule]
         return argv
+
+
+def _flag(payload: dict[str, Any], name: str) -> bool:
+    value = payload.get(name, False)
+    if not isinstance(value, bool):
+        raise ScanRequestError(f"{name} must be a boolean")
+    return value
 
 
 def _optional_int(value: Any, name: str, low: int, high: int) -> int | None:
@@ -199,6 +299,10 @@ class Scan:
     def to_dict(self) -> dict[str, Any]:
         with self._lock:
             line_count = self._line_count
+        display_argv = self.options.argv()
+        for flag in ("--instruction", "--program-rules"):
+            if flag in display_argv:
+                display_argv[display_argv.index(flag) + 1] = "[redacted]"
         return {
             "scan_id": self.scan_id,
             "status": self.status,
@@ -207,13 +311,20 @@ class Scan:
             "scan_mode": self.options.scan_mode,
             "scope": list(self.options.scope),
             "offline": self.options.offline,
+            "passive_only": self.options.passive_only,
+            "auto_auth": self.options.auto_auth,
+            "auto_idor": self.options.auto_idor,
+            "wargame": self.options.wargame,
+            "poc": self.options.poc,
+            "burp": self.options.burp,
+            "interactive_login": self.options.interactive_login,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "exit_code": self.exit_code,
             "error": self.error,
             "artifact_target": self.artifact_target,
             "log_lines": line_count,
-            "command": " ".join(shlex.quote(part) for part in self.options.argv()),
+            "command": " ".join(shlex.quote(part) for part in display_argv),
         }
 
 

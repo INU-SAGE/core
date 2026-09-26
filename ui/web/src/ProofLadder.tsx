@@ -11,9 +11,9 @@ export default function ProofLadder({ counts }: { counts: Record<Tier, number> }
   if (total === 0) {
     return (
       <div className="ladder">
-        <div className="ladder-claim">Nothing proven yet.</div>
+        <div className="ladder-claim">아직 확인된 결과가 없습니다.</div>
         <p className="quiet" style={{ marginTop: 8 }}>
-          This run recorded no confirmations. The candidate queue below shows what it explored.
+          이 실행에서 확정된 항목이 없습니다. 후보 탭에서 조사한 내용을 볼 수 있습니다.
         </p>
       </div>
     );
@@ -23,7 +23,7 @@ export default function ProofLadder({ counts }: { counts: Record<Tier, number> }
   return (
     <div className="ladder">
       <h2 className="ladder-claim" style={{ margin: 0 }}>
-        Proved {proven} of {total} claims.
+        {total}개 판정 중 <em>{proven}개 확인</em>
       </h2>
       <div className="ladder-bar" aria-hidden="true">
         {ORDER.flatMap((tier) =>

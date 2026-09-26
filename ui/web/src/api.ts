@@ -88,6 +88,13 @@ export type Scan = {
   scan_mode: string;
   scope: string[];
   offline: boolean;
+  passive_only: boolean;
+  auto_auth: boolean;
+  auto_idor: boolean;
+  wargame: boolean;
+  poc: boolean;
+  burp: boolean;
+  interactive_login: boolean;
   started_at: number;
   finished_at: number | null;
   exit_code: number | null;
@@ -133,6 +140,8 @@ export const api = {
     ),
   runs: (target: string) => request<{ target: string; items: RunSummary[] }>(`/api/runs?${qs({ target })}`),
   run: (target: string, run: string) => request<RunDetail>(`/api/run?${qs({ target, run })}`),
+  runDocument: <T,>(target: string, run: string, name: string) =>
+    request<T>(`/api/run/document?${qs({ target, run, name })}`),
   runText: async (target: string, run: string, name: string, lang: "ko" | "en" = "ko") => {
     const response = await fetch(`/api/run/text?${qs({ target, run, name, lang })}`);
     if (!response.ok) throw new ApiError(response.status, `${response.status}`);

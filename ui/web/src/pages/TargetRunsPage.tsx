@@ -20,29 +20,27 @@ export default function TargetRunsPage() {
   return (
     <>
       <div className="masthead">
-        <h1>Runs</h1>
+        <Link to="/targets" className="backlink">← 대상 자산</Link>
+        <h1>실행 기록 <small>{runs?.length ?? ""}</small></h1>
         <div className="subject">{runs?.[0]?.url ?? decoded}</div>
-        <div style={{ marginTop: 7 }}>
-          <Link to="/targets" className="backlink">All targets</Link>
-        </div>
       </div>
 
       <Alarm error={error} />
 
       {runs && runs.length === 0 ? (
-        <Blank title="This target has no runs." />
+        <Blank title="이 대상의 실행 기록이 없습니다." />
       ) : (
-        <div className="scroll-x">
+        <div className="scroll-x list-panel">
           <table className="sheet">
             <thead>
               <tr>
-                <th>Run</th>
-                <th>Outcome</th>
-                <th className="num">Candidates</th>
-                <th>Classes</th>
-                <th className="num">Requests</th>
-                <th className="num">Duration</th>
-                <th>When</th>
+                <th>실행</th>
+                <th>검증</th>
+                <th className="num">후보</th>
+                <th>취약점 유형</th>
+                <th className="num">HTTP</th>
+                <th className="num">소요 시간</th>
+                <th>수정</th>
               </tr>
             </thead>
             <tbody>
@@ -56,10 +54,10 @@ export default function TargetRunsPage() {
                   <td>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
                       {isTier(run.finding_verdict) && <Mark tier={run.finding_verdict} />}
-                      {run.finding_verdict === "confirmed" && "Proven"}
-                      {run.finding_verdict === "likely" && "Likely"}
-                      {run.finding_verdict === "suspected" && "Unproven"}
-                      {!isTier(run.finding_verdict) && <span className="quiet">No confirmation</span>}
+                      {run.finding_verdict === "confirmed" && "확인됨"}
+                      {run.finding_verdict === "likely" && "가능성 높음"}
+                      {run.finding_verdict === "suspected" && "미확인"}
+                      {!isTier(run.finding_verdict) && <span className="quiet">증거 없음</span>}
                     </span>
                   </td>
                   <td className="num">{run.candidate_count}</td>

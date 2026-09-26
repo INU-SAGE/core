@@ -178,6 +178,52 @@ def test_argv_is_a_list_with_no_shell_metacharacters() -> None:
     assert all(isinstance(part, str) for part in argv)
 
 
+def test_dashboard_exposes_scoped_advanced_scan_options() -> None:
+    options = ScanOptions.parse({
+        "target": "http://a.test/",
+        "scope": ["a.test"],
+        "program_rules": "Rate limit: 2 requests per second",
+        "llm_budget_usd": 2.0,
+        "auto_auth": True,
+        "auto_idor": True,
+        "wargame": True,
+        "poc": True,
+        "burp": True,
+    })
+    argv = options.argv()
+    assert argv[argv.index("--program-rules") + 1] == "Rate limit: 2 requests per second"
+    assert argv[argv.index("--llm-budget-usd") + 1] == "2.0"
+    assert {"--auto-auth", "--auto-idor", "--wargame", "--poc", "--burp", "--approve-burp"} <= set(argv)
+
+
+def test_passive_scan_rejects_conflicting_actions() -> None:
+    base = {"target": "http://a.test/", "scope": ["a.test"], "passive_only": True}
+    assert ScanOptions.parse(base).offline is True
+    assert ScanOptions.parse({**base, "triage_with_llm": True}).offline is False
+    with pytest.raises(ScanRequestError, match="passive_only"):
+        ScanOptions.parse({**base, "poc": True})
+    with pytest.raises(ScanRequestError, match="cannot run offline"):
+        ScanOptions.parse({**base, "triage_with_llm": True, "offline": True})
+    with pytest.raises(ScanRequestError, match="must be a boolean"):
+        ScanOptions.parse({**base, "burp": "false"})
+
+
+def test_dashboard_browser_login_requires_automatic_completion() -> None:
+    base = {"target": "https://app.example.com/", "scope": ["app.example.com"], "interactive_login": True}
+    with pytest.raises(ScanRequestError, match="login_complete_url"):
+        ScanOptions.parse(base)
+    options = ScanOptions.parse({
+        **base,
+        "login_url": "https://login.example.com/",
+        "login_complete_url": "**/dashboard*",
+        "login_browser": "chrome",
+        "auth_scope": ["login.example.com"],
+    })
+    argv = options.argv()
+    assert {"--interactive-login", "--login-complete-url", "--auth-scope"} <= set(argv)
+    assert argv[argv.index("--login-complete-url") + 1] == "**/dashboard*"
+
+
 def test_artifact_target_naming_matches_orchestrator() -> None:
     from sage.core.orchestrator import SAGECoreOrchestrator
 

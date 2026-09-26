@@ -499,11 +499,13 @@ Screens:
 
 - **Targets** — search and page through every `artifacts/<target>/` directory, then drill
   into its runs.
-- **Run** — verdict, score, and budget tiles, plus tabs for the candidate queue, findings
-  with their linked evidence JSON, verification dimensions and confirmation records,
-  metrics, and the generated reports.
-- **Scans** — start a run with a profile, scan mode, request/RPS caps, and instruction;
-  watch its log stream live over server-sent events; stop it; jump to its artifacts.
+- **Run** — confirmation records, candidate queue, linked evidence, the
+  `snapshot.json` evidence path, verification scores, metrics, and reports.
+- **Scans** — set target scope, scan depth and limits; expand advanced options for
+  natural-language program rules, automatic authentication and IDOR checks,
+  wargame/PoC, Burp MCP, and browser login. Browser login requires a completion
+  URL pattern because dashboard scans have no terminal input. Watch logs live,
+  stop the run, and open its artifacts.
 
 Safety properties the dashboard enforces:
 

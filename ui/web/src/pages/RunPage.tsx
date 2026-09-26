@@ -1,22 +1,23 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type Candidate, type Confirmation, type Finding, type RunDetail } from "../api";
-import ProofLadder from "../ProofLadder";
 import EvidenceRecord from "../EvidenceRecord";
 import ReportView from "../ReportView";
+import GraphView from "../GraphView";
 import {
   Alarm, Blank, Mark, Record, State, Strip,
   TIER_MEANING, fmtDuration, fmtNum, isTier, type Tier,
 } from "../util";
 
-type TabId = "claims" | "queue" | "evidence" | "review" | "facts" | "report";
+type TabId = "result" | "evidence" | "queue" | "graph" | "review" | "facts";
 
 export default function RunPage() {
   const { target = "", run = "" } = useParams();
   const decoded = decodeURIComponent(target);
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [tab, setTab] = useState<TabId>("claims");
+  const [tab, setTab] = useState<TabId>("result");
+  const [evidenceId, setEvidenceId] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -40,65 +41,52 @@ export default function RunPage() {
   return (
     <>
       <div className="masthead">
+        <Link to={`/targets/${encodeURIComponent(decoded)}`} className="backlink">← 실행 기록</Link>
         <h1>{run}</h1>
         <div className="subject">{detail?.summary.url ?? decoded}</div>
-        <div style={{ marginTop: 7 }}>
-          <Link to={`/targets/${encodeURIComponent(decoded)}`} className="backlink">
-            All runs for this target
-          </Link>
-        </div>
       </div>
 
       <Alarm error={error} />
-      {!detail && !error && <p className="quiet">Loading run</p>}
+      {!detail && !error && <p className="quiet">실행 결과를 불러오는 중…</p>}
 
       {detail && (
         <>
-          <ProofLadder counts={counts} />
-
           <Strip<TabId>
             active={tab}
             onSelect={setTab}
             tabs={[
-              { id: "claims", label: "Claims", count: confirmations.length },
-              { id: "queue", label: "Candidates", count: candidates.length },
-              { id: "evidence", label: "Evidence", count: detail.findings.length },
-              { id: "review", label: "Review" },
-              { id: "facts", label: "Run facts" },
-              { id: "report", label: "Report" },
+              { id: "result", label: "결과", count: counts.confirmed },
+              { id: "evidence", label: "증거", count: detail.findings.length },
+              { id: "queue", label: "후보", count: candidates.length },
+              { id: "graph", label: "흐름" },
+              { id: "review", label: "검토" },
+              { id: "facts", label: "수치" },
             ]}
           />
 
-          {tab === "claims" && <Claims confirmations={confirmations} />}
+          {tab === "result" && <div className="result-layout">
+            <section><h2>검증 결과</h2><Claims confirmations={confirmations} onEvidence={(id) => { setEvidenceId(id); setTab("evidence"); }} /></section>
+            <section className="report-panel"><h2>보고서</h2><Report target={decoded} run={run} /></section>
+          </div>}
           {tab === "queue" && <Queue candidates={candidates} />}
-          {tab === "evidence" && <Evidence target={decoded} run={run} findings={detail.findings} />}
+          {tab === "evidence" && <Evidence target={decoded} run={run} findings={detail.findings} focusId={evidenceId} />}
+          {tab === "graph" && <GraphView target={decoded} run={run} />}
           {tab === "review" && <Review data={verification} />}
           {tab === "facts" && <Facts metrics={detail.documents.metrics} summary={detail.summary} />}
-          {tab === "report" && <Report target={decoded} run={run} />}
         </>
       )}
     </>
   );
 }
 
-function Claims({ confirmations }: { confirmations: Confirmation[] }) {
+function Claims({ confirmations, onEvidence }: { confirmations: Confirmation[]; onEvidence: (id: string) => void }) {
   if (confirmations.length === 0) {
     return (
-      <Blank title="No confirmed claims.">
-        No observation met a deterministic confirmation rule. The candidates tab shows what was explored.
-      </Blank>
+      <Blank title="판정이 없습니다." />
     );
   }
-  const allDeterministic = confirmations.every((claim) => claim.llm_overridable === false);
-
   return (
-    <>
-      {allDeterministic && (
-        <p className="quiet" style={{ marginTop: 0 }}>
-          Every verdict below came from a deterministic rule. An LLM review can judge the run as a whole but cannot change these.
-        </p>
-      )}
-      <div className="ledger">
+    <div className="ledger">
       {confirmations.map((claim, index) => {
         const tier: Tier = isTier(claim.status) ? claim.status : "suspected";
         return (
@@ -108,52 +96,46 @@ function Claims({ confirmations }: { confirmations: Confirmation[] }) {
               <span className="ledger-title">{claim.vuln_class}</span>
               <State value={claim.status} />
               {claim.severity && <span className="quiet">{claim.severity}</span>}
-              <span className="ledger-score">{claim.confidence?.toFixed(2)}</span>
             </div>
 
-            <p className="ledger-note">{claim.rationale || TIER_MEANING[tier]}</p>
+            <div className="claim-reason"><span>{tier === "confirmed" ? "확정 근거" : "판정 근거"}</span><p>{claim.rationale || TIER_MEANING[tier]}</p></div>
 
             {claim.surface && (
               <div className="ledger-trace">
                 {claim.method ? `${claim.method} ` : ""}
                 {claim.surface}
-                {claim.parameter ? `  parameter ${claim.parameter}` : ""}
+                {claim.parameter ? `  매개변수 ${claim.parameter}` : ""}
               </div>
             )}
 
-            {(claim.signals?.length > 0 || claim.evidence_ids?.length > 0) && (
+            {claim.signals?.length > 0 && (
               <div className="ledger-trace">
-                {[...(claim.signals ?? []), ...(claim.evidence_ids ?? [])].map((token) => (
-                  // An evidence id is looked up by eye against the artifact tree, so it
-                  // must not break across lines at its hyphens.
-                  <span className="token" key={token}>{token}</span>
-                ))}
+                {(claim.signals ?? []).map((token) => <span className="token" key={token}>{token}</span>)}
               </div>
             )}
+            {(claim.evidence_ids ?? []).length > 0 && <div className="trail">
+              {claim.evidence_ids.map((id) => <button className="act small" key={id} onClick={() => onEvidence(id)}>증거 {id}</button>)}
+            </div>}
 
           </div>
         );
       })}
-      </div>
-    </>
+    </div>
   );
 }
 
 function Queue({ candidates }: { candidates: Candidate[] }) {
-  if (candidates.length === 0) return <Blank title="No candidates." />;
+  if (candidates.length === 0) return <Blank title="후보가 없습니다." />;
   return (
     <>
-      <p className="quiet" style={{ marginTop: 0 }}>
-        What the engine pulled from evidence and ranked for investigation. Separate from whether anything was confirmed.
-      </p>
       <div className="scroll-x">
         <table className="sheet">
           <thead>
             <tr>
-              <th>Class</th>
-              <th className="num">Score</th>
-              <th>Summary</th>
-              <th>Found by</th>
+              <th>유형</th>
+              <th className="num">점수</th>
+              <th>내용</th>
+              <th>수집 도구</th>
             </tr>
           </thead>
           <tbody>
@@ -167,7 +149,7 @@ function Queue({ candidates }: { candidates: Candidate[] }) {
                     {candidate.surface}
                   </div>
                   {candidate.missing?.length > 0 && (
-                    <div className="ledger-gap">Missing evidence: {candidate.missing.join(", ")}</div>
+                    <div className="ledger-gap">부족한 증거: {candidate.missing.join(", ")}</div>
                   )}
                 </td>
                 <td className="machine" style={{ color: "var(--muted)" }}>
@@ -182,10 +164,10 @@ function Queue({ candidates }: { candidates: Candidate[] }) {
   );
 }
 
-function Evidence({ target, run, findings }: { target: string; run: string; findings: Finding[] }) {
-  const first = findings.find((item) => item.evidence_files.length > 0);
+function Evidence({ target, run, findings, focusId }: { target: string; run: string; findings: Finding[]; focusId: string }) {
+  const first = findings.find((item) => item.evidence_files.some((file) => file.includes(focusId))) ?? findings.find((item) => item.evidence_files.length > 0);
   const [selected, setSelected] = useState<{ finding: string; file: string } | null>(
-    first ? { finding: first.finding_id, file: first.evidence_files[0] } : null,
+    first ? { finding: first.finding_id, file: first.evidence_files.find((file) => file.includes(focusId)) ?? first.evidence_files[0] } : null,
   );
   const [record, setRecord] = useState<Record<string, any> | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -201,7 +183,7 @@ function Evidence({ target, run, findings }: { target: string; run: string; find
   }, [target, run, selected]);
 
   if (findings.length === 0) {
-    return <Blank title="No stored evidence.">This run did not write a findings directory.</Blank>;
+    return <Blank title="저장된 증거가 없습니다.">이 실행에는 findings 디렉터리가 생성되지 않았습니다.</Blank>;
   }
 
   // Every finding on a single-surface run repeats the same URL; state it once instead.
@@ -242,7 +224,7 @@ function Evidence({ target, run, findings }: { target: string; run: string; find
                     </button>
                   ))}
                   {finding.evidence_files.length === 0 && (
-                    <span className="quiet">No evidence file</span>
+                    <span className="quiet">증거 파일 없음</span>
                   )}
                 </div>
               </div>
@@ -253,8 +235,8 @@ function Evidence({ target, run, findings }: { target: string; run: string; find
 
       <div>
         <Alarm error={error} />
-        {!selected && <p className="quiet">Pick an evidence file on the left.</p>}
-        {selected && !record && !error && <p className="quiet">Loading</p>}
+        {!selected && <p className="quiet">왼쪽에서 증거 파일을 선택하세요.</p>}
+        {selected && !record && !error && <p className="quiet">증거를 불러오는 중…</p>}
         {record && <EvidenceRecord record={record} />}
       </div>
     </div>
@@ -270,14 +252,14 @@ function Review({ data }: { data: Record<string, any> | null }) {
       <div>
         <p style={{ marginTop: 0 }}>{data.reason}</p>
         <div className="foot-facts">
-          <span>verdict {data.verdict ?? "—"}</span>
-          <span>score {data.final_score ?? "—"}</span>
-          <span>judge {data.judge_mode ?? "—"}</span>
+          <span>종합 판정 {data.verdict ?? "—"}</span>
+          <span>점수 {data.final_score ?? "—"}</span>
+          <span>검토 방식 {data.judge_mode ?? "—"}</span>
         </div>
 
         {Object.keys(dimensions).length > 0 && (
           <>
-            <h2>Scores by dimension</h2>
+            <h2>평가 항목별 점수</h2>
             {Object.entries(dimensions).map(([name, value]) => (
               <div className="meter" key={name}>
                 <span className="meter-name">{name}</span>
@@ -292,14 +274,14 @@ function Review({ data }: { data: Record<string, any> | null }) {
 
         {Array.isArray(data.next_actions) && data.next_actions.length > 0 && (
           <>
-            <h2>What to do next</h2>
+            <h2>다음 조치</h2>
             <ul>{data.next_actions.map((item: string, i: number) => <li key={i}>{item}</li>)}</ul>
           </>
         )}
 
         {data.llm_error && (
           <div className="aside" style={{ marginTop: 18 }}>
-No LLM was reachable, so this run was judged heuristically.
+LLM에 연결하지 못해 이 실행은 휴리스틱으로 검토했습니다.
             <div className="machine" style={{ marginTop: 5 }}>
               {String(data.llm_error).slice(0, 220)}
             </div>
@@ -308,7 +290,7 @@ No LLM was reachable, so this run was judged heuristically.
       </div>
 
       <div>
-        <h2>Strengths and risks</h2>
+        <h2>강점과 위험</h2>
         {Array.isArray(data.strengths) && data.strengths.length > 0 && (
           <ul>{data.strengths.map((item: string, i: number) => <li key={i}>{item}</li>)}</ul>
         )}
@@ -326,39 +308,39 @@ function Facts({ metrics, summary }: { metrics: Record<string, any> | null; summ
   const has = (value: unknown) => value != null && value !== "";
   const groups: { heading: string; rows: [string, string][] }[] = [
     {
-      heading: "Sent to the target",
+      heading: "대상으로 보낸 요청",
       rows: [
-        ["HTTP requests", fmtNum(summary.http_requests)],
-        ...(has(m.http_response_bytes) ? [["Response bytes", fmtNum(m.http_response_bytes)]] as [string, string][] : []),
-        ...(has(m.network_denied_requests) ? [["Blocked as out of scope", fmtNum(m.network_denied_requests)]] as [string, string][] : []),
-        ...(has(m.network_connect_tunnels) ? [["Proxy tunnels", fmtNum(m.network_connect_tunnels)]] as [string, string][] : []),
+        ["HTTP 요청", fmtNum(summary.http_requests)],
+        ...(has(m.http_response_bytes) ? [["응답 바이트", fmtNum(m.http_response_bytes)]] as [string, string][] : []),
+        ...(has(m.network_denied_requests) ? [["범위 밖 차단", fmtNum(m.network_denied_requests)]] as [string, string][] : []),
+        ...(has(m.network_connect_tunnels) ? [["프록시 터널", fmtNum(m.network_connect_tunnels)]] as [string, string][] : []),
       ],
     },
     {
-      heading: "What the engine did",
+      heading: "엔진 작업",
       rows: [
-        ["Steps completed", fmtNum(m.steps_completed)],
-        ...(has(m.failed_steps) ? [["Steps failed", fmtNum(m.failed_steps)]] as [string, string][] : []),
-        ...(has(m.steps_pruned) ? [["Steps pruned", fmtNum(m.steps_pruned)]] as [string, string][] : []),
-        ...(has(m.analysis_count) ? [["Analysis passes", fmtNum(m.analysis_count)]] as [string, string][] : []),
+        ["완료된 단계", fmtNum(m.steps_completed)],
+        ...(has(m.failed_steps) ? [["실패한 단계", fmtNum(m.failed_steps)]] as [string, string][] : []),
+        ...(has(m.steps_pruned) ? [["제외한 단계", fmtNum(m.steps_pruned)]] as [string, string][] : []),
+        ...(has(m.analysis_count) ? [["분석 횟수", fmtNum(m.analysis_count)]] as [string, string][] : []),
       ],
     },
     {
-      heading: "Time spent",
+      heading: "소요 시간",
       rows: [
-        ["Total", fmtDuration(summary.total_run_ms)],
-        ...(has(m.runner_ms) ? [["Running tools", fmtDuration(m.runner_ms)]] as [string, string][] : []),
-        ...(has(m.planner_ms) ? [["Planning", fmtDuration(m.planner_ms)]] as [string, string][] : []),
-        ...(has(m.queue_wait_ms) ? [["Queue wait", fmtDuration(m.queue_wait_ms)]] as [string, string][] : []),
+        ["전체", fmtDuration(summary.total_run_ms)],
+        ...(has(m.runner_ms) ? [["도구 실행", fmtDuration(m.runner_ms)]] as [string, string][] : []),
+        ...(has(m.planner_ms) ? [["계획", fmtDuration(m.planner_ms)]] as [string, string][] : []),
+        ...(has(m.queue_wait_ms) ? [["대기", fmtDuration(m.queue_wait_ms)]] as [string, string][] : []),
       ],
     },
     {
       heading: "LLM",
       rows: [
-        ["Calls used", `${fmtNum(m.llm?.used_calls)} / ${fmtNum(m.llm?.max_calls)}`],
-        ...(has(m.llm?.remaining_calls) ? [["Calls left", fmtNum(m.llm?.remaining_calls)]] as [string, string][] : []),
-        ...(has(m.llm_usage?.input_tokens) ? [["Input tokens", fmtNum(m.llm_usage?.input_tokens)]] as [string, string][] : []),
-        ...(has(m.llm_usage?.output_tokens) ? [["Output tokens", fmtNum(m.llm_usage?.output_tokens)]] as [string, string][] : []),
+        ["호출 수", `${fmtNum(m.llm?.used_calls)} / ${fmtNum(m.llm?.max_calls)}`],
+        ...(has(m.llm?.remaining_calls) ? [["남은 호출", fmtNum(m.llm?.remaining_calls)]] as [string, string][] : []),
+        ...(has(m.llm_usage?.input_tokens) ? [["입력 토큰", fmtNum(m.llm_usage?.input_tokens)]] as [string, string][] : []),
+        ...(has(m.llm_usage?.output_tokens) ? [["출력 토큰", fmtNum(m.llm_usage?.output_tokens)]] as [string, string][] : []),
       ],
     },
   ];
@@ -379,7 +361,7 @@ function Facts({ metrics, summary }: { metrics: Record<string, any> | null; summ
         </section>
       ))}
       <details className="raw" style={{ marginTop: 24 }}>
-        <summary>Raw metrics JSON</summary>
+        <summary>원본 수치 JSON</summary>
         <Record value={metrics} />
       </details>
     </>
@@ -387,9 +369,9 @@ function Facts({ metrics, summary }: { metrics: Record<string, any> | null; summ
 }
 
 const DOCS = [
-  { id: "report_md", label: "Report" },
-  { id: "verification_md", label: "Verification" },
-  { id: "runlog_summary", label: "Run log" },
+  { id: "report_md", label: "보고서" },
+  { id: "verification_md", label: "검증" },
+  { id: "runlog_summary", label: "실행 로그" },
 ];
 
 function Report({ target, run }: { target: string; run: string }) {
@@ -423,11 +405,11 @@ function Report({ target, run }: { target: string; run: string }) {
           </button>
         ))}
         <button className="act small push" onClick={() => setLang(lang === "ko" ? "en" : "ko")}>
-          {lang === "ko" ? "Show original English" : "한국어로 보기"}
+          {lang === "ko" ? "영어 원문" : "한국어로 보기"}
         </button>
       </div>
       <Alarm error={error} />
-      {text === null && !error ? <p className="quiet">Loading</p> : <ReportView markdown={text ?? ""} />}
+      {text === null && !error ? <p className="quiet">보고서를 불러오는 중…</p> : <ReportView markdown={text ?? ""} />}
     </>
   );
 }

@@ -6,9 +6,9 @@ import { Alarm, State, fmtTime } from "../util";
 const ACTIVE = new Set(["starting", "running", "stopping"]);
 
 const OUTCOME: Record<string, string> = {
-  completed: "Scan finished",
-  stopped: "Scan stopped",
-  failed: "Scan failed",
+  completed: "스캔 완료",
+  stopped: "스캔 중지됨",
+  failed: "스캔 실패",
 };
 
 export default function ScanDetailPage() {
@@ -51,11 +51,9 @@ export default function ScanDetailPage() {
   return (
     <>
       <div className="masthead">
-        <h1>{scan ? (running ? "Scan running" : OUTCOME[scan.status] ?? "Scan") : "Scan"}</h1>
+        <Link to="/scans" className="backlink">← 스캔 목록</Link>
+        <h1>{scan ? (running ? "스캔 실행 중" : OUTCOME[scan.status] ?? "스캔") : "스캔"}</h1>
         {scan && <div className="subject">{scan.target}</div>}
-        <div style={{ marginTop: 7 }}>
-          <Link to="/scans" className="backlink">All scans</Link>
-        </div>
       </div>
 
       <Alarm error={error} />
@@ -66,31 +64,37 @@ export default function ScanDetailPage() {
             <State value={scan.status} />
             <span className="quiet">{scan.profile}</span>
             <span className="quiet">{scan.scan_mode}</span>
-            {scan.offline && <span className="quiet">no remote LLM</span>}
+            {scan.offline && <span className="quiet">원격 LLM 미사용</span>}
+            {scan.passive_only && <span className="quiet">탐색 단계</span>}
+            {scan.auto_auth && <span className="quiet">자동 로그인</span>}
+            {scan.auto_idor && <span className="quiet">자동 IDOR</span>}
+            {scan.wargame && <span className="quiet">flag 확인</span>}
+            {scan.poc && <span className="quiet">PoC</span>}
+            {scan.burp && <span className="quiet">Burp MCP</span>}
+            {scan.interactive_login && <span className="quiet">브라우저 로그인</span>}
             <span className="push" />
             {running && (
               <button className="act stop" onClick={() => api.stopScan(scanId).then(setScan).catch(setError)}>
-                Stop
+                중지
               </button>
             )}
             {!running && scan.artifact_target && (
-              <Link to={`/targets/${encodeURIComponent(scan.artifact_target)}`}>
-                <button className="act go">See results</button>
-              </Link>
+              <Link to={`/targets/${encodeURIComponent(scan.artifact_target)}`} className="act go">결과 보기</Link>
             )}
           </div>
 
           <div className="foot-facts">
-            <span>scope {scan.scope.join(", ")}</span>
-            <span>started {fmtTime(scan.started_at)}</span>
-            {scan.finished_at && <span>finished {fmtTime(scan.finished_at)}</span>}
-            {scan.exit_code !== null && <span>exit {scan.exit_code}</span>}
+            <span>허용 범위 {scan.scope.join(", ")}</span>
+            <span>시작 {fmtTime(scan.started_at)}</span>
+            {scan.finished_at && <span>종료 {fmtTime(scan.finished_at)}</span>}
+            {scan.exit_code !== null && <span>종료 코드 {scan.exit_code}</span>}
           </div>
 
           {scan.error && <div className="alarm" style={{ marginTop: 14 }}>{scan.error}</div>}
+          {running && scan.interactive_login && <div className="aside" style={{ marginTop: 14 }}>열린 브라우저에서 로그인을 마치고 지정한 완료 URL로 이동하세요. 그 후 스캔이 자동으로 이어집니다.</div>}
 
           <details style={{ margin: "16px 0" }}>
-            <summary className="quiet" style={{ cursor: "pointer" }}>Show the command that ran</summary>
+            <summary className="quiet" style={{ cursor: "pointer" }}>실행 명령 보기</summary>
             <pre className="record" style={{ marginTop: 8 }}>{scan.command}</pre>
           </details>
         </>
@@ -99,13 +103,13 @@ export default function ScanDetailPage() {
       <div className="bar-row">
         <label className="checkrow">
           <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
-          Follow new lines
+          새 로그 따라가기
         </label>
-        <span className="quiet push">{lines.length.toLocaleString()} lines</span>
+        <span className="quiet push">{lines.length.toLocaleString()}줄</span>
       </div>
 
       <div className="stream" ref={streamRef} role="log" aria-live="polite">
-        {lines.length === 0 ? "Waiting for the engine's first line." : lines.join("\n")}
+        {lines.length === 0 ? "엔진의 첫 로그를 기다리는 중…" : lines.join("\n")}
       </div>
     </>
   );

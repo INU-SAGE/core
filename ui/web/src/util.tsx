@@ -5,15 +5,15 @@ import type { ReactNode } from "react";
 export type Tier = "confirmed" | "likely" | "suspected";
 
 export const TIER_LABEL: Record<Tier, string> = {
-  confirmed: "Proven",
-  likely: "Likely",
-  suspected: "Unproven",
+  confirmed: "확인됨",
+  likely: "가능성 높음",
+  suspected: "미확인",
 };
 
 export const TIER_MEANING: Record<Tier, string> = {
-  confirmed: "Concrete impact was observed directly.",
-  likely: "Input reaches a dangerous sink, but full exploitation was not proven.",
-  suspected: "A signal is present but has not been corroborated.",
+  confirmed: "재현 가능한 실행 증거로 확인했습니다.",
+  likely: "위험한 흐름은 보였지만 실제 영향은 입증되지 않았습니다.",
+  suspected: "단서는 있지만 독립적인 증거가 부족합니다.",
 };
 
 export const isTier = (value: unknown): value is Tier =>
@@ -72,9 +72,9 @@ export function fmtWhen(epoch: number | null | undefined): string {
 export function proofLabel(proof: Record<string, number> | undefined): string {
   if (!proof) return "";
   const parts: string[] = [];
-  if (proof.confirmed) parts.push(`${proof.confirmed} proven`);
-  if (proof.likely) parts.push(`${proof.likely} likely`);
-  if (proof.suspected) parts.push(`${proof.suspected} unproven`);
+  if (proof.confirmed) parts.push(`확인 ${proof.confirmed}`);
+  if (proof.likely) parts.push(`가능성 ${proof.likely}`);
+  if (proof.suspected) parts.push(`미확인 ${proof.suspected}`);
   return parts.join("  ");
 }
 
@@ -85,7 +85,12 @@ export function Mark({ tier }: { tier: Tier }) {
 
 export function State({ value }: { value: string }) {
   if (!value) return null;
-  const label = isTier(value) ? TIER_LABEL[value] : value;
+  const scanLabels: Record<string, string> = {
+    starting: "준비 중", running: "실행 중", stopping: "중지 중",
+    completed: "완료", stopped: "중지됨", failed: "실패",
+    pass: "통과", fail: "실패",
+  };
+  const label = isTier(value) ? TIER_LABEL[value] : scanLabels[value] ?? value;
   return <span className={`state ${value.toLowerCase()}`}>{label}</span>;
 }
 

@@ -14,7 +14,7 @@ function ObservationValue({ value }: { value: string }) {
     <>
       <span className={open ? undefined : "clamp"}>{value}</span>
       <button className="linky" onClick={() => setOpen(!open)}>
-        {open ? "Show less" : `Show all ${value.length.toLocaleString()} characters`}
+        {open ? "접기" : `${value.length.toLocaleString()}자 전체 보기`}
       </button>
     </>
   );
@@ -44,13 +44,13 @@ export default function EvidenceRecord({ record }: { record: Record<string, any>
 
       <div className="foot-facts" style={{ marginTop: 4 }}>
         <span>{record.tool}</span>
-        {record.exit_code != null && <span>exit {record.exit_code}</span>}
-        {record.deterministic_score != null && <span>score {record.deterministic_score}</span>}
+        {record.exit_code != null && <span>종료 코드 {record.exit_code}</span>}
+        {record.deterministic_score != null && <span>점수 {record.deterministic_score}</span>}
       </div>
 
       {requestLine && (
         <>
-          <h3>Request sent</h3>
+          <h3>전송한 요청</h3>
           <div className="request-line">{requestLine}</div>
           {requestDetail.length > 0 && (
             <dl className="kv">
@@ -67,7 +67,7 @@ export default function EvidenceRecord({ record }: { record: Record<string, any>
 
       {observations.length > 0 && (
         <>
-          <h3>Observed</h3>
+          <h3>관찰 결과</h3>
           <table className="sheet obs">
             <tbody>
               {observations.map((item: any, index: number) => (
@@ -86,7 +86,7 @@ export default function EvidenceRecord({ record }: { record: Record<string, any>
 
       {reasons.length > 0 && (
         <>
-          <h3>Why this score</h3>
+          <h3>점수 근거</h3>
           <ul className="reasons">
             {reasons.map((reason: any, index: number) => (
               <li key={index}>{typeof reason === "string" ? reason : JSON.stringify(reason)}</li>
@@ -97,7 +97,7 @@ export default function EvidenceRecord({ record }: { record: Record<string, any>
 
       {(stdout || stderr) && (
         <details className="raw">
-          <summary>Raw tool output</summary>
+          <summary>도구 원본 출력</summary>
           {stdout && <pre className="record">{stdout}</pre>}
           {stderr && <pre className="record err">{stderr}</pre>}
         </details>
@@ -105,7 +105,7 @@ export default function EvidenceRecord({ record }: { record: Record<string, any>
 
       <div className="raw-toggle">
         <button className="act small" onClick={() => setShowRaw(!showRaw)}>
-          {showRaw ? "Hide raw JSON" : "Show raw JSON"}
+          {showRaw ? "원본 JSON 접기" : "원본 JSON 보기"}
         </button>
       </div>
       {showRaw && <pre className="record">{JSON.stringify(record, null, 2)}</pre>}
