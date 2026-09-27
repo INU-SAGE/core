@@ -1,12 +1,13 @@
 .git
 .gitignore
-.pytest_cache
-.mypy_cache
 .venv
-__pycache__
-*.pyc
-*.pyo
-*.pyd
+# These need "**/" : a bare pattern matches only the context root, so nested
+# __pycache__ directories would be copied in. Their .pyc files carry host paths
+# and host-built bytecode, which pytest then prefers over the copied sources.
+**/.pytest_cache
+**/.mypy_cache
+**/__pycache__
+**/*.py[cod]
 .DS_Store
 artifacts
 build
@@ -14,6 +15,14 @@ dist
 *.egg-info
 .tools
 .sage_cache
+
+# Node build inputs/outputs: the web stage runs `npm ci` and `npm run build`
+# itself, so a host node_modules (large, possibly wrong platform) or a stale
+# dist must not enter the build context or shadow the built SPA.
+ui/web/node_modules
+ui/web/dist
+**/*.tsbuildinfo
+strix_runs
 
 # Secrets: never bake credentials into image layers (COPY . /app would include them).
 # Inject at runtime instead, e.g. `docker run --env-file .env sage:local`.

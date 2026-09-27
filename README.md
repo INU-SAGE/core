@@ -495,6 +495,76 @@ sage-dashboard &
 (cd ui/web && npm run dev)          # http://127.0.0.1:5173
 ```
 
+### Docker
+
+The image builds the SPA itself, so the host needs neither Node nor the
+`npm run build` step:
+
+```bash
+docker compose up -d                # http://127.0.0.1:8787
+```
+
+`./artifacts` is bind-mounted, so runs started in the container appear in the
+host run history and survive `docker compose down`. The CLI runs from the same
+image:
+
+```bash
+docker compose run --rm sage sage run https://example.com --scope example.com
+```
+
+Two settings are load-bearing rather than stylistic. The port publishes on
+`127.0.0.1` only, because whoever reaches it can start scans. And `init: true`
+supplies a PID 1 that reaps scan subprocesses, which the supervisor starts in
+their own session and stops with `killpg`.
+
+Lab targets are not part of this file. They already live in
+`evalkit/docker-compose.benchmark.yml`, which publishes juice-shop, DVWA,
+WebGoat and crAPI on host loopback at the addresses `evalkit/lab_matrix.yaml`
+records:
+
+```bash
+docker compose -f evalkit/docker-compose.benchmark.yml --profile juice-shop up -d
+```
+
+Reaching one of those from inside the container means using
+`host.docker.internal`, not `127.0.0.1` — a container's loopback is the
+container itself:
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/scans \
+  -H 'Content-Type: application/json' \
+  -d '{"target": "http://host.docker.internal:3000/",
+       "scope": ["host.docker.internal"]}'
+```
+
+This works on Docker Desktop, which proxies `host.docker.internal` through to
+services bound to the host's loopback. On plain Linux, `host-gateway` resolves
+to the host's bridge address, which a `127.0.0.1`-bound lab does not accept; ask
+the lab to bind `0.0.0.0`, or share its network instead.
+
+Note that a scan routed this way records its run under
+`artifacts/http_host.docker.internal_3000_`, separate from the same lab scanned
+from the host as `http_127.0.0.1_3000_`. Where a continuous per-target history
+matters more than container packaging, run the dashboard on the host.
+
+Running the suite inside the container needs the planner's LLM settings cleared.
+`env_file` makes every `.env` entry ambient for the whole container, which is
+what the dashboard wants but not what the tests want: with
+`SAGE_PLANNER_LLM_*` set, the planner takes the LLM path and its
+heuristic-fallback tests fail, as `tests/conftest.py` describes. On the host the
+same variables stay inside the CLI process and never reach pytest.
+
+```bash
+docker compose exec \
+  -e SAGE_PLANNER_LLM_PROVIDER= -e SAGE_PLANNER_LLM_API_KEY= \
+  -e SAGE_PLANNER_LLM_BASE_URL= -e SAGE_PLANNER_LLM_MODEL= \
+  sage python -m pytest -q
+```
+
+Note also that the suite writes run directories into `artifacts/`, which is
+bind-mounted, so test runs leave residue in the host run store the same way they
+do on the host.
+
 Screens:
 
 - **Targets** — search and page through every `artifacts/<target>/` directory, then drill
