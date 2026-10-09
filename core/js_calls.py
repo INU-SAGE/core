@@ -1,0 +1,215 @@
+"""Preserve the request *shape* of JavaScript API calls, not just their URL.
+
+The recall bottleneck this module removes: ``js_routes``/``_extract_js_urls`` keep only the
+path out of ``fetch('/check_service', {method:'POST', ...})``, so every discovered JS API
+reaches the planner as a bare URL and gets replayed as a plain GET. An endpoint whose handler
+only exists for ``POST`` + a JSON/XML body is then never actually entered: the crawl sees the
+door but always knocks with the wrong method. Two measured misses came from exactly this —
+a command-injection endpoint reached by ``GET`` once instead of ``POST {"service_name": ...}``,
+and a SOAP endpoint whose ``application/xml`` body was never sent at all.
+
+What is emitted is the call the page itself makes, reconstructed only from what the source
+states literally: the method, the ``Content-Type``, and either the JSON *key names* or a body
+literal resolved from a same-document assignment. Values are never invented here, and a body
+that depends on runtime state is reported as ``dynamic`` rather than guessed — a caller that
+needs to send something still has to supply its own benign baseline, and the spec records
+which part was observed. Pure and deterministic; no network, no LLM.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import urljoin
+
+# How far past the URL argument to look for the options object, and how much of a resolved
+# body literal to keep. Both bound the work per call site and the prompt/step payload size.
+_OPTIONS_WINDOW = 4000
+_MAX_BODY_TEMPLATE = 2048
+_MAX_LITERAL = 4096
+
+_FETCH_RE = re.compile(r"\bfetch\(\s*(['\"`])(?P<url>[^'\"`\n]+)\1")
+_AXIOS_RE = re.compile(
+    r"\baxios\.(?P<method>get|post|put|patch|delete)\(\s*(['\"`])(?P<url>[^'\"`\n]+)\2",
+    re.IGNORECASE,
+)
+_METHOD_RE = re.compile(r"\bmethod\s*:\s*['\"`]\s*(?P<method>[A-Za-z]+)\s*['\"`]")
+_CONTENT_TYPE_RE = re.compile(
+    r"['\"`]?\bContent-Type\b['\"`]?\s*:\s*['\"`](?P<value>[^'\"`]+)['\"`]",
+    re.IGNORECASE,
+)
+_BODY_RE = re.compile(r"\bbody\s*:\s*")
+_STRINGIFY_RE = re.compile(r"^JSON\.stringify\(\s*")
+_IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*")
+# ``{ service_name: service }`` / ``{ "service_name": x }`` - key names only, never the values.
+_JSON_KEY_RE = re.compile(r"['\"`]?([A-Za-z_$][A-Za-z0-9_$-]*)['\"`]?\s*:")
+_ASSIGNMENT_RE = re.compile(
+    r"\b(?:const|let|var)\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?P<quote>['\"`])",
+)
+_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+
+
+def _balanced(text: str, start: int, opener: str, closer: str) -> str:
+    """Return ``text[start:]`` up to the bracket matching the one at *start*, or ``""``."""
+    if start >= len(text) or text[start] != opener:
+        return ""
+    depth = 0
+    quote = ""
+    for index in range(start, min(len(text), start + _OPTIONS_WINDOW)):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                continue
+            if char == quote:
+                quote = ""
+            continue
+        if char in "'\"`":
+            quote = char
+            continue
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return text[start : index + 1]
+    return ""
+
+
+def _literal_assignments(body: str) -> dict[str, str]:
+    """Map identifiers to their same-document string literal (``const x = `...```).
+
+    This is what lets a ``body: accountInfoXml`` reference resolve to the XML the page really
+    posts, without guessing: the literal is read out of the same source that names it.
+    """
+    resolved: dict[str, str] = {}
+    for match in _ASSIGNMENT_RE.finditer(body or ""):
+        quote = match.group("quote")
+        start = match.end() - 1
+        literal = _balanced(body, start, quote, quote) if quote == "`" else ""
+        if not literal:
+            # Non-backtick literals cannot span lines, so a plain scan to the closing quote is
+            # both correct and cheaper than bracket matching.
+            end = body.find(quote, match.end())
+            literal = body[match.end() - 1 : end + 1] if end != -1 else ""
+        inner = literal[1:-1] if len(literal) >= 2 else ""
+        if inner and len(inner) <= _MAX_LITERAL:
+            resolved.setdefault(match.group("name"), inner)
+    return resolved
+
+
+def _parse_body(expression: str, assignments: dict[str, str]) -> tuple[list[str], str, str]:
+    """Classify a ``body:`` expression as ``(field_names, template, source)``."""
+    expression = expression.strip()
+    if not expression:
+        return [], "", "none"
+
+    stringify = _STRINGIFY_RE.match(expression)
+    if stringify:
+        obj = _balanced(expression, stringify.end(), "{", "}")
+        if obj:
+            fields: list[str] = []
+            for name in _JSON_KEY_RE.findall(obj):
+                if name not in fields:
+                    fields.append(name)
+            if fields:
+                return fields, "", "static_json"
+        return [], "", "dynamic"
+
+    if expression[0] in "'\"`":
+        literal = _balanced(expression, 0, expression[0], expression[0])
+        if not literal:
+            end = expression.find(expression[0], 1)
+            literal = expression[: end + 1] if end != -1 else ""
+        inner = literal[1:-1] if len(literal) >= 2 else ""
+        if inner and "${" not in inner:
+            return [], inner[:_MAX_BODY_TEMPLATE], "static_literal"
+        return [], "", "dynamic"
+
+    identifier = _IDENT_RE.match(expression)
+    if identifier:
+        literal = assignments.get(identifier.group(0), "")
+        if literal and "${" not in literal:
+            return [], literal[:_MAX_BODY_TEMPLATE], "static_literal"
+    return [], "", "dynamic"
+
+
+def _options_for(body: str, after: int) -> str:
+    """Return the options object literal that follows a call's URL argument."""
+    window = body[after : after + _OPTIONS_WINDOW]
+    comma = window.find(",")
+    if comma == -1:
+        return ""
+    brace = window.find("{", comma)
+    if brace == -1 or window[comma + 1 : brace].strip():
+        return ""
+    return _balanced(window, brace, "{", "}")
+
+
+def _spec(raw_url: str, base_url: str, options: str, default_method: str, assignments: dict[str, str]) -> dict[str, Any] | None:
+    lowered = raw_url.lower()
+    if not raw_url or lowered.startswith(("javascript:", "data:", "blob:", "mailto:")):
+        return None
+
+    method = default_method
+    method_match = _METHOD_RE.search(options)
+    if method_match:
+        candidate = method_match.group("method").upper()
+        if candidate in _METHODS:
+            method = candidate
+
+    content_type_match = _CONTENT_TYPE_RE.search(options)
+    content_type = content_type_match.group("value").strip() if content_type_match else ""
+
+    body_fields: list[str] = []
+    body_template = ""
+    body_source = "none"
+    body_match = _BODY_RE.search(options)
+    if body_match:
+        body_fields, body_template, body_source = _parse_body(options[body_match.end() :], assignments)
+
+    # A plain GET with no body and no content type says nothing the existing endpoint
+    # extraction does not already say, and replaying it would spend request budget twice.
+    if method == "GET" and not content_type and body_source == "none":
+        return None
+
+    return {
+        "url": urljoin(base_url, raw_url),
+        "method": method,
+        "content_type": content_type,
+        "body_fields": body_fields,
+        "body_template": body_template,
+        "body_source": body_source,
+        "source_url": base_url,
+    }
+
+
+def extract_js_call_specs(body: str, base_url: str, *, max_calls: int = 20) -> list[dict[str, Any]]:
+    """Emit one call spec per non-trivial ``fetch``/``axios`` call site in *body*.
+
+    Plain GETs are skipped on purpose: they are already covered by URL extraction. Only calls
+    that carry a method, a ``Content-Type``, or a body — the ones a GET replay cannot enter —
+    are returned, deduplicated by ``(method, url, content_type)``.
+    """
+    text = body or ""
+    assignments = _literal_assignments(text)
+    specs: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    candidates: list[tuple[str, str, str]] = []
+    for match in _FETCH_RE.finditer(text):
+        candidates.append((match.group("url").strip(), _options_for(text, match.end()), "GET"))
+    for match in _AXIOS_RE.finditer(text):
+        candidates.append((match.group("url").strip(), _options_for(text, match.end()), match.group("method").upper()))
+
+    for raw_url, options, default_method in candidates:
+        spec = _spec(raw_url, base_url, options, default_method, assignments)
+        if spec is None:
+            continue
+        key = (spec["method"], spec["url"], spec["content_type"])
+        if key in seen:
+            continue
+        seen.add(key)
+        specs.append(spec)
+        if len(specs) >= max_calls:
+            break
+    return specs

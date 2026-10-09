@@ -23,6 +23,7 @@ from sage.core.graphql_ingest import ingest_graphql_text
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.access_control import anonymous_access_signal
 from sage.core.jwt_analyzer import analyze_jwts
+from sage.core.js_calls import extract_js_call_specs
 from sage.core.js_routes import extract_api_routes
 from sage.core.api_schema import extract_json_fields
 from sage.core.identity import Identity
@@ -49,6 +50,7 @@ def _configured_max_response_bytes() -> int:
 class HTTPRunner:
     sessions: dict[str, requests.Session] = field(default_factory=dict)
     known_forms: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    known_js_calls: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # Exact HTML fingerprints let the crawler recognize an SPA history fallback served from
     # many nonexistent URLs. The first/shortest document URL becomes the resolution base for
     # relative assets, preventing unbounded /a/assets/assets/... discovery fan-out.
@@ -933,6 +935,20 @@ class HTTPRunner:
 
         for redirect_path in self._extract_js_redirects(body)[:10]:
             observations.append({"type": "endpoint", "value": urljoin(document_base_url, redirect_path), "confidence": 0.7})
+
+        # Keep the request shape, not just the path: an endpoint that only answers
+        # POST + a JSON/XML body cannot be entered by the GET replay that a bare URL
+        # observation produces, so the method/content-type/body the page itself uses is
+        # preserved here and replayed verbatim by the planner's follow-up builder.
+        for call_spec in extract_js_call_specs(body, document_base_url):
+            self.known_js_calls.setdefault(response_url, []).append(call_spec)
+            observations.append(
+                {
+                    "type": "js_call",
+                    "value": json.dumps(call_spec, ensure_ascii=True),
+                    "confidence": 0.84,
+                }
+            )
 
         extracted_urls = []
         for js_url in self._extract_js_urls(body)[:20]:

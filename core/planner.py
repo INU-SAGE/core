@@ -46,6 +46,7 @@ def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) 
         followups.same_origin,
         followups.quick_focus,
         followups.endpoint_followups,
+        followups.js_call_followups,
         followups.endpoint_validation_followups,
         followups.source_directed_webdav_followups,
         followups.privileged_document_followups,
@@ -358,6 +359,21 @@ class AdaptivePlannerSelfCorrection:
             for item in observations
             if str(item.get("type", "")) == "vuln"
         )
+        # A newly discovered same-origin JS API that is entered with a method/body is the one
+        # thing only the planning LLM can interpret (what the endpoint takes, what its normal
+        # response means). Leaving it out of the quick-mode replan gate is how a command
+        # injection surface reached the run with planner_primary called zero times: the whole
+        # call budget went to verification triage on header-shaped candidates instead.
+        js_call_has_shape = any(
+            isinstance(structure, dict)
+            and str(structure.get("method", "GET")).upper() != "GET"
+            and str(structure.get("body_source", "none")) != "none"
+            for structure in (
+                planner_text.safe_json_structure(item.get("value", ""))
+                for item in observations
+                if str(item.get("type", "")) == "js_call"
+            )
+        )
         actionable_capability = any(
             str(item.get("value", "")) in {
                 "challenge_goal_reached", "sql_input_reaches_parser", "valid_credentials_found"
@@ -371,7 +387,7 @@ class AdaptivePlannerSelfCorrection:
                 "auth_signal", "auth_surface",
                 "diff_finding", "exposure", "parameter", "reflection", "secret",
             }
-        ) or form_has_fields or actionable_vuln or actionable_capability
+        ) or form_has_fields or actionable_vuln or actionable_capability or js_call_has_shape
         if step_tool != "bootstrap" and scan_mode == "quick":
             if self._agent_replans >= 2 or not high_signal:
                 return []
@@ -443,6 +459,18 @@ class AdaptivePlannerSelfCorrection:
             if str(item.get("type", "")) == "form"
         ]
         visible_forms = [item for item in visible_forms if isinstance(item, dict)]
+        # The call shapes the pages themselves use. The prompt already asks for the observed
+        # XML/JSON body shape to be reused on SOAP and API endpoints; without this the model
+        # was being asked to reuse something it was never shown.
+        visible_js_calls = [
+            structure
+            for structure in (
+                planner_text.safe_json_structure(item.get("value", ""))
+                for item in observations[:30]
+                if str(item.get("type", "")) == "js_call"
+            )
+            if isinstance(structure, dict)
+        ]
         
         kg_summary = kg.summary() if kg and hasattr(kg, "summary") else {}
         available_evidence_ids = {
@@ -464,6 +492,7 @@ class AdaptivePlannerSelfCorrection:
             },
             "observations": observations[:20],
             "visible_forms": visible_forms[:10],
+            "visible_js_calls": visible_js_calls[:10],
             "visible_parameters": [
                 str(item.get("value", ""))
                 for item in observations[:30]
@@ -485,7 +514,7 @@ class AdaptivePlannerSelfCorrection:
             },
             "trust_boundary": {
                 "operator_fields": ["target", "profile", "scan_mode", "instruction"],
-                "untrusted_fields": ["global_knowledge_graph", "observations", "visible_forms", "visible_parameters", "stdout", "stderr", "mcp_context"],
+                "untrusted_fields": ["global_knowledge_graph", "observations", "visible_forms", "visible_js_calls", "visible_parameters", "stdout", "stderr", "mcp_context"],
             },
         }
 
@@ -1186,6 +1215,7 @@ class AdaptivePlannerSelfCorrection:
             _same_origin,
             _quick_focus,
             _endpoint_followups,
+            _js_call_followups,
             _endpoint_validation_followups,
             _source_directed_webdav_followups,
             _privileged_document_followups,
@@ -1249,6 +1279,10 @@ class AdaptivePlannerSelfCorrection:
             # anything payload-worthy first, since those are strictly more valuable than a bare
             # GET to the same URL) so raising this no longer steals their budget - it only spends
             # whatever the shared per-call http budget has left.
+            # Before any bare GET: enter the endpoints whose real call shape is known with
+            # that shape, otherwise a POST-only handler stays unreached while its URL counts
+            # as covered.
+            _js_call_followups(next_steps, limit=2 if scan_mode == "quick" else 4)
             _endpoint_followups(next_steps, endpoints, limit=http_budget_limit)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
             # JSON record schema becomes POST-body injection points (see core.api_schema).
@@ -1845,6 +1879,7 @@ class AdaptivePlannerSelfCorrection:
             _same_origin,
             _quick_focus,
             _endpoint_followups,
+            _js_call_followups,
             _endpoint_validation_followups,
             _source_directed_webdav_followups,
             _privileged_document_followups,

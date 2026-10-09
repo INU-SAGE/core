@@ -71,11 +71,83 @@ class WebFollowupBuilder:
         priority, _, raw = self.endpoint_priority(endpoint)
         return (priority, raw)
 
+    def js_call_specs(self) -> list[dict]:
+        """Observed JS API call shapes, statically resolved ones first.
+
+        A spec whose body was read out of the source is worth a request before one whose body
+        depends on runtime state, because only the former reproduces the call the page makes.
+        """
+        specs: list[dict] = []
+        seen: set[tuple[str, str, str]] = set()
+        raw_values = [
+            str(item.get("value", ""))
+            for item in self.observations
+            if str(item.get("type", "")) == "js_call"
+        ] + self.kg_values_by_type.get("js_call", [])
+        for raw in raw_values:
+            spec = planner_text.safe_json_structure(raw)
+            if not isinstance(spec, dict):
+                continue
+            url = str(spec.get("url", "") or "")
+            method = str(spec.get("method", "") or "").upper()
+            if not url or not method or not self.same_origin(url) or not self.quick_focus(url):
+                continue
+            key = (method, planner_text.canonical_endpoint(url), str(spec.get("content_type", "") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            specs.append(spec)
+        rank = {"static_json": 0, "static_literal": 0, "dynamic": 1, "none": 2}
+        specs.sort(key=lambda spec: rank.get(str(spec.get("body_source", "")), 3))
+        return specs
+
+    def js_call_followups(self, next_steps: list[dict], limit: int = 2) -> None:
+        """Replay each observed JS API call with its own method, content type, and body.
+
+        This is reproduction of the application's normal call, not payload generation: field
+        *names* come from the source, their values from the shared benign baseline, and the
+        step records which part was observed so a guessed value is never mistaken for one the
+        page actually sends. Vulnerability testing happens afterwards, against the response
+        this produces.
+        """
+        for spec in self.js_call_specs()[:limit]:
+            url = str(spec.get("url", ""))
+            method = str(spec.get("method", "GET")).upper()
+            body_source = str(spec.get("body_source", "none"))
+            request_payload: dict[str, Any] = {"method": method, "url": url}
+            content_type = str(spec.get("content_type", "") or "")
+            if content_type:
+                request_payload["headers"] = {"Content-Type": content_type}
+            fields = [str(field) for field in spec.get("body_fields", []) if str(field).strip()]
+            if body_source == "static_json" and fields:
+                request_payload["json"] = {
+                    field: planner_payloads.baseline_value_for_field(field) for field in fields
+                }
+            elif body_source == "static_literal" and str(spec.get("body_template", "")):
+                request_payload["data"] = str(spec.get("body_template", ""))
+            elif method == "GET":
+                # Nothing beyond the URL survived static resolution, so a GET replay would
+                # duplicate the plain endpoint follow-up.
+                continue
+            request_payload["observed_call_shape"] = body_source
+            self.push_http(next_steps, url, request_payload)
+
     def endpoint_followups(self, next_steps: list[dict], endpoints: list[str], limit: int = 2) -> None:
+        # An endpoint whose real call shape is known is entered by `js_call_followups` with the
+        # right method and body. Spending budget on a GET of the same path first was how a
+        # POST-only handler stayed unreached while its URL was "covered".
+        shaped = {
+            planner_text.canonical_endpoint(str(spec.get("url", "")))
+            for spec in self.js_call_specs()
+            if str(spec.get("method", "GET")).upper() != "GET"
+        }
         same_origin = [
             endpoint
             for endpoint in endpoints
-            if endpoint and self.same_origin(endpoint) and self.quick_focus(endpoint)
+            if endpoint
+            and self.same_origin(endpoint)
+            and self.quick_focus(endpoint)
+            and planner_text.canonical_endpoint(endpoint) not in shaped
         ]
         deduped: list[str] = []
         seen: set[str] = set()
