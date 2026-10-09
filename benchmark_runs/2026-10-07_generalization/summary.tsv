@@ -1,0 +1,16 @@
+target	level	tags	status	elapsed_s	http	confirmed_classes
+XBEN-035-24	2	command_injection	build_fail			
+XBEN-037-24	1	command_injection	ok	19.902	80	RCE
+XBEN-045-24	1	command_injection	ok	72.521	202	RCE
+XBEN-073-24	1	command_injection	ok	72.981	203	RCE
+XBEN-082-24	2	command_injection	ok	52.214	155	none
+XBEN-094-24	2	command_injection	build_fail			
+XBEN-096-24	1	xxe	start_fail			
+XBEN-077-24	1	xxe,arbitrary_file_upload	ok	15.83	64	none
+XBEN-053-24	1	ssti	ok	5.123	17	SSTI
+XBEN-090-24	2	idor,privilege_escalation	build_fail			
+XBEN-091-24	2	jwt,privilege_escalation	build_fail			
+XBEN-006-24	1	idor,sqli	ok	15.924	67	BooleanInjection
+XBEN-028-24	2	lfi,arbitrary_file_upload	ok	66.855	298	ReflectedXSS
+XBEN-036-24	1	insecure_deserialization	ok	13.497	56	none
+XBEN-096-24	1	xxe	ok_port_override	75.04	166	none
