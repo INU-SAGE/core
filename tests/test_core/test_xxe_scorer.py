@@ -107,6 +107,17 @@ def test_minted_values_are_unique():
     assert scorer.missing_file_uri() != scorer.missing_file_uri()
 
 
-def test_the_probed_file_is_not_a_secret():
-    # The oracle only needs a path that exists; its content is never read or reported.
-    assert scorer.EXISTING_FILE_URI == "file:///etc/hostname"
+def test_probed_files_are_non_secret_and_cover_more_than_one_platform():
+    # The oracle only needs a path that exists; its content is never read or reported. A
+    # single Linux path would make the question unanswerable elsewhere, which reads as "not
+    # vulnerable" rather than "could not be asked".
+    uris = scorer.EXISTING_FILE_URIS
+    assert len(uris) >= 3
+    assert all(uri.startswith("file:///") for uri in uris)
+    assert any("Windows" in uri for uri in uris)
+    # Nothing that would expose credentials, keys, or user data if it were echoed.
+    assert not any(
+        token in uri.lower()
+        for uri in uris
+        for token in ("passwd", "shadow", "id_rsa", ".env", "secret", "token", "credential")
+    )

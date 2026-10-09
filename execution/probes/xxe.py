@@ -70,33 +70,38 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             stdout_lines.append("entity expansion: two minted entities each expanded in place")
 
     # Stage 2 - does it dereference an external file URI? Worth asking even when expansion
-    # could not be observed, since a parser may resolve entities without echoing them.
+    # could not be observed, since a parser may resolve entities without echoing them. Each
+    # candidate path is tried until one answers, so a Linux-only path cannot turn "could not
+    # be asked" into "not vulnerable".
     missing_uri = scorer.missing_file_uri()
-    existing = (
-        send(scorer.external_entity_body(xml_template, scorer.EXISTING_FILE_URI)),
-        send(scorer.external_entity_body(xml_template, scorer.EXISTING_FILE_URI)),
-    )
-    missing = (
-        send(scorer.external_entity_body(xml_template, missing_uri)),
-        send(scorer.external_entity_body(xml_template, missing_uri)),
-    )
-    if all(body is not None for body in existing + missing):
-        finding = scorer.external_resolution_signal(
-            (existing[0], existing[1]), (missing[0], missing[1]),
-            scorer.EXISTING_FILE_URI, missing_uri,
+    for existing_uri in scorer.EXISTING_FILE_URIS:
+        existing = (
+            send(scorer.external_entity_body(xml_template, existing_uri)),
+            send(scorer.external_entity_body(xml_template, existing_uri)),
         )
-        if finding:
-            findings.append(finding)
-            proof = {
-                "stage": "external_resolution",
-                "existing_file_uri": scorer.EXISTING_FILE_URI,
-                "missing_file_uri": missing_uri,
-                "existing_body_bytes": len(existing[0].encode("utf-8")),
-                "missing_body_bytes": len(missing[0].encode("utf-8")),
-            }
-            stdout_lines.append(
-                "external entity: existing vs missing file produced a stable difference"
-            )
+        missing = (
+            send(scorer.external_entity_body(xml_template, missing_uri)),
+            send(scorer.external_entity_body(xml_template, missing_uri)),
+        )
+        if not all(body is not None for body in existing + missing):
+            continue
+        finding = scorer.external_resolution_signal(
+            (existing[0], existing[1]), (missing[0], missing[1]), existing_uri, missing_uri
+        )
+        if finding is None:
+            continue
+        findings.append(finding)
+        proof = {
+            "stage": "external_resolution",
+            "existing_file_uri": existing_uri,
+            "missing_file_uri": missing_uri,
+            "existing_body_bytes": len(existing[0].encode("utf-8")),
+            "missing_body_bytes": len(missing[0].encode("utf-8")),
+        }
+        stdout_lines.append(
+            f"external entity: {existing_uri} vs a missing path produced a stable difference"
+        )
+        break
 
     return {
         "observations": ctx.diff_findings_to_observations(findings),

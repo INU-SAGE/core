@@ -28,9 +28,16 @@ from typing import Any
 
 CONFIRMED = "confirmed"
 
-# Present in essentially every Linux container image, holds no secret, and its content is
-# irrelevant here - only whether resolving it changes the response.
-EXISTING_FILE_URI = "file:///etc/hostname"
+# Paths that exist on a normal host, hold no secret, and whose content is irrelevant here -
+# only whether resolving one changes the response. Several are tried because a single Linux
+# path would make the oracle silently unanswerable on Windows or a distroless image, which
+# would look like "not vulnerable" rather than "could not be asked".
+EXISTING_FILE_URIS = (
+    "file:///etc/hostname",
+    "file:///etc/hosts",
+    "file:///proc/self/status",
+    "file:///C:/Windows/win.ini",
+)
 
 _ENTITY_NAME = "sagexxe"
 _DOCTYPE_RE = re.compile(r"<!DOCTYPE\b[^>]*(?:\[[^\]]*\])?\s*>", re.IGNORECASE | re.DOTALL)

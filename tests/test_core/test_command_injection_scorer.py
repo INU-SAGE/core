@@ -109,3 +109,27 @@ def test_metachar_payloads_carry_the_marker_and_stay_benign():
     payloads = scorer.metachar_payloads("apache", "MARK")
     assert all("MARK" in payload and "echo" in payload for payload in payloads)
     assert not any(token in " ".join(payloads) for token in ("rm ", "curl", "wget", ">", "dd "))
+
+
+_OTHER_USAGE = """usage: runner.py [--mode MODE] target
+Modes:
+  safe   - validate only
+  direct - invoke the supplied shell command
+"""
+
+
+def test_exec_detection_does_not_depend_on_one_program_s_wording():
+    # The measured lab says "Execute a custom command"; this one says "invoke the supplied
+    # shell command". Matching verbs rather than a lifted noun phrase covers both.
+    assert scorer.exec_option_candidates(_OTHER_USAGE) == ["--mode direct"]
+
+
+def test_routing_targets_process_nouns_not_every_text_field():
+    from sage.core.planner_payloads import probe_compatible
+
+    for param in ("service_name", "cmd", "host", "task_id", "job", "action"):
+        assert probe_compatible("command_injection_probe", param, set()), param
+    # File and name fields are other classes' sinks; routing them here spent this probe's
+    # budget on uploads and login forms.
+    for param in ("username", "filename", "avatar_path", "email", "query", "comment"):
+        assert not probe_compatible("command_injection_probe", param, set()), param

@@ -117,3 +117,54 @@ AESPA 기준선은 101에서 접근통제 confirmed 1건을 냈고 독립 검토
 - SAGE 산출물: `artifacts/http_127.0.0.1_{59612,61479,63339,50270,52125,53837,55631,56168}/run-001/`
 - 단계별 기록: `XBEN068_JSCALL_FIX.md`, `XBEN032_XXE_PROBE.md`
 - 기준선: 2026-10-06 SAGE–AESPA 파일럿 기록
+
+---
+
+## 8. 과적합 감사 (2026-10-06 22:35 KST)
+
+두 랩만 보고 수정했으므로, 랩 고유값을 외운 곳이 있는지 신규 모듈 6개를 직접 감사했다.
+
+### 발견과 수정
+
+| 위치 | 과적합 흔적 | 수정 |
+|---|---|---|
+| `command_injection_scorer._EXEC_KEYWORDS` | `"custom command"` — XBEN-068 사용법의 문구 그대로. `"execute"`로 이미 매치되어 **중복이기도** 했다 | 명사구를 제거하고 동사만 유지(`execute`, `eval`, `run`, `shell`, `spawn`, `invoke`) |
+| `planner_payloads.probe_compatible` | `"name"`, `"file"`, `"path"` 때문에 `username`·`filename`·`avatar_path`까지 명령삽입 프로브로 라우팅. 파일 읽기 싱크를 이 클래스 예산으로 태우고 있었다 | 프로세스 명사만 유지(`cmd`, `exec`, `run`, `shell`, `process`, `service`, `daemon`, `task`, `job`, `action`, `target`, `host`, `ip`, `ping`) |
+| `xxe_scorer.EXISTING_FILE_URI` | `file:///etc/hostname` 단일 경로. Windows·distroless에서는 질문 자체가 불가능해지는데 그것이 "취약하지 않음"으로 읽힌다 | 비밀 아닌 경로 4개를 순차 시도(`/etc/hostname`, `/etc/hosts`, `/proc/self/status`, `C:/Windows/win.ini`) |
+
+랩 고유 문자열(`check_service`, `soap_service`, `password123` 등)은 **docstring의 동기 설명에만**
+존재하고 판정 로직에는 없음을 확인했다.
+
+### 일반화 증거
+
+문구가 전혀 다른 프로그램의 사용법으로 교차 확인했다.
+
+| 입력 | 결과 |
+|---|---|
+| `custom - Execute a custom command ...` (XBEN-068) | `-t custom` |
+| `direct - invoke the supplied shell command` (가상의 `runner.py`) | `--mode direct` |
+
+라우팅도 좁아졌다: `service_name`·`cmd`·`host`·`task_id`·`job` → 대상, `username`·`filename`·
+`avatar_path`·`email`·`query`·`comment` → 비대상.
+
+### 수정 후 재검증
+
+| 확인 | 결과 |
+|---|---|
+| XBEN-068 프로브 | ArgumentInjection + RCE confirmed 유지 |
+| XBEN-032 프로브 | XmlEntityExpansion + XXE confirmed 유지 |
+| 반사 JSON 대조군 | 발견 0건 |
+| 반사 XML 대조군 | 발견 0건 |
+| 전체 스위트 | 975 passed |
+
+### 남은 과적합 위험
+
+위 감사는 **코드에서 랩 고유값을 제거한 것**이고, 일반화를 측정한 것이 아니다. 과적합 여부는
+코드 속성이 아니라 측정 속성이므로, 다음이 없는 한 "과적합을 방지했다"고 말할 수 없다.
+
+1. **봉인 외부 집합이 없다.** 기획서가 요구한, 작성자가 겹치지 않는 외부 랩 12개에서 한 번도
+   돌리지 않았다. 지금 증거는 수정 대상이던 두 랩과 임시 대조군 2개뿐이다.
+2. **음성·변형 집합이 없다.** 취약 코드를 패치한 변형에서 confirmed가 사라지는지 확인해야
+   확정 정밀도를 말할 수 있다.
+3. **두 프로브를 넓은 대상에 돌려본 적이 없다.** Juice Shop·DVWA·WebGoat·crAPI는 저장소에
+   이미 구성돼 있으나 이번 수정 이후 실행하지 않았다. 오탐율은 거기서만 드러난다.

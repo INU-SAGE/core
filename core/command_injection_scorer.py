@@ -63,7 +63,10 @@ _INLINE_OPTION_RE = re.compile(r"(?<![\w-])(-{1,2}[A-Za-z][\w-]*)")
 _EXEC_DESCRIPTION_RE = re.compile(
     r"^\s*[\"'`]?(?P<value>[A-Za-z][\w.-]*)[\"'`]?\s*[-:–)]+\s*(?P<desc>.*)$",
 )
-_EXEC_KEYWORDS = ("execute", "executing", "eval", "run ", "runs ", "shell", "custom command")
+# Verbs a help text uses for "this option runs what you give it". Deliberately verbs and
+# nothing else: a noun phrase lifted from one program's wording would memorise that program
+# rather than describe the class.
+_EXEC_KEYWORDS = ("execute", "executing", "eval", "run ", "runs ", "shell", "spawn", "invoke")
 _MAX_EXEC_CANDIDATES = 2
 
 

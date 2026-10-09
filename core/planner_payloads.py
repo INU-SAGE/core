@@ -62,13 +62,16 @@ def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
     if tool == "nosqli_probe":
         return any(token in lowered for token in ("user", "name", "filter", "query", "where", "search", "email", "account"))
     if tool == "command_injection_probe":
-        # Names that typically end up interpolated into a shell command. `service`/`host`/
-        # `file` are included because the usual sinks are process/system wrappers.
+        # Nouns for a process or a thing to be acted on, which is what a shell wrapper takes.
+        # `file`/`path` are deliberately absent: those are file-read sinks, and including them
+        # spent command-injection budget on every upload field. A bare `name` is absent for
+        # the same reason - it matches `username` and `filename` and routes almost everything
+        # here.
         return any(
             token in lowered
             for token in (
-                "cmd", "command", "exec", "run", "script", "shell", "service", "process",
-                "host", "ip", "ping", "file", "path", "name", "target", "action",
+                "cmd", "command", "exec", "run", "script", "shell", "process", "service",
+                "daemon", "task", "job", "action", "target", "host", "ip", "ping",
             )
         )
     return True
