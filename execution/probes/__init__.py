@@ -19,6 +19,7 @@ from sage.execution.probes import (  # noqa: E402,F401
     oob,
     ssti,
     xss_exfil,
+    xxe,
 )
 
 __all__ = ["PROBE_REGISTRY", "ProbeContext", "register"]

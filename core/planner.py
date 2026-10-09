@@ -47,6 +47,7 @@ def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) 
         followups.quick_focus,
         followups.endpoint_followups,
         followups.js_call_followups,
+        followups.xml_entity_followups,
         followups.endpoint_validation_followups,
         followups.source_directed_webdav_followups,
         followups.privileged_document_followups,
@@ -1216,6 +1217,7 @@ class AdaptivePlannerSelfCorrection:
             _quick_focus,
             _endpoint_followups,
             _js_call_followups,
+            _xml_entity_followups,
             _endpoint_validation_followups,
             _source_directed_webdav_followups,
             _privileged_document_followups,
@@ -1284,6 +1286,9 @@ class AdaptivePlannerSelfCorrection:
             # that shape, otherwise a POST-only handler stays unreached while its URL counts
             # as covered.
             _js_call_followups(next_steps, limit=2 if scan_mode == "quick" else 4)
+            # An XML endpoint can only be asked about entity handling with a document the
+            # app itself posts; a generic body is rejected before the parser gets there.
+            _xml_entity_followups(next_steps)
             _endpoint_followups(next_steps, endpoints, limit=http_budget_limit)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
             # JSON record schema becomes POST-body injection points (see core.api_schema).
@@ -1609,6 +1614,12 @@ class AdaptivePlannerSelfCorrection:
             if "exposure" in obs_types and scan_mode in {"balanced", "deep"}:
                 _push(next_steps, "katana", web_target)
         elif tool == "form_submit":
+            # A login lands on the authenticated page, and the APIs that page calls are the
+            # surface the credentials were for. Without continuing from them here, the whole
+            # post-authentication workflow was dropped: the dashboard was fetched, its call
+            # shapes were observed, and nothing ever acted on them.
+            _js_call_followups(next_steps, limit=2 if scan_mode == "quick" else 4)
+            _xml_entity_followups(next_steps)
             if "wargame" in tags and (
                 "valid_credentials_found" in obs_values
                 or any(value.startswith("login_success:") for value in obs_values)
@@ -1882,6 +1893,7 @@ class AdaptivePlannerSelfCorrection:
             _quick_focus,
             _endpoint_followups,
             _js_call_followups,
+            _xml_entity_followups,
             _endpoint_validation_followups,
             _source_directed_webdav_followups,
             _privileged_document_followups,

@@ -14,6 +14,7 @@ import re
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
+from sage.core import instruction_credentials
 from sage.core.sql_payloads import generate_boolean_pairs
 
 
@@ -166,6 +167,16 @@ def form_payload_variants(
     if any("pass" in field.lower() for field in fields) and any(
         token in " ".join(low_fields) for token in ("user", "login", "email", "account")
     ):
+        if username_field and password_field:
+            # Credentials the operator stated in the brief come first: they are supplied, not
+            # guessed, and whether the authenticated surface is reached at all depends on
+            # them. Each is tried as written and lowercased, because prose capitalises a name
+            # while the account behind it usually is not capitalised.
+            for username, password in instruction_credentials.extract_credentials(instruction):
+                supplied = dict(base)
+                supplied[username_field] = username
+                supplied[password_field] = password
+                variants.append((f"operator-supplied credential {username}", supplied))
         variants.append(("single default credential probe", dict(base)))
         if username_field and password_field:
             for username, password in (("user", "user"), ("guest", "guest"), ("test", "test")):

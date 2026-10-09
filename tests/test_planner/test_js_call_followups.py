@@ -119,3 +119,37 @@ def test_dynamic_body_still_enters_the_endpoint_with_its_method(monkeypatch):
 def test_cross_origin_call_spec_is_ignored(monkeypatch):
     steps = _run(monkeypatch, [_js_call(url="http://elsewhere.test/check_service")])
     assert not _http_steps(steps, "http://elsewhere.test/check_service")
+
+
+def test_quick_focus_keeps_a_call_the_focused_page_issues(monkeypatch):
+    # The focus is a page and what it does: an API on another path, invoked by the focused
+    # page, must survive. Judging the spec by its own path discarded every such API.
+    steps = _run(monkeypatch, [_js_call(source_url="http://example.com/dashboard")], scan_mode="quick")
+    assert _http_steps(steps, "http://example.com/check_service")
+
+
+def test_xml_call_schedules_the_entity_probe(monkeypatch):
+    xml = "<GetAccountInfoRequest><account_id>1</account_id></GetAccountInfoRequest>"
+    steps = _run(monkeypatch, [_js_call(
+        url="http://example.com/soap_service",
+        content_type="application/xml",
+        body_fields=[],
+        body_template=xml,
+        body_source="static_literal",
+    )])
+    probes = [step for step in steps if step.get("tool") == "xxe_probe"]
+    assert probes, "an observed XML call did not schedule the entity probe"
+    assert probes[0]["params"]["xml_template"] == xml
+    assert probes[0]["params"]["url"] == "http://example.com/soap_service"
+
+
+def test_guessed_xml_body_does_not_schedule_the_entity_probe(monkeypatch):
+    # A body that was not statically resolved would make a rejection uninterpretable.
+    steps = _run(monkeypatch, [_js_call(
+        url="http://example.com/soap_service",
+        content_type="application/xml",
+        body_fields=[],
+        body_template="",
+        body_source="dynamic",
+    )])
+    assert not [step for step in steps if step.get("tool") == "xxe_probe"]

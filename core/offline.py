@@ -64,6 +64,7 @@ def blackbox_quality_summary(evidence: EvidenceStore) -> dict[str, Any]:
         "ssti_probe",
         "nosqli_probe",
         "command_injection_probe",
+        "xxe_probe",
         "mass_assignment_probe",
         "misconfig_probe",
         "mcp_probe",

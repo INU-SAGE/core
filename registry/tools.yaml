@@ -181,6 +181,23 @@ tools:
         field: "value"
         confidence: 0.9
 
+  xxe_probe:
+    category: agent
+    summary: "XML external entity probe: minted declared-entity expansion and an existing-vs-missing file resolution differential"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "xxe_probe"
+    policy:
+      destructive: false
+      high_risk: true
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.9
+
   command_injection_probe:
     category: agent
     summary: "Command/argument injection probe: metacharacter marker execution, callee usage disclosure, and a side-effect-free true/false execution pair"

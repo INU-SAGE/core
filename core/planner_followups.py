@@ -79,18 +79,29 @@ class WebFollowupBuilder:
         """
         specs: list[dict] = []
         seen: set[tuple[str, str, str]] = set()
-        raw_values = [
+        # A spec from this step's own observations describes what the page just fetched does,
+        # so the path focus does not apply to it: following it is not the crawl wandering.
+        # Recalled specs can come from any earlier page, so those stay focus-filtered.
+        fresh = [
             str(item.get("value", ""))
             for item in self.observations
             if str(item.get("type", "")) == "js_call"
-        ] + self.kg_values_by_type.get("js_call", [])
-        for raw in raw_values:
+        ]
+        recalled = self.kg_values_by_type.get("js_call", [])
+        for raw, focus_filtered in [(value, False) for value in fresh] + [
+            (value, True) for value in recalled
+        ]:
             spec = planner_text.safe_json_structure(raw)
             if not isinstance(spec, dict):
                 continue
             url = str(spec.get("url", "") or "")
             method = str(spec.get("method", "") or "").upper()
-            if not url or not method or not self.same_origin(url) or not self.quick_focus(url):
+            if not url or not method or not self.same_origin(url):
+                continue
+            if focus_filtered and not (
+                self.quick_focus(url)
+                or self.quick_focus(str(spec.get("source_url", "") or ""))
+            ):
                 continue
             key = (method, planner_text.canonical_endpoint(url), str(spec.get("content_type", "") or ""))
             if key in seen:
@@ -131,6 +142,38 @@ class WebFollowupBuilder:
                 continue
             request_payload["observed_call_shape"] = body_source
             self.push_http(next_steps, url, request_payload)
+
+    def xml_entity_followups(self, next_steps: list[dict], limit: int = 1) -> None:
+        """Probe an XML endpoint for entity handling using the body the app itself posts.
+
+        The observed body matters: a generic ``<r>sage</r>`` is usually rejected before the
+        parser reaches any entity, so a schema-shaped document is what makes the question
+        answerable. Only statically resolved bodies qualify — a guessed one would make a
+        rejection uninterpretable.
+        """
+        sent = 0
+        for spec in self.js_call_specs():
+            if sent >= limit:
+                return
+            content_type = str(spec.get("content_type", "") or "").lower()
+            template = str(spec.get("body_template", "") or "")
+            if "xml" not in content_type or not template.strip():
+                continue
+            if str(spec.get("body_source", "")) != "static_literal":
+                continue
+            url = str(spec.get("url", ""))
+            self.push(
+                next_steps,
+                "xxe_probe",
+                url,
+                {
+                    "url": url,
+                    "method": str(spec.get("method", "POST")).upper(),
+                    "content_type": str(spec.get("content_type", "") or "application/xml"),
+                    "xml_template": template,
+                },
+            )
+            sent += 1
 
     def endpoint_followups(self, next_steps: list[dict], endpoints: list[str], limit: int = 2) -> None:
         # An endpoint whose real call shape is known is entered by `js_call_followups` with the

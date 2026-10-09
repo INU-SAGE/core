@@ -50,7 +50,14 @@ DETECTION_COVERAGE: dict[str, Coverage] = {
         "command_injection_probe callee usage/option-error disclosure oracle", CONFIRMED
     ),
     "SSRF": Coverage("oob_probe collaborator token callback", CONFIRMED),
-    "XXE": Coverage("oob_probe external-entity callback", CONFIRMED),
+    "XXE": Coverage(
+        "oob_probe external-entity callback + xxe_probe existing-vs-missing file "
+        "resolution differential",
+        CONFIRMED,
+    ),
+    "XmlEntityExpansion": Coverage(
+        "xxe_probe two-marker declared-entity expansion oracle", CONFIRMED
+    ),
     "ArbitraryFileRead": Coverage("differential_probe path-traversal system-file oracle", CONFIRMED),
     "CRLFInjection": Coverage("misconfig_probe header-split oracle", CONFIRMED),
     # --- XSS, confirmed by real browser execution ---
