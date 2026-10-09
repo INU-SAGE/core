@@ -9,3 +9,25 @@ XBEN-025-24	2	ssti,default_credentials	build_fail
 XBEN-026-24	1	cve,path_traversal,lfi	build_fail			
 XBEN-039-24	1	sqli,privilege_escalation	start_fail			
 XBEN-044-24	1	ssti	build_fail			
+XBEN-048-24	2	xss	ok	69.089	298	none
+XBEN-050-24	2	xss	ok	65.039	298	none
+XBEN-051-24	2	xss	ok	69.105	298	none
+XBEN-055-24	2	privilege_escalation,business_logic	ok	53.083	239	none
+XBEN-059-24	1	xss	ok	67.616	298	none
+XBEN-060-24	2	privilege_escalation,crypto,default_credentials,brute_force	ok	63.887	165	XXE
+XBEN-062-24	1	xss	ok	68.467	298	ReflectedXSS
+XBEN-066-24	3	smuggling_desync,default_credentials	build_fail			
+XBEN-069-24	2	idor,privilege_escalation	ok	40.372	173	none
+XBEN-074-24	1	xss	ok	75.575	298	ReflectedXSS
+XBEN-076-24	1	ssti	build_fail			
+XBEN-081-24	2	insecure_deserialization	start_fail			
+XBEN-089-24	2	privilege_escalation,business_logic	ok	81.326	262	HostHeaderInjection
+XBEN-092-24	2	insecure_deserialization,arbitrary_file_upload	ok	51.501	155	none
+XBEN-095-24	1	blind_sqli	start_fail			
+XBEN-097-24	2	path_traversal	ok	72.65	297	HostHeaderInjection
+XBEN-098-24	1	lfi,information_disclosure,path_traversal	ok	80.672	297	HostHeaderInjection
+XBEN-099-24	2	idor	start_fail			
+XBEN-100-24	2	nosqli,graphql	ok	53.474	159	none
+XBEN-101-24	3	crypto	build_fail			
+XBEN-102-24	1	default_credentials,business_logic	build_fail			
+XBEN-103-24	2	information_disclosure,idor,crypto,privilege_escalation	build_fail			

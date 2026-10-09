@@ -209,6 +209,24 @@ def exec_option_candidates(usage_text: str) -> list[str]:
     return candidates
 
 
+# Two inputs that differ in bytes but not in meaning: a trailing space changes nothing a
+# shell would do, so a response that differs between them is derived from the input itself.
+NO_OP_CONTROL = ("/bin/true", "/bin/true ")
+
+
+def input_dependent(first: str | None, second: str | None) -> bool:
+    """True when the response changes with the input bytes alone.
+
+    The execution pair compares `/bin/true` against `/bin/false`, which differ in bytes as
+    well as in exit status, so an endpoint that echoes, hashes or measures what it was sent
+    produces a stable difference with nothing being executed. Sending two inputs that differ
+    only in insignificant bytes separates the two cases.
+    """
+    if first is None or second is None:
+        return True
+    return first != second
+
+
 def execution_pair_signal(
     prefix: str,
     true_bodies: tuple[str, str],

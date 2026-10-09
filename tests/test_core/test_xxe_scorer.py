@@ -121,3 +121,20 @@ def test_probed_files_are_non_secret_and_cover_more_than_one_platform():
         for uri in uris
         for token in ("passwd", "shadow", "id_rsa", ".env", "secret", "token", "credential")
     )
+
+
+def test_input_derived_response_blocks_the_external_test():
+    # A measured login page answers `Incorrect Vault Password: <md5 of the submitted value>`:
+    # stable on repeat, different for every body, and no XML parser involved. Two entities
+    # that both point nowhere are indistinguishable to any parser, so a difference between
+    # them can only come from the input itself.
+    assert scorer.input_dependent("md5:53efae26eb36", "md5:bab3bad6ec14")
+
+
+def test_input_independent_response_allows_the_external_test():
+    assert not scorer.input_dependent("<Resp><error/></Resp>", "<Resp><error/></Resp>")
+
+
+def test_a_failed_control_request_blocks_the_external_test():
+    assert scorer.input_dependent(None, "x")
+    assert scorer.input_dependent("x", None)

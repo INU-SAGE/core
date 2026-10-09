@@ -131,7 +131,19 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
 
     # Stage 3 - execution through an option the disclosed usage says runs a command.
     if usage_text:
-        for prefix in scorer.exec_option_candidates(usage_text):
+        # The pair below differs in bytes as well as in exit status, so first check that this
+        # endpoint does not answer from the input alone - otherwise a hashed or echoed value
+        # yields a stable difference with nothing executed.
+        prefixes = scorer.exec_option_candidates(usage_text)
+        if prefixes and scorer.input_dependent(
+            send(f"{prefixes[0]} {scorer.NO_OP_CONTROL[0]}"),
+            send(f"{prefixes[0]} {scorer.NO_OP_CONTROL[1]}"),
+        ):
+            stdout_lines.append(
+                "response varies with the input alone: execution-pair test skipped"
+            )
+            prefixes = []
+        for prefix in prefixes:
             for true_cmd, false_cmd in scorer.EXECUTION_PAIR:
                 bodies = [send(f"{prefix} {command}") for command in (true_cmd, true_cmd, false_cmd, false_cmd)]
                 if any(body is None for body in bodies):

@@ -133,3 +133,18 @@ def test_routing_targets_process_nouns_not_every_text_field():
     # budget on uploads and login forms.
     for param in ("username", "filename", "avatar_path", "email", "query", "comment"):
         assert not probe_compatible("command_injection_probe", param, set()), param
+
+
+def test_input_derived_response_blocks_the_execution_pair():
+    # The pair differs in bytes as well as exit status, so an endpoint that hashes or echoes
+    # its input produces a stable difference with nothing executed.
+    assert scorer.input_dependent("md5:aaa", "md5:bbb")
+
+
+def test_input_independent_response_allows_the_execution_pair():
+    assert not scorer.input_dependent("true", "true")
+
+
+def test_the_no_op_control_differs_only_in_insignificant_bytes():
+    first, second = scorer.NO_OP_CONTROL
+    assert first != second and first.strip() == second.strip()

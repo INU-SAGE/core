@@ -221,6 +221,22 @@ def _mask(body: str, *uris: str) -> str:
     )
 
 
+def input_dependent(first_missing: str | None, second_missing: str | None) -> bool:
+    """True when the response changes with the input bytes alone.
+
+    Two entities both pointing at paths that cannot exist. Nothing the parser does can tell
+    them apart, so a differing response means the endpoint derives its output from the input
+    itself - echoing it, hashing it, measuring it. One measured login page replies
+    ``Incorrect Vault Password: <md5 of the submitted value>``, which is stable on repeat and
+    different for every body, and that passed the existing-versus-missing test without any XML
+    parser being involved. Masking cannot remove a digest of the input, so the confound has to
+    be detected rather than subtracted.
+    """
+    if first_missing is None or second_missing is None:
+        return True
+    return first_missing != second_missing
+
+
 def external_resolution_signal(
     existing_bodies: tuple[str, str],
     missing_bodies: tuple[str, str],

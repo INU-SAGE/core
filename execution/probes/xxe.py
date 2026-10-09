@@ -128,6 +128,23 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     # candidate path is tried until one answers, so a Linux-only path cannot turn "could not
     # be asked" into "not vulnerable".
     missing_uri = scorer.missing_file_uri()
+    # Before comparing an existing path against a missing one, check that this endpoint does
+    # not simply answer from the input bytes. Two entities that both point nowhere are
+    # indistinguishable to any parser, so a difference between them is the endpoint echoing,
+    # hashing or measuring what it was sent - a confound no masking can remove.
+    control_uri = scorer.missing_file_uri()
+    if scorer.input_dependent(
+        send(scorer.external_entity_body(xml_template, missing_uri)),
+        send(scorer.external_entity_body(xml_template, control_uri)),
+    ):
+        stdout_lines.append(
+            "response varies with the input alone: external-entity test skipped"
+        )
+        return {
+            "observations": ctx.diff_findings_to_observations(findings),
+            "stdout": "\n".join(stdout_lines),
+            "stderr": "", "exit_code": 0, "runner": "builtin", "poc_evidence": proof,
+        }
     for existing_uri in scorer.EXISTING_FILE_URIS:
         existing = (
             send(scorer.external_entity_body(xml_template, existing_uri)),
