@@ -10,6 +10,7 @@ from sage.execution.probes.base import PROBE_REGISTRY, ProbeContext, register
 # Import side effect: each module registers its probe with PROBE_REGISTRY.
 from sage.execution.probes import (  # noqa: E402,F401
     authz,
+    command_injection,
     differential,
     dir_brute,
     mass_assignment,

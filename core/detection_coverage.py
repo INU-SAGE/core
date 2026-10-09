@@ -41,7 +41,14 @@ DETECTION_COVERAGE: dict[str, Coverage] = {
     "TimeBasedInjection": Coverage("differential_probe timing oracle + oob_probe", CONFIRMED),
     "NoSQLi": Coverage("nosqli_probe literal/$eq/$ne three-way oracle", CONFIRMED),
     "SSTI": Coverage("ssti_probe arithmetic evaluation oracle", CONFIRMED),
-    "RCE": Coverage("oob_probe callback + command-output confirmation", CONFIRMED),
+    "RCE": Coverage(
+        "oob_probe callback + command-output confirmation + command_injection_probe "
+        "metacharacter marker and true/false execution pair",
+        CONFIRMED,
+    ),
+    "ArgumentInjection": Coverage(
+        "command_injection_probe callee usage/option-error disclosure oracle", CONFIRMED
+    ),
     "SSRF": Coverage("oob_probe collaborator token callback", CONFIRMED),
     "XXE": Coverage("oob_probe external-entity callback", CONFIRMED),
     "ArbitraryFileRead": Coverage("differential_probe path-traversal system-file oracle", CONFIRMED),

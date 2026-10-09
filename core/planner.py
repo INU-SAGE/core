@@ -1236,6 +1236,7 @@ class AdaptivePlannerSelfCorrection:
         misconfig_probe_steps = deterministic["misconfig"]
         ssti_probe_steps = deterministic["ssti"]
         nosqli_probe_steps = deterministic["nosqli"]
+        command_injection_probe_steps = deterministic["command_injection"]
         authz_probe_steps = deterministic["authz"]
         dom_xss_probe_steps = deterministic["dom_xss"]
         xss_exfil_steps = deterministic["xss_exfil"]
@@ -1765,6 +1766,7 @@ class AdaptivePlannerSelfCorrection:
             + misconfig_probe_steps
             + ssti_probe_steps
             + nosqli_probe_steps
+            + command_injection_probe_steps
             + authz_probe_steps
             + dom_xss_probe_steps
             + xss_exfil_steps
@@ -1965,6 +1967,7 @@ class AdaptivePlannerSelfCorrection:
         misconfig_probe_steps = injection_probe_steps["misconfig"]
         ssti_probe_steps = injection_probe_steps["ssti"]
         nosqli_probe_steps = injection_probe_steps["nosqli"]
+        command_injection_probe_steps = injection_probe_steps["command_injection"]
 
         # Deterministic access-control probes — only when the operator configured identities
         # (SAGE_AUTHZ_ENABLED). The runner replays across identities + anonymous; credentials
@@ -2153,6 +2156,7 @@ class AdaptivePlannerSelfCorrection:
                     "misconfig": misconfig_probe_steps,
                     "ssti": ssti_probe_steps,
                     "nosqli": nosqli_probe_steps,
+                    "command_injection": command_injection_probe_steps,
                     "authz": authz_probe_steps,
                     "dom_xss": dom_xss_probe_steps,
                     "xss_exfil": xss_exfil_steps,

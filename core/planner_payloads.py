@@ -45,6 +45,7 @@ def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
         "misconfig_probe": {"misconfig"},
         "ssti_probe": {"ssti"},
         "nosqli_probe": {"nosqli"},
+        "command_injection_probe": {"rce", "command_injection"},
     }.get(tool, set())
     if focused:
         return bool(focused & tool_tags)
@@ -59,6 +60,16 @@ def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
         return any(token in lowered for token in ("name", "template", "view", "render", "content", "message", "title"))
     if tool == "nosqli_probe":
         return any(token in lowered for token in ("user", "name", "filter", "query", "where", "search", "email", "account"))
+    if tool == "command_injection_probe":
+        # Names that typically end up interpolated into a shell command. `service`/`host`/
+        # `file` are included because the usual sinks are process/system wrappers.
+        return any(
+            token in lowered
+            for token in (
+                "cmd", "command", "exec", "run", "script", "shell", "service", "process",
+                "host", "ip", "ping", "file", "path", "name", "target", "action",
+            )
+        )
     return True
 
 
@@ -108,7 +119,7 @@ def probe_priority(tool: str, point: dict[str, Any], tags: set[str]) -> int:
         _looks_like_absolute_url(baseline) or baseline.startswith(("/", "//"))
     ):
         return 45
-    if tool in {"ssti_probe", "nosqli_probe"} and _looks_like_text_input(baseline):
+    if tool in {"ssti_probe", "nosqli_probe", "command_injection_probe"} and _looks_like_text_input(baseline):
         return 1
     return 0
 

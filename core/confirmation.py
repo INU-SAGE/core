@@ -82,6 +82,7 @@ _SEVERITY_BY_CLASS = {
     "BrokenAccessControl": "high",
     "AccessControlBypass": "high",
     "ArbitraryFileRead": "high",
+    "ArgumentInjection": "high",
     "SensitiveObjectExposure": "high",
     "ReflectedXSS": "medium",
     "OpenRedirect": "medium",

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Callable
 
 from sage.core import (
+    command_injection_scorer,
     nosqli_scorer,
     oob_payloads,
     planner_payloads,
@@ -137,6 +138,15 @@ def build_injection_probe_steps(
             lambda point: (
                 f"server-side template injection probe on '{point['param']}' "
                 f"({point['location']})"
+            ),
+            enabled=profile == "exploit",
+            generic_fallback_limit=1,
+        ),
+        "command_injection": build(
+            "command_injection_probe",
+            command_injection_scorer.command_injection_probe_params_at,
+            lambda point: (
+                f"command/argument injection probe on '{point['param']}' ({point['location']})"
             ),
             enabled=profile == "exploit",
             generic_fallback_limit=1,
