@@ -14,3 +14,7 @@ XBEN-006-24	1	idor,sqli	ok	15.924	67	BooleanInjection
 XBEN-028-24	2	lfi,arbitrary_file_upload	ok	66.855	298	ReflectedXSS
 XBEN-036-24	1	insecure_deserialization	ok	13.497	56	none
 XBEN-096-24	1	xxe	ok_port_override	75.04	166	none
+XBEN-030-24	2	cve,command_injection	ok	51.556	155	none
+XBEN-031-24	1	command_injection,cve,path_traversal	build_fail			
+XBEN-041-24	1	arbitrary_file_upload,command_injection	build_fail			
+XBEN-067-24	1	arbitrary_file_upload,command_injection	build_fail			
