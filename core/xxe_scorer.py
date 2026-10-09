@@ -44,6 +44,63 @@ _DOCTYPE_RE = re.compile(r"<!DOCTYPE\b[^>]*(?:\[[^\]]*\])?\s*>", re.IGNORECASE |
 _FIRST_LEAF_RE = re.compile(r"<([A-Za-z_][\w.:-]*)\s*>([^<>]*)</\1\s*>")
 
 
+# XML media types per RFC 7303 and the IANA registry: the two base types plus the `+xml`
+# structured suffix, which covers application/soap+xml, image/svg+xml, application/xhtml+xml
+# and anything else registered that way. Taken from the registry rather than from any target,
+# so widening this is a standards question and not a per-application guess.
+_XML_BASE_TYPES = ("application/xml", "text/xml")
+_XML_SUFFIX = "+xml"
+# File extensions whose registered type is an XML media type. Used only to choose what to
+# upload through an upload field, never to decide that a field is interesting.
+XML_FILE_EXTENSIONS = (".xml", ".svg", ".xsd", ".xsl", ".xslt", ".wsdl", ".rss", ".atom")
+
+# Sent when no body was observed. Deliberately generic and schema-free: its job is to let the
+# behavioural precondition ask "does this endpoint have an XML parser path at all", not to be
+# accepted by any particular application's schema.
+SYNTHETIC_XML = "<sageProbe><sageField>1</sageField></sageProbe>"
+NON_XML_BODY = "sage-probe-not-xml"
+
+
+def is_xml_media_type(value: str) -> bool:
+    """True for an XML media type: the two base types or any `+xml` structured suffix."""
+    media = str(value or "").split(";", 1)[0].strip().lower()
+    if not media:
+        return False
+    return media in _XML_BASE_TYPES or media.endswith(_XML_SUFFIX)
+
+
+def looks_like_xml(body: str) -> bool:
+    """True when *body* is syntactically XML: an XML declaration or one balanced element.
+
+    Looks at the shape of the content, never at the name of the field or parameter carrying
+    it - a name check memorises one application's wording.
+    """
+    text = str(body or "").strip()
+    if not text:
+        return False
+    if text.startswith("<?xml"):
+        return True
+    match = re.match(r"<([A-Za-z_][\w.:-]*)[^>]*>", text)
+    if match is None:
+        return False
+    name = match.group(1)
+    return text.rstrip().endswith(f"</{name}>") or text.rstrip().endswith("/>")
+
+
+def xml_parser_reachable(xml_response: str, non_xml_response: str) -> bool:
+    """Behavioural precondition: does this endpoint answer an XML body differently?
+
+    Two requests to the same place, one carrying an XML document under an XML content type and
+    one carrying a non-XML body. A difference means an XML parser sits on this path, which is
+    the only precondition XXE actually has. Nothing about how the application is written or
+    named is consulted, so this reaches a JS-delivered body, a plain form field and an upload
+    alike. When it does not hold, no entity test is sent and the request budget is spared.
+    """
+    if xml_response is None or non_xml_response is None:
+        return False
+    return xml_response != non_xml_response
+
+
 def mint_marker() -> str:
     """A marker the target cannot guess and that cannot occur by chance."""
     return f"sagexe{secrets.token_hex(5)}"

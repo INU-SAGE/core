@@ -13,7 +13,7 @@ import json
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
-from sage.core import planner_payloads, planner_steps, planner_text, wargame
+from sage.core import planner_payloads, planner_steps, planner_text, wargame, xxe_scorer
 from sage.core.deterministic import validation_requests_for_endpoint
 
 
@@ -143,37 +143,71 @@ class WebFollowupBuilder:
             request_payload["observed_call_shape"] = body_source
             self.push_http(next_steps, url, request_payload)
 
-    def xml_entity_followups(self, next_steps: list[dict], limit: int = 1) -> None:
-        """Probe an XML endpoint for entity handling using the body the app itself posts.
+    def xml_entity_followups(self, next_steps: list[dict], limit: int = 2) -> None:
+        """Schedule the entity probe on every surface that takes an XML body.
 
-        The observed body matters: a generic ``<r>sage</r>`` is usually rejected before the
-        parser reaches any entity, so a schema-shaped document is what makes the question
-        answerable. Only statically resolved bodies qualify — a guessed one would make a
-        rejection uninterpretable.
+        XXE's only precondition is that the target parses XML, so delivery is a channel and
+        never the trigger. Gating on "an XML body seen in a JS call" was the dev lab's own
+        delivery mechanism frozen into a condition, and it left XML arriving through a plain
+        form field or an upload unreachable.
+
+        Three channels, in order of how much is already known:
+
+        * an observed request whose body is an XML media type or is XML-shaped - the
+          application posts this itself, so the probe can go straight to the oracles;
+        * a form or body parameter, where the probe synthesises a document and first checks
+          whether the endpoint answers XML differently from non-XML;
+        * an upload field, where an XML media type file is sent through it.
+
+        Media types come from the registry and the XML check looks at the body's shape, never
+        at a field's name.
         """
-        sent = 0
+        scheduled = 0
+
+        def push_probe(url: str, payload: dict) -> bool:
+            nonlocal scheduled
+            if scheduled >= limit or not url or not self.same_origin(url):
+                return False
+            self.push(next_steps, "xxe_probe", url, {"url": url, **payload})
+            scheduled += 1
+            return True
+
+        # Channel 1 - a request the application was observed to make.
         for spec in self.js_call_specs():
-            if sent >= limit:
-                return
-            content_type = str(spec.get("content_type", "") or "").lower()
-            template = str(spec.get("body_template", "") or "")
-            if "xml" not in content_type or not template.strip():
+            body = str(spec.get("body_template", "") or "")
+            if str(spec.get("body_source", "")) != "static_literal" or not body.strip():
                 continue
-            if str(spec.get("body_source", "")) != "static_literal":
+            content_type = str(spec.get("content_type", "") or "")
+            if not (xxe_scorer.is_xml_media_type(content_type) or xxe_scorer.looks_like_xml(body)):
                 continue
-            url = str(spec.get("url", ""))
-            self.push(
-                next_steps,
-                "xxe_probe",
-                url,
-                {
-                    "url": url,
-                    "method": str(spec.get("method", "POST")).upper(),
-                    "content_type": str(spec.get("content_type", "") or "application/xml"),
-                    "xml_template": template,
-                },
-            )
-            sent += 1
+            push_probe(str(spec.get("url", "")), {
+                "method": str(spec.get("method", "POST")).upper(),
+                "content_type": content_type or "application/xml",
+                "xml_template": body,
+            })
+
+        # Channels 2 and 3 - a form that posts a body. The probe decides for itself whether an
+        # XML parser is on the path, so no guess about the field's purpose is needed here.
+        for raw in [
+            str(item.get("value", ""))
+            for item in self.observations
+            if str(item.get("type", "")) == "form"
+        ] + self.kg_values_by_type.get("form", []):
+            form = planner_text.safe_json_structure(raw)
+            if not isinstance(form, dict):
+                continue
+            if str(form.get("method", "GET")).upper() == "GET":
+                continue
+            action = str(form.get("action", "") or "")
+            if not action or not self.quick_focus(action):
+                continue
+            uploads = [str(name) for name in (form.get("file_fields") or []) if str(name).strip()]
+            if uploads:
+                push_probe(action, {"method": "POST", "upload_field": uploads[0]})
+                continue
+            fields = [str(name) for name in (form.get("fields") or []) if str(name).strip()]
+            if fields:
+                push_probe(action, {"method": "POST", "field": fields[0]})
 
     def endpoint_followups(self, next_steps: list[dict], endpoints: list[str], limit: int = 2) -> None:
         # An endpoint whose real call shape is known is entered by `js_call_followups` with the
