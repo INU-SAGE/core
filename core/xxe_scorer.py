@@ -151,6 +151,24 @@ def undeclared_entity_body(xml_template: str) -> str | None:
     return build_entity_body(xml_template, declaration=None, reference=True)
 
 
+def unreferenced_entity_body(xml_template: str, marker: str) -> str | None:
+    """Declare the entity but never reference it: the reflection control.
+
+    A parser has nothing to expand here, so *marker* can only reach the response by the
+    endpoint echoing the document it was sent. This catches reflection whatever form it takes -
+    HTML-escaped, URL-encoded, re-serialised - because it does not try to find the declaration
+    text in the response. Counting the declaration only works while the response carries it
+    verbatim: one measured ping page answers
+    `Ping Result for &lt;!ENTITY sagexxe &#34;MARKER&#34;&gt;`, where the escaped declaration
+    matches nothing and the marker appears to have been expanded.
+    """
+    return build_entity_body(
+        xml_template,
+        declaration=f'<!ENTITY {_ENTITY_NAME} "{marker}">',
+        reference=False,
+    )
+
+
 def external_entity_body(xml_template: str, file_uri: str) -> str | None:
     """A body resolving the entity from *file_uri*."""
     return build_entity_body(
@@ -171,7 +189,10 @@ def entity_declaration(marker: str) -> str:
 
 
 def expansion_signal(
-    first: tuple[str, str], second: tuple[str, str], undeclared_body: str
+    first: tuple[str, str],
+    second: tuple[str, str],
+    undeclared_body: str,
+    unreferenced_body: str,
 ) -> dict[str, Any] | None:
     """Confirm DTD entity expansion from two distinct markers, discounting reflection.
 
@@ -183,6 +204,12 @@ def expansion_signal(
     """
     (marker_a, body_a), (marker_b, body_b) = first, second
     if marker_a == marker_b:
+        return None
+    # Reflection control first: the entity was declared and never referenced, so nothing could
+    # expand. A marker that still reaches the response means the endpoint echoes what it was
+    # sent, in whatever encoding, and the comparison below cannot distinguish that from
+    # expansion.
+    if marker_a in unreferenced_body:
         return None
     for marker, body in ((marker_a, body_a), (marker_b, body_b)):
         if body.count(marker) <= body.count(entity_declaration(marker)):

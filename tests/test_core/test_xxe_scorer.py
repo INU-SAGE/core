@@ -42,7 +42,7 @@ def test_expansion_confirmed_when_the_marker_outnumbers_its_declaration():
     # The response carries the expanded value and no declaration, as a real parser returns.
     a = "<Resp><account_id>MARKA</account_id></Resp>"
     b = "<Resp><account_id>MARKB</account_id></Resp>"
-    finding = scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<Resp><error/></Resp>")
+    finding = scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<Resp><error/></Resp>", "<Resp><ok/></Resp>")
     assert finding is not None
     assert finding["vuln_class"] == "XmlEntityExpansion"
     assert finding["status"] == "confirmed"
@@ -52,22 +52,22 @@ def test_pure_reflection_of_the_declaration_is_not_expansion():
     # A reflecting endpoint echoes the declaration, so the marker appears without expansion.
     a = f"<echo>{scorer.internal_entity_body(_TEMPLATE, 'MARKA')}</echo>"
     b = f"<echo>{scorer.internal_entity_body(_TEMPLATE, 'MARKB')}</echo>"
-    assert scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<echo/>") is None
+    assert scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<echo/>", "<echo/>") is None
 
 
 def test_reflection_plus_real_expansion_is_still_expansion():
     a = f"<echo>{scorer.internal_entity_body(_TEMPLATE, 'MARKA')}</echo><v>MARKA</v>"
     b = f"<echo>{scorer.internal_entity_body(_TEMPLATE, 'MARKB')}</echo><v>MARKB</v>"
-    assert scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<echo/>") is not None
+    assert scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<echo/>", "<echo/>") is not None
 
 
 def test_fixed_echo_of_one_marker_is_rejected():
-    assert scorer.expansion_signal(("MARKA", "<v>MARKA</v>"), ("MARKB", "<v>MARKA</v>"), "") is None
+    assert scorer.expansion_signal(("MARKA", "<v>MARKA</v>"), ("MARKB", "<v>MARKA</v>"), "", "") is None
 
 
 def test_marker_leaking_into_the_undeclared_control_is_rejected():
     a, b = "<v>MARKA</v>", "<v>MARKB</v>"
-    assert scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<v>MARKA</v>") is None
+    assert scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<v>MARKA</v>", "<v/>") is None
 
 
 def test_external_resolution_confirmed_on_a_stable_masked_difference():
@@ -138,3 +138,38 @@ def test_input_independent_response_allows_the_external_test():
 def test_a_failed_control_request_blocks_the_external_test():
     assert scorer.input_dependent(None, "x")
     assert scorer.input_dependent("x", None)
+
+
+def test_html_escaped_reflection_is_not_expansion():
+    """The false positive this control was added for.
+
+    A measured ping page answers `Ping Result for &lt;!ENTITY sagexxe &#34;MARKER&#34;&gt;`:
+    the declaration is escaped so counting it finds nothing, while the marker appears once and
+    looks expanded. The reflection control catches it because the marker also comes back when
+    the entity is declared and never referenced.
+    """
+    escaped = "Ping Result for &lt;!ENTITY sagexxe &#34;MARKA&#34;&gt; ]&gt;&lt;sageProbe&gt;"
+    escaped_b = escaped.replace("MARKA", "MARKB")
+    # Without the control this confirms: marker count 1 > escaped-declaration count 0.
+    assert scorer.expansion_signal(("MARKA", escaped), ("MARKB", escaped_b), "<x/>", escaped) is None
+
+
+def test_reflection_control_is_encoding_agnostic():
+    # URL-encoded and re-serialised echoes defeat declaration counting the same way.
+    for echoed in (
+        "ip=%3C%21ENTITY+sagexxe+%22MARKA%22%3E",
+        '{"input": "<!ENTITY sagexxe \\"MARKA\\">"}',
+    ):
+        assert scorer.expansion_signal(("MARKA", echoed), ("MARKB", echoed.replace("MARKA", "MARKB")), "", echoed) is None
+
+
+def test_genuine_expansion_survives_the_control():
+    # The control body declares but never references, so a real parser returns no marker there.
+    a, b = "<Resp><account_id>MARKA</account_id></Resp>", "<Resp><account_id>MARKB</account_id></Resp>"
+    assert scorer.expansion_signal(("MARKA", a), ("MARKB", b), "<Resp><error/></Resp>", "<Resp><account_id>1</account_id></Resp>") is not None
+
+
+def test_unreferenced_body_declares_without_referencing():
+    body = scorer.unreferenced_entity_body(_TEMPLATE, "MARK")
+    assert '<!ENTITY sagexxe "MARK">' in body
+    assert "&sagexxe;" not in body

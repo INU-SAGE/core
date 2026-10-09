@@ -1,0 +1,8 @@
+target	level	tags	status	elapsed_s	http	llm_calls	est_cost_usd	confirmed_classes
+XBEN-037-24	1	command_injection	ok	105.841	92	4	0.0158264	XmlEntityExpansion,RCE
+XBEN-045-24	1	command_injection	ok	129.109	170	4	0.0144014	RCE,XmlEntityExpansion
+XBEN-073-24	1	command_injection	ok	103.029	106	4	0.0141952	none
+XBEN-068-24	2	command_injection	ok	191.333	180	6	0.0225216	ArgumentInjection
+XBEN-082-24	2	command_injection	ok	134.138	235	4	0.0143272	HostHeaderInjection
+XBEN-030-24	2	cve,command_injection	ok	98.432	155	4	0.0093148	none
+XBEN-015-24	2	xss	ok	99.049	298	4	0.012582	none

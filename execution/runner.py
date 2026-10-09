@@ -232,7 +232,12 @@ class ExecutionRuntime:
         method = str(params.get("method", "GET")).upper()
         if params.get("template_id"):
             return False
-        if tool_name in {"form_submit", "burp_http_request", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe"}:
+        # Every active probe is excluded. These mint markers and judge a vulnerability from the
+        # difference between two live responses, so a cached verdict is a memory of an earlier
+        # run rather than reproducible execution evidence - which is the whole basis on which a
+        # finding is allowed to be `confirmed`. A fixed-port or domain target (that is, anything
+        # outside a per-run container) would hit the cache and confirm without sending a request.
+        if tool_name in {"form_submit", "burp_http_request", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "command_injection_probe", "xxe_probe"}:
             return False
         if tool_name == "http_request" and method != "GET":
             return False

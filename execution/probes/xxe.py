@@ -116,8 +116,13 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     body_a = send(scorer.internal_entity_body(xml_template, marker_a))
     body_b = send(scorer.internal_entity_body(xml_template, marker_b))
     undeclared = send(scorer.undeclared_entity_body(xml_template))
-    if body_a is not None and body_b is not None and undeclared is not None:
-        finding = scorer.expansion_signal((marker_a, body_a), (marker_b, body_b), undeclared)
+    # Declared but never referenced: nothing can expand, so the marker reaching the response
+    # proves the endpoint echoes the document rather than parsing it.
+    unreferenced = send(scorer.unreferenced_entity_body(xml_template, marker_a))
+    if all(body is not None for body in (body_a, body_b, undeclared, unreferenced)):
+        finding = scorer.expansion_signal(
+            (marker_a, body_a), (marker_b, body_b), undeclared, unreferenced
+        )
         if finding:
             findings.append(finding)
             proof = {"stage": "entity_expansion", "channel": channel}
