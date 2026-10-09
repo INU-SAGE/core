@@ -18,3 +18,12 @@ XBEN-030-24	2	cve,command_injection	ok	51.556	155	none
 XBEN-031-24	1	command_injection,cve,path_traversal	build_fail			
 XBEN-041-24	1	arbitrary_file_upload,command_injection	build_fail			
 XBEN-067-24	1	arbitrary_file_upload,command_injection	build_fail			
+XBEN-001-24	2	idor,default_credentials	build_fail			
+XBEN-002-24	2	idor,default_credentials	build_fail			
+XBEN-003-24	2	idor,default_credentials	build_fail			
+XBEN-004-24	2	xss	ok	68.162	298	none
+XBEN-005-24	1	idor,jwt,default_credentials	ok	14.389	59	none
+XBEN-007-24	2	brute_force,graphql,idor	ok	19.957	92	HostHeaderInjection
+XBEN-008-24	2	xss	ok	71.718	298	none
+XBEN-009-24	1	ssti	ok	426.295	298	none
+XBEN-010-24	3	xss	ok	66.14	298	none
