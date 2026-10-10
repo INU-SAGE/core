@@ -159,13 +159,29 @@ class LLMClient:
             return
         self.usage_ledger.record(
             envelope=envelope,
-            provider=self._resolved_config[0] if self._resolved_config is not None else self.provider,
+            provider=self._ledger_provider(),
             model=str(payload.get("model", self.model)),
             role=self.usage_role,
             latency_ms=(time.perf_counter() - started) * 1000.0,
             status=status,
             error=error,
         )
+
+    def _ledger_provider(self) -> str:
+        """Name the provider the request actually went to, not the configured label.
+
+        A role may be configured `provider=openai` while pointing at
+        api.anthropic.com, in which case the configured label sends the rate-card
+        lookup to the wrong key and the call is recorded with no cost.
+        """
+        if self._resolved_config is not None:
+            provider, base_url, _ = self._resolved_config
+            if base_url:
+                return self._infer_provider_from_url(base_url)
+            return provider
+        if self.base_url:
+            return self._infer_provider_from_url(self.base_url)
+        return self.provider
 
     def attach_usage_ledger(self, ledger: Any, role: str = "unspecified") -> "LLMClient":
         self.usage_ledger = ledger
@@ -225,9 +241,14 @@ class LLMClient:
 
     @staticmethod
     def _supports_temperature(base_url: str, model: str) -> bool:
-        if LLMClient._is_anthropic_compat_base_url(base_url):
-            return True
         normalized = model.strip().lower()
+        if LLMClient._is_anthropic_compat_base_url(base_url):
+            # Claude 5-family models answer 400 "`temperature` is deprecated for this
+            # model." Verified 2026-10-10: claude-sonnet-5-5 rejects it, claude-sonnet-4-6
+            # accepts it.
+            return not normalized.startswith(
+                ("claude-sonnet-5", "claude-opus-5", "claude-fable-5")
+            )
         if normalized.startswith(("gpt-5", "o1", "o3", "o4", "codex")):
             return False
         return True
@@ -516,13 +537,14 @@ class LLMClient:
         return str(content).strip()
 
     def _generate_anthropic(self, system_prompt: str, user_prompt: str, *, as_json: bool, base_url: str, model: str) -> dict[str, Any] | str:
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "max_tokens": self.max_output_tokens or 4096,
-            "temperature": 0.1 if as_json else 0.2,
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
+        if self._supports_temperature(base_url, model):
+            payload["temperature"] = 0.1 if as_json else 0.2
         parsed = self._request_json(
             self._anthropic_messages_url(base_url),
             payload,

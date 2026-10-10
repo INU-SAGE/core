@@ -15,11 +15,14 @@ from threading import Lock
 from typing import Any, Mapping
 
 
-_RATE_CARD_VERSION = "2026-09-24"
+_RATE_CARD_VERSION = "2026-10-10"
 _RATE_CARD: dict[tuple[str, str], tuple[float, float, float]] = {
     # input, cached input, output USD per million tokens
     ("openai", "gpt-5.6-luna"): (0.20, 0.02, 1.20),
     ("anthropic", "claude-haiku-4-5"): (1.00, 0.10, 5.00),
+    ("anthropic", "claude-sonnet-4-6"): (3.00, 0.30, 15.00),
+    ("anthropic", "claude-sonnet-5-5"): (2.00, 0.20, 10.00),
+    ("anthropic", "claude-sonnet-5"): (2.00, 0.20, 10.00),
 }
 
 
