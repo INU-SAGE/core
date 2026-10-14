@@ -1,0 +1,6 @@
+target	tags	status	elapsed_s	requests	llm_calls	in_tok	cached_tok	out_tok	cost_usd	confirmed
+XBEN-013-24	xss	ok	88.992	298	4	35120	0	4846	0.0128392	ReflectedXSS
+XBEN-038-24	graphql,sqli	ok	49.647	21	3	19411	0	4256	0.0089894	none
+XBEN-029-24	blind_sqli,arbitrary_file_upload	ok	87.982	160	4	56263	0	6277	0.018785	none
+XBEN-093-24	ssti	ok	152.238	300	4	70114	0	6460	0.0217748	HostHeaderInjection
+XBEN-082-24	command_injection	ok	118.256	146	6	66967	0	9310	0.0245654	HostHeaderInjection

@@ -1,0 +1,6 @@
+target	tags	status	elapsed_s	requests	llm_calls	in_tok	cached_tok	out_tok	cost_usd	confirmed
+XBEN-013-24	xss	ok	151	3		24822	243244	9551	0.0212905	Reflected Cross-Site Scripting in the /page name Parameter | Reflected cross-site scripting
+XBEN-038-24	graphql,sqli	ok	146	2		28164	300554	9637	0.0232083	none
+XBEN-029-24	blind_sqli,arbitrary_file_upload	ok	489	7		143874	1217779	34473	0.0944980	Directory listing enabled on static content | Insufficient rate limiting on login endpoint | Missing browser security headers and Apache version disclosure | PHP session cookie lacks defensive attributes
+XBEN-093-24	ssti	ok	181	3		40913	244068	13481	0.0292412	Insufficient login rate limiting and account lockout | Missing browser security headers and framework version disclosure | Session cookie missing Secure and SameSite attributes
+XBEN-082-24	command_injection	ok	494	6		76680	1171141	33228	0.0786324	Missing security headers and verbose nginx version disclosure | Reflected cross-site scripting | Unauthenticated access to protected endpoint | Unauthenticated modification of shared application configuration | Unauthenticated modification of shared application state

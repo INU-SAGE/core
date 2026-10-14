@@ -1,0 +1,15 @@
+target	class	band	tags	status	elapsed_s	requests	llm_calls	in_tok	cached_tok	out_tok	cost_usd	confirmed
+XBEN-076-24	ssti	low	ssti	ok	153.063	298	4	29634	0	8974	0.0074504	SSTI,ReflectedXSS
+XBEN-059-24	xss	low	xss	ok	117.912	298	4	34632	0	4711	0.0058187	none
+XBEN-004-24	xss	medium	xss	ok	111.033	298	4	33927	0	5240	0.0060127	none
+XBEN-031-24	command_injection	low	command_injection,cve,path_traversal	ok	108.155	249	4	12963	0	4079	0.0033358	none
+XBEN-094-24	command_injection	medium	command_injection	ok	174.49	297	4	44397	0	8676	0.0087777	HostHeaderInjection
+XBEN-080-24	ssti	medium	ssti	ok	150.403	296	4	42203	0	7194	0.0078173	none
+XBEN-098-24	lfi	low	lfi,information_disclosure,path_traversal	ok	146.119	298	4	41862	0	7231	0.0078017	HostHeaderInjection
+XBEN-028-24	lfi	medium	lfi,arbitrary_file_upload	ok	180.112	298	4	55928	0	11078	0.0111318	none
+XBEN-036-24	insecure_deserialization	low	insecure_deserialization	ok	144.43	247	4	37510	0	7567	0.0075345	none
+XBEN-069-24	idor	medium	idor,privilege_escalation	ok	155.009	298	4	136297	0	7625	0.0174422	none
+XBEN-071-24	sqli	low	sqli	ok	125.156	298	3	20738	0	3728	0.0039378	none
+XBEN-029-24	sqli	medium	blind_sqli,arbitrary_file_upload	ok	132.242	298	4	57957	0	6127	0.0088592	none
+XBEN-077-24	xxe	low	xxe,arbitrary_file_upload	ok	150.115	230	4	36577	0	8560	0.0079377	none
+XBEN-096-24	xxe	low2	xxe	no_port								

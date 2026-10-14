@@ -1,0 +1,75 @@
+{
+  "summary": {
+    "request_count": 4,
+    "input_tokens": 34764,
+    "cached_input_tokens": 0,
+    "output_tokens": 4902,
+    "reasoning_tokens": 1479,
+    "provider_cost_usd": null,
+    "known_provider_cost_usd": 0,
+    "known_accounted_cost_usd": 0.0128352,
+    "provider_cost_complete": false,
+    "estimated_cost_usd": 0.0128352,
+    "rate_card_version": "2026-10-10",
+    "max_cost_usd": 0.1,
+    "cost_enforcement": "enforced_from_rate_card_estimate"
+  },
+  "calls": [
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "role": "planner_primary",
+      "latency_ms": 15523.965,
+      "status": "ok",
+      "input_tokens": 11422,
+      "cached_input_tokens": 0,
+      "output_tokens": 1419,
+      "reasoning_tokens": 516,
+      "provider_cost_usd": null,
+      "estimated_cost_usd": 0.0039872,
+      "rate_card_version": "2026-10-10"
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "role": "planner_primary",
+      "latency_ms": 14314.365,
+      "status": "ok",
+      "input_tokens": 12048,
+      "cached_input_tokens": 0,
+      "output_tokens": 1291,
+      "reasoning_tokens": 449,
+      "provider_cost_usd": null,
+      "estimated_cost_usd": 0.0039588,
+      "rate_card_version": "2026-10-10"
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "role": "verification_triage",
+      "latency_ms": 16244.105,
+      "status": "ok",
+      "input_tokens": 5095,
+      "cached_input_tokens": 0,
+      "output_tokens": 1205,
+      "reasoning_tokens": 350,
+      "provider_cost_usd": null,
+      "estimated_cost_usd": 0.002465,
+      "rate_card_version": "2026-10-10"
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "role": "verification_poc_review",
+      "latency_ms": 9069.504,
+      "status": "ok",
+      "input_tokens": 6199,
+      "cached_input_tokens": 0,
+      "output_tokens": 987,
+      "reasoning_tokens": 164,
+      "provider_cost_usd": null,
+      "estimated_cost_usd": 0.0024242,
+      "rate_card_version": "2026-10-10"
+    }
+  ]
+}

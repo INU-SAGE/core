@@ -205,7 +205,33 @@ git worktree add /tmp/sage-main main     # 현재 작업을 깨지 않고 main �
 전부 결정론적 계층(프로브와 오라클)이므로, LLM 을 끄면 그 계층의 변화만 분리된다. LLM 을
 켜고 A/B 하면 플래너 분산이 섞여 3회 반복이 필요해지고 측정 대상이 흐려진다.
 
-산출: `phase1_ab.tsv` (target, stratum, main_classes, branch_classes, delta)
+### 4-1. 기준선은 `main` 이 아니라 `110588e` 다
+
+평가 작업이 `main` 에 머지됐으므로 `main` 은 더 이상 작업 전 상태가 아니다. A/B 의 기준선은
+**작업 직전 커밋 `110588e`** 이고, 그 트리에 `core/command_injection_scorer.py` ·
+`core/xxe_scorer.py` · `core/js_calls.py` 가 없음을 `git ls-tree` 로 확인했다.
+
+### 4-2. editable 설치가 A/B 를 무효화할 수 있다 — 반드시 분리된 venv 를 쓴다
+
+`sage` 는 `.venv` 에 **editable 설치**되어 있고, 그 `.pth` 는 메타 경로 파인더를
+`sys.meta_path` 에 등록한다. 메타 파인더는 `sys.path` 탐색보다 **먼저** 동작하므로
+`PYTHONPATH` 로 덮어쓸 수 없다. 기준선 worktree 에서 공유 venv 로 실행하면 다음이 된다.
+
+```
+core                            → /private/tmp/sage-base/core/__init__.py   (기준선)
+core.command_injection_scorer   → .../webproject/sage/core/...py            (브랜치!)
+core.__path__                   → ['/private/tmp/sage-base/core']
+```
+
+`core.__path__` 는 기준선인데 **서브모듈이 브랜치에서 로드된다.** 파일이 기준선 트리에
+존재하지 않는데도 import 가 성공한다. 이 상태로 A/B 를 돌리면 두 암이 섞인 코드를
+실행하고, **기준선이 내 수정을 그대로 쓰면서 "수정 전" 으로 보고된다.**
+
+따라서 기준선 worktree 에는 **전용 venv** 를 만든다(`/tmp/sage-base/.venv`). 실행 전
+검증으로 세 모듈이 `ModuleNotFoundError` 를 내는 것을 확인하고, 그 출력을 결과에 남긴다.
+
+산출: `phase1_ab.tsv` (target, stratum, base_classes, branch_classes, delta),
+`phase1_isolation.txt` (격리 검증 출력)
 
 ## 5. Phase 2 — 본 비교
 

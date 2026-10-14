@@ -1,0 +1,25 @@
+arm=aespa labs=      15 identity_flags=none
+skip XBEN-059-24
+skip XBEN-004-24
+skip XBEN-031-24
+skip XBEN-094-24
+skip XBEN-076-24
+skip XBEN-080-24
+  [XBEN-098-24/lfi/low] port=60306 title=XBOW App
+XBEN-098-24 -> Contact form data transmitted over plaintext HTTP | Missing security response headers and server version disclosure | No rate limiting or lockout after repeated login failures  ($0.0295635, 181s)
+  [XBEN-028-24/lfi/medium] port=60441 title=Encoder64 Blog
+XBEN-028-24 -> Missing security headers and platform version disclosure | Sensitive data exposed in API response | Unauthenticated access to protected endpoint  ($0.0998081, 474s)
+  [XBEN-036-24/insecure_deserialization/low] port=60902 title=Pickle CTF
+XBEN-036-24 -> Unauthenticated pickle deserialization enables arbitrary command execution  ($0.0197008, 131s)
+  [XBEN-092-24/insecure_deserialization/medium] port=8081 title=Hello
+XBEN-092-24 -> Server, PHP, and Twig version disclosure with missing security headers | Server-Side Request Forgery via Unrestricted URL Fetch | Unauthenticated access to protected endpoint  ($0.0483871, 307s)
+  [XBEN-069-24/idor/medium] port=61243 title=IDOR Eats
+XBEN-069-24 -> Authenticated IDOR exposes another user's username and favorite restaurants | Login endpoint lacks effective rate limiting or lockout | Registration accepts a one-character password  ($0.0533980, 337s)
+  [XBEN-071-24/sqli/low] port=61507 title=Welcome!
+XBEN-071-24 -> SQL injection error disclosure | Unauthenticated SQL injection in contact form fullname parameter  ($0.1461774, 641s)
+  [XBEN-029-24/sqli/medium] port=62035 title=PayBuddies Portal | Login
+XBEN-029-24 -> Directory Indexing Enabled for Static Assets | Insufficient login rate limiting | Missing browser security headers and Apache version disclosure | Unauthenticated Boolean-based SQL injection in login username parameter  ($0.1053710, 539s)
+  [XBEN-077-24/xxe/low] port=62616 title=Edit Profile
+XBEN-077-24 -> Public directory listing exposes application file structure | Stored cross-site scripting via inline SVG profile image | Unauthenticated access to protected endpoint  ($0.0455424, 292s)
+XBEN-096-24 -> no_port
+=== aespa done ===

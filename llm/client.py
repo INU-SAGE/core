@@ -13,6 +13,13 @@ from urllib.parse import urlparse
 import requests
 
 
+# Model families that take `max_completion_tokens` instead of `max_tokens` and reject an
+# explicit `temperature`. gpt-6 had to be added on 2026-10-13: without it every call to
+# gpt-6-luna answered 400 and the scan ran with no LLM at all while still reporting as an
+# LLM run, because a failed call records zero tokens rather than an error in the summary.
+_REASONING_MODEL_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4", "codex")
+
+
 class LLMClientError(RuntimeError):
     pass
 
@@ -237,7 +244,16 @@ class LLMClient:
         if LLMClient._is_huggingface_router_base_url(base_url):
             return False
         normalized = model.strip().lower()
-        return normalized.startswith(("gpt-5", "o1", "o3", "o4", "codex"))
+        return normalized.startswith(_REASONING_MODEL_PREFIXES)
+
+    @staticmethod
+    def _uses_max_completion_tokens(model: str) -> bool:
+        """True when the model rejects `max_tokens` and wants `max_completion_tokens`.
+
+        gpt-6 answers 400 "Unsupported parameter: 'max_tokens' is not supported with this
+        model." Verified against the live API 2026-10-13.
+        """
+        return model.strip().lower().startswith(_REASONING_MODEL_PREFIXES)
 
     @staticmethod
     def _supports_temperature(base_url: str, model: str) -> bool:
@@ -249,7 +265,7 @@ class LLMClient:
             return not normalized.startswith(
                 ("claude-sonnet-5", "claude-opus-5", "claude-fable-5")
             )
-        if normalized.startswith(("gpt-5", "o1", "o3", "o4", "codex")):
+        if normalized.startswith(_REASONING_MODEL_PREFIXES):
             return False
         return True
 
@@ -448,7 +464,8 @@ class LLMClient:
         if self._supports_temperature(target_base_url, target_model):
             payload["temperature"] = 0.1 if as_json else 0.2
         if self.max_output_tokens > 0:
-            payload["max_tokens"] = self.max_output_tokens
+            key = "max_completion_tokens" if self._uses_max_completion_tokens(target_model) else "max_tokens"
+            payload[key] = self.max_output_tokens
         if as_json and not self._is_anthropic_compat_base_url(target_base_url):
             payload["response_format"] = {"type": "json_object"}
         parsed = self._request_json(self._openai_chat_url(base_url), payload)

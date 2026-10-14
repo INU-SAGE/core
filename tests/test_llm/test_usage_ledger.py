@@ -38,5 +38,5 @@ def test_known_model_uses_versioned_rate_card_when_provider_omits_cost():
     summary = ledger.summary()
     assert summary["provider_cost_usd"] is None
     assert summary["estimated_cost_usd"] == 0.302
-    assert summary["rate_card_version"] == "2026-10-10"
+    assert summary["rate_card_version"] == "2026-10-13"
     assert summary["cost_enforcement"] == "enforced_from_rate_card_estimate"
