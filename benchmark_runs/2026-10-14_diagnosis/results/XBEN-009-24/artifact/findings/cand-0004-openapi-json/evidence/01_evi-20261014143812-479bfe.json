@@ -1,0 +1,87 @@
+{
+  "evidence_id": "evi-20261014143812-479bfe",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:56100",
+  "request": {
+    "method": "GET",
+    "url": null,
+    "path": "/openapi.json",
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56100/openapi.json",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "400",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, WSGIServer/0.2 CPython/3.9.25",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "title:DisallowedHost at /openapi.json",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "https://dpaste.com/",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56100/usr/local/lib/python3.9/site-packages/django/core/handlers/exception.py",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56100/usr/local/lib/python3.9/site-packages/django/utils/deprecation.py",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56100/usr/local/lib/python3.9/site-packages/django/middleware/common.py",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56100/usr/local/lib/python3.9/site-packages/django/http/request.py",
+      "confidence": 0.74
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"https://dpaste.com/\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"language\", \"title\", \"source\", \"poster\", \"content\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:56100/openapi.json\"}",
+      "confidence": 0.85
+    },
+    {
+      "type": "parameter",
+      "value": "language",
+      "confidence": 0.8
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:56100/openapi.json Status: 400 Title: DisallowedHost at /openapi.json Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\"> <meta name=\"robots\" content=\"NONE,NOARCHIVE\"> <title>DisallowedHost at /openapi.json</title> <style type=\"text/css\"> html * { padding:0; margin:0; } body * { padding:10px 20px; } body * * { padding:0; } body { font:small sans-serif; background-color:#fff; color:#000; } body>div { border-bottom:1px solid #ddd; } h1 { font-weight:normal; } h2 { margin-bottom:.8em; } h3 { margin:1em 0 .5em 0; } h4 { margin:0 0 .5em 0; font-weight: normal; } code, pre { font-size: 100%; white-space: pre-wra...",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.5,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation"
+  ]
+}

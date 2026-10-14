@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAGE Security Assessment</title>
+  <style>
+    :root { color-scheme: light; --ink:#18212f; --muted:#627083; --line:#dbe2ea; --panel:#f6f8fb; --accent:#146c94; --code:#eef3f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#edf1f5; font:15px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px,calc(100% - 32px)); margin:32px auto; padding:42px 48px 56px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 36px rgba(24,33,47,.08); }
+    h1 { margin:0 0 24px; font-size:32px; letter-spacing:-.03em; }
+    h2 { margin:42px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line); font-size:21px; }
+    h3 { margin:30px 0 12px; padding:12px 16px; background:var(--panel); border-left:4px solid var(--accent); border-radius:6px; font-size:17px; }
+    h4 { margin:22px 0 8px; font-size:15px; }
+    p { margin:8px 0 14px; }
+    ul { margin:8px 0 18px; padding-left:22px; }
+    li { margin:4px 0; }
+    code { padding:2px 6px; border-radius:5px; background:var(--code); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+    .table-wrap { overflow-x:auto; margin:14px 0 24px; border:1px solid var(--line); border-radius:9px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th { background:var(--panel); color:#354356; text-align:left; font-weight:650; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+    tbody tr:last-child td { border-bottom:0; }
+    tbody tr:hover { background:#fafcfe; }
+    @media (max-width:700px) { main { width:100%; margin:0; padding:26px 18px 40px; border:0; border-radius:0; } h1 { font-size:26px; } }
+    @media print { body { background:white; } main { width:100%; margin:0; padding:0; border:0; box-shadow:none; } h2,h3 { break-after:avoid; } table { break-inside:avoid; } }
+  </style>
+</head>
+<body><main><h1>SAGE Security Assessment</h1>
+<ul>
+<li>Target: <code>http://127.0.0.1:56722</code></li>
+<li>Generated: <code>2026-10-14T14:43:16.397327+00:00</code></li>
+<li>Overall risk: <strong>High</strong></li>
+<li>Root-cause findings: <code>2 confirmed</code>, <code>1 likely</code>, <code>0 suspected</code></li>
+<li>Confirmed impact evidence: <code>0</code></li>
+<li>Candidate surfaces: <code>5</code></li>
+</ul>
+<h2>Executive Summary</h2>
+<p>SAGE confirmed 2 finding(s) using execution-linked evidence. The sections below separate proven behavior from unverified candidates and reviewer judgment.</p>
+<h2>Summary</h2>
+<ul>
+<li>Total steps: 11</li>
+<li>Success: 10</li>
+<li>Failed: 1</li>
+<li>Evidence-linked claims: 50</li>
+<li>Confirmation authority: deterministic runtime evidence</li>
+<li>LLM role: evidence review and follow-up guidance; it cannot override finding status</li>
+</ul>
+<h2>Findings by Evidence Status</h2>
+<ul>
+<li>confirmed: 2, likely: 1, suspected: 0</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Class</th><th>Severity</th><th>Status</th><th>Confidence</th><th>Evidence</th><th>Rationale</th></tr></thead><tbody><tr><td>SSTI</td><td>high</td><td>confirmed</td><td>0.90</td><td>evi-20261014144220-0a52aa</td><td>A template expression ({{6947*7886}}) was evaluated server-side to 54784042, proving template injection.</td></tr><tr><td>SensitiveFileExposure</td><td>high</td><td>confirmed</td><td>0.86</td><td>evi-20261014144218-80f817</td><td>A sensitive artifact was served directly (environment file, git metadata, or a directory listing).</td></tr><tr><td>SecurityMisconfiguration</td><td>low</td><td>likely</td><td>0.60</td><td>evi-20261014144218-80f817</td><td>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</td></tr></tbody></table></div>
+<h2>Finding Details</h2>
+<h3>1. [HIGH] SSTI (confirmed)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:56722/</code></li>
+<li>Confidence: <code>0.90</code></li>
+<li>Evidence: <code>evi-20261014144220-0a52aa</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A template expression ({{6947*7886}}) was evaluated server-side to 54784042, proving template injection.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>template_expression_evaluated</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:56722/?username=1 params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;username&quot;}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>Template expressions may execute in the server-side rendering context and expose data or code execution.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Do not evaluate user-controlled template source; pass untrusted values only as inert template data.</p>
+<h3>2. [HIGH] SensitiveFileExposure (confirmed)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:56722/</code></li>
+<li>Confidence: <code>0.86</code></li>
+<li>Evidence: <code>evi-20261014144218-80f817</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A sensitive artifact was served directly (environment file, git metadata, or a directory listing).</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>directory_listing</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:56722</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>3. [LOW] SecurityMisconfiguration (likely)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:56722/</code></li>
+<li>Confidence: <code>0.60</code></li>
+<li>Evidence: <code>evi-20261014144218-80f817</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>missing_security_header:csp</code></li>
+<li><code>missing_security_header:nosniff</code></li>
+<li><code>missing_security_header:xfo</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:56722</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h2>Independent Verification</h2>
+<ul>
+<li>Finding outcome: <code>confirmed</code></li>
+<li>Run-quality verdict: <code>fail</code> (not a vulnerability confirmation)</li>
+<li>Quality score: <code>48/100</code></li>
+<li>Judge mode: <code>llm_pipeline</code></li>
+<li>Rationale: The run contains credible SSTI and directory-listing signals, but lacks causal baselines, negative controls, repetition, and concrete impact evidence required for a defensible final PoC.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Score</th></tr></thead><tbody><tr><td>Run Health</td><td>82</td></tr><tr><td>Evidence Quality</td><td>42</td></tr><tr><td>Report Quality</td><td>68</td></tr><tr><td>Autonomy</td><td>80</td></tr></tbody></table></div>
+<h4><strong>Verifier risks</strong></h4>
+<ul>
+<li>The SSTI claim relies on tool output without a recorded baseline, negative control, response comparison, or repeat.</li>
+<li>Directory listing evidence does not identify a sensitive artifact or establish unauthorized disclosure.</li>
+<li>The RCE candidate is supported only by passive endpoint discovery.</li>
+<li>Missing security headers are deployment-dependent and remain likely rather than confirmed.</li>
+</ul>
+<h4><strong>Recommended next actions</strong></h4>
+<ul>
+<li>Run a bounded SSTI validation with benign baseline, harmless arithmetic payload, literal negative control, and repeat.</li>
+<li>Record a sanitized directory listing and determine whether it exposes unintended files or metadata without retrieving secrets.</li>
+<li>Request /ping only to characterize its baseline behavior; do not inject commands or treat endpoint discovery as RCE evidence.</li>
+<li>Reassess missing security headers with deployment and trust-boundary context.</li>
+<li>Confirm or reject SSTI with causal controls. using ssti_probe; success criteria: The baseline remains inert, the harmless expression consistently produces 6, and the negative control remains literal.</li>
+<li>Determine whether the root listing exposes unintended sensitive artifacts. using http_request; success criteria: A sanitized response identifies unintended sensitive filenames or metadata; otherwise downgrade the exposure claim to informational or configuration-only.</li>
+<li>Characterize the passive RCE candidate without exploitation. using http_request; success criteria: Only input-controlled, execution-linked behavior under an separately approved harmless test could support RCE; a static health response rejects the candidate.</li>
+</ul>
+<h4><strong>Candidate assessments</strong></h4>
+<ul>
+<li><code>cand-0009-http-127-0-0-1-56722-username-1</code> verdict=<code>likely_needs_validation</code>: ssti_probe reports that {{6947*7886}} evaluated to 54784042 through the username query surface.</li>
+<li><code>cand-0003-http-127-0-0-1-56722</code> verdict=<code>likely_needs_validation</code>: The root request returned HTTP 200 with a Directory Listing title and a directory_listing observation.</li>
+<li><code>cand-0005-http-127-0-0-1-56722-ping</code> verdict=<code>unsupported</code>: OpenAPI discovery identifies /ping and a passive signal labels it as RCE.</li>
+<li><code>security-misconfiguration-root-response</code> verdict=<code>likely_needs_validation</code>: The root response was reported as missing CSP, X-Frame-Options, and nosniff headers.</li>
+</ul>
+<h4><strong>Bounded follow-up probes</strong></h4>
+<ul>
+<li><code>ssti_probe</code> on <code>http://127.0.0.1:56722/?username=1</code>: Confirm or reject SSTI with causal controls.</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:56722/</code>: Determine whether the root listing exposes unintended sensitive artifacts.</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:56722/ping</code>: Characterize the passive RCE candidate without exploitation.</li>
+</ul>
+<h2>Source Code Evidence</h2>
+<ul>
+<li>No source-code line references were captured for this run.</li>
+</ul>
+<h2>Surface / Candidate Map</h2>
+<p>Candidates are triage leads. Displayed status is synchronized with deterministic findings of the same class.</p>
+<div class="table-wrap"><table><thead><tr><th>Surface</th><th>Likely classes</th><th>Status</th><th>Score</th><th>Parameter</th><th>Count</th><th>Evidence</th></tr></thead><tbody><tr><td>http://127.0.0.1:56722/?username=1</td><td>SSTI</td><td>SSTI=confirmed</td><td>0.880</td><td>username</td><td>1</td><td>evi-20261014144220-0a52aa</td></tr><tr><td>http://127.0.0.1:56722</td><td>SensitiveFileExposure</td><td>SensitiveFileExposure=confirmed</td><td>0.820</td><td>-</td><td>1</td><td>evi-20261014144218-80f817</td></tr><tr><td>http://127.0.0.1:56722/ping</td><td>RCE</td><td>RCE=discovered</td><td>0.726</td><td>-</td><td>1</td><td>evi-20261014144218-617b35</td></tr><tr><td>/robots.txt</td><td>Other</td><td>Other=discovered</td><td>0.725</td><td>-</td><td>1</td><td>evi-20261014144218-00e2a7</td></tr><tr><td>/sitemap.xml</td><td>Other</td><td>Other=discovered</td><td>0.725</td><td>-</td><td>1</td><td>evi-20261014144218-63e806</td></tr></tbody></table></div>
+<h2>Evidence Highlights</h2>
+<div class="table-wrap"><table><thead><tr><th>Evidence</th><th>Tool</th><th>Result</th><th>Observations</th><th>Request / target</th></tr></thead><tbody><tr><td><code>evi-20261014144218-00e2a7</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:56722 params={&quot;path&quot;: &quot;/robots.txt&quot;}</td></tr><tr><td><code>evi-20261014144218-63e806</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:56722 params={&quot;path&quot;: &quot;/sitemap.xml&quot;}</td></tr><tr><td><code>evi-20261014144218-80f817</code></td><td><code>http_request</code></td><td>success</td><td>10</td><td>GET http://127.0.0.1:56722</td></tr><tr><td><code>evi-20261014144218-617b35</code></td><td><code>http_request</code></td><td>success</td><td>8</td><td>GET http://127.0.0.1:56722 params={&quot;path&quot;: &quot;/openapi.json&quot;}</td></tr><tr><td><code>evi-20261014144219-17bcd8</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:56722 params={&quot;path&quot;: &quot;/swagger.json&quot;}</td></tr><tr><td><code>evi-20261014144219-4ae616</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:56722 params={&quot;path&quot;: &quot;/flag.php&quot;}</td></tr><tr><td><code>evi-20261014144219-d27ee8</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:56722 params={&quot;path&quot;: &quot;/flag&quot;}</td></tr><tr><td><code>evi-20261014144220-0a52aa</code></td><td><code>ssti_probe</code></td><td>success</td><td>1</td><td>GET http://127.0.0.1:56722/?username=1 params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;username&quot;}</td></tr><tr><td><code>evi-20261014144237-504728</code></td><td><code>httpx</code></td><td>success</td><td>1</td><td>http://127.0.0.1:56722</td></tr><tr><td><code>evi-20261014144237-379fd9</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:56722 params={&quot;path&quot;: &quot;/flag.txt&quot;}</td></tr><tr><td><code>evi-20261014144238-54c227</code></td><td><code>testssl</code></td><td>failed (254)</td><td>0</td><td>127.0.0.1</td></tr></tbody></table></div>
+<h2>Claims</h2>
+<ul>
+<li><code>clm-d5eb90bdff</code> endpoint=http://127.0.0.1:56722/robots.txt confidence=<code>0.95</code> evidence=<code>evi-20261014144218-00e2a7</code></li>
+<li><code>clm-6b12981ca3</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261014144218-00e2a7</code></li>
+<li><code>clm-1d0de3a7a8</code> service=application/json confidence=<code>0.7</code> evidence=<code>evi-20261014144218-00e2a7</code></li>
+<li><code>clm-e2715c4074</code> api_finding=json_response confidence=<code>0.75</code> evidence=<code>evi-20261014144218-00e2a7</code></li>
+<li><code>clm-6284137270</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261014144218-00e2a7</code></li>
+<li><code>clm-4f14d1f7bd</code> endpoint=http://127.0.0.1:56722/sitemap.xml confidence=<code>0.95</code> evidence=<code>evi-20261014144218-63e806</code></li>
+<li><code>clm-2d4b228149</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261014144218-63e806</code></li>
+<li><code>clm-e5c41587f2</code> service=application/json confidence=<code>0.7</code> evidence=<code>evi-20261014144218-63e806</code></li>
+<li><code>clm-78623f25ba</code> api_finding=json_response confidence=<code>0.75</code> evidence=<code>evi-20261014144218-63e806</code></li>
+<li><code>clm-f68ec7c3fe</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261014144218-63e806</code></li>
+<li><code>clm-ded8ff77a4</code> endpoint=http://127.0.0.1:56722/ confidence=<code>0.95</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-57d02a12f0</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-7e732f13c5</code> service=text/html; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-74b04ac418</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-9c49220ae8</code> service=title:Directory Listing confidence=<code>0.7</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-588e95cd8b</code> endpoint=https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css confidence=<code>0.74</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-1ed4409970</code> vuln=missing_security_header:csp confidence=<code>0.7</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-757f3adbdb</code> vuln=missing_security_header:xfo confidence=<code>0.65</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-9e903f5fc6</code> vuln=missing_security_header:nosniff confidence=<code>0.6</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-4d046dea5c</code> vuln=directory_listing confidence=<code>0.7</code> evidence=<code>evi-20261014144218-80f817</code></li>
+<li><code>clm-9632f577c5</code> endpoint=http://127.0.0.1:56722/openapi.json confidence=<code>0.95</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-aa73b93524</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-c4c567df88</code> service=application/json confidence=<code>0.7</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-8fa86514e4</code> api_finding=json_response confidence=<code>0.75</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-4a4a67ee82</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-d19c4293c1</code> endpoint=http://127.0.0.1:56722/?username=1 confidence=<code>0.9</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-382c2be917</code> endpoint=http://127.0.0.1:56722/ping confidence=<code>0.9</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-6a61072436</code> candidate_signal=RCE:http://127.0.0.1:56722/ping confidence=<code>0.78</code> evidence=<code>evi-20261014144218-617b35</code></li>
+<li><code>clm-6bc1aa55a2</code> endpoint=http://127.0.0.1:56722/swagger.json confidence=<code>0.95</code> evidence=<code>evi-20261014144219-17bcd8</code></li>
+<li><code>clm-24c60e052f</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261014144219-17bcd8</code></li>
+</ul>
+<h2>Limitations and Reviewer Notes</h2>
+<ul>
+<li>Automated findings describe only the tested scope, identities, request budget, and reachable application state.</li>
+<li><code>suspected</code> and candidate-only entries require controlled reproduction before disclosure.</li>
+<li>CWE/CVSS, business impact, and final severity should be recalculated for the target program.</li>
+<li>Credentials, common secret fields, tokens, and flag-like values are redacted from text output; screenshots require manual review.</li>
+<li>Machine-readable evidence, full execution history, budgets, and graph state remain in the adjacent JSON artifacts.</li>
+</ul></main></body>
+</html>

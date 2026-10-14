@@ -1,0 +1,77 @@
+{
+  "candidate_id": "cand-0001-robots-txt",
+  "vuln_class": "Other",
+  "target": "http://127.0.0.1:56722",
+  "surface": "/robots.txt",
+  "parameter": null,
+  "summary": "Other candidate from http_request: json_response",
+  "score": 0.725,
+  "evidence_ids": [
+    "evi-20261014144218-00e2a7"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "api_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261014144218-00e2a7",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:56722",
+      "request": {
+        "method": "GET",
+        "url": null,
+        "path": "/robots.txt",
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:56722/robots.txt",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "404",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:56722/robots.txt Status: 404 Body: {\"detail\":\"Not Found\"}",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

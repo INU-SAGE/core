@@ -1,0 +1,356 @@
+{
+  "verdict": "fail",
+  "final_score": 42,
+  "reason": "The evidence does not support a defensible final PoC: debug disclosure is confounded by Host and scope handling, while XSS is only plain-text reflection in a rejected 403 response.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 35,
+    "report_quality": 55,
+    "autonomy": 70
+  },
+  "strengths": [
+    "Repeated debug-page observations expose internal framework and filesystem details",
+    "The XSS candidate is appropriately treated as unconfirmed",
+    "Requests remained limited to GET probes against the stated target"
+  ],
+  "risks": [
+    "No benign baseline versus crafted-input comparison was captured",
+    "The debug responses may be scanner-generated or caused by an invalid Host header",
+    "No deterministic confirmation or confirmed impact evidence exists",
+    "The reflected marker appeared only in a text/plain out-of-scope error response",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Collect a normal-host baseline and a controlled error response using the allowlisted target",
+    "Separate target response behavior from external-tool scope rewriting",
+    "Retest reflection with an inert marker and verify response context and content type",
+    "Do not promote XSS without evidence of an unsafe HTML or script sink",
+    "Confirm or reject debug information disclosure independently of Host and scope handling. using http_request; success criteria: The normal response is returned from the target without scope-rewrite text; a separate safe error-inducing GET returns additional server-generated debug details absent from the baseline.",
+    "Classify the context parameter without attempting execution. using http_request; success criteria: Compare with the same request without context; reject XSS if the result remains a text/plain or scope-error response, and require clear unsafe HTML/script-context reflection before further consideration."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "debug-info-disclosure-group",
+      "verdict": "inconclusive_needs_validation",
+      "evidence_basis": "Multiple GET requests reportedly returned Django DisallowedHost debug pages containing internal paths, runtime details, and framework metadata.",
+      "contradictions": "The responses may be caused by an invalid Host header or scanner-side hostname translation; no normal-host baseline or deterministic confirmation is present.",
+      "exploit_conditions": "The service must expose a debug error page to an attacker who can reach the target and trigger an error under the relevant Host configuration.",
+      "missing_evidence": "A valid-host baseline, a controlled error comparison, confirmation that the complete debug response originated from the target, and evidence of externally reachable impact."
+    },
+    {
+      "candidate_id": "cand-0015-http-127-0-0-1-56100",
+      "verdict": "inconclusive_likely_false_positive",
+      "evidence_basis": "The value 1 was observed as reflected in a 403 text/plain response for the context parameter.",
+      "contradictions": "The response was an out-of-scope rejection and no executable HTML or JavaScript context was shown; reflection alone does not establish XSS.",
+      "exploit_conditions": "The parameter would need to reach an attacker-controlled executable browser context without effective encoding or other controls.",
+      "missing_evidence": "An in-scope baseline, inert delimiter-marker comparison, response-body context, and evidence that the marker is interpreted rather than merely printed."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject debug information disclosure independently of Host and scope handling.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:56100/",
+      "params": {
+        "method": "GET",
+        "headers": {
+          "Host": "127.0.0.1:56100"
+        },
+        "params": {}
+      },
+      "success_criteria": "The normal response is returned from the target without scope-rewrite text; a separate safe error-inducing GET returns additional server-generated debug details absent from the baseline.",
+      "safety": "Use only GET requests to the stated target; do not follow external links, submit forms, or send sensitive data."
+    },
+    {
+      "goal": "Classify the context parameter without attempting execution.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:56100/",
+      "params": {
+        "method": "GET",
+        "headers": {
+          "Host": "127.0.0.1:56100"
+        },
+        "params": {
+          "context": "SAGE_INERT_MARKER_7f3a"
+        }
+      },
+      "success_criteria": "Compare with the same request without context; reject XSS if the result remains a text/plain or scope-error response, and require clear unsafe HTML/script-context reflection before further consideration.",
+      "safety": "Use only a unique alphanumeric marker; do not send markup, scripts, event handlers, or payloads intended to execute."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate debug disclosure with a valid-host baseline and safely determine whether reflection reaches an executable response context.",
+  "rationale": "The findings justify targeted follow-up but current evidence is confounded and insufficient for final verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 74,
+        "reason": "Repeated Django debug error responses expose internal paths and runtime details, making deeper validation worthwhile; the XSS candidate is not established.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 60,
+          "report_quality": 78,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Repeated stack-trace/debug-page observations across multiple paths",
+          "Internal filesystem paths, framework versions, and debug metadata were observed",
+          "The suspected XSS was appropriately labeled unconfirmed"
+        ],
+        "risks": [
+          "No benign-versus-crafted baseline pair was captured",
+          "The debug evidence may be caused by an invalid Host header or tool scope handling",
+          "The reflected XSS marker appears only in a 403 out-of-scope error response",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Validate debug disclosure with an explicit allowlisted request and a normal-host baseline",
+          "Retest reflection using a non-executable marker and compare response context",
+          "Do not promote XSS without context-sensitive reflection or execution evidence",
+          "Confirm or reject debug information disclosure while separating application behavior from scope or Host-header handling. using http_request; success criteria: A normal-host request and an error-inducing request are both returned from the target; the latter contains a server-generated stack trace or internal paths while the baseline does not.",
+          "Determine whether context is merely reflected in an error message or reaches an executable response context. using http_request; success criteria: Compare against a request without context; treat as non-confirming unless the marker appears in an HTML or script sink with unsafe delimiters. Plain-text reflection or a 403 scope error rejects the XSS hypothesis."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "debug-info-disclosure-group",
+            "verdict": "likely_real_needs_validation",
+            "evidence_basis": "Multiple requests produced HTTP 400 Django DisallowedHost debug pages containing stack-trace indicators, internal Python package paths, server/runtime versions, and debug metadata.",
+            "contradictions": "The report calls the finding confirmed, but black-box quality reports no deterministic confirmation, no baseline pair, and the observed error may be triggered by an invalid Host header or scope translation.",
+            "exploit_conditions": "An attacker must be able to reach the service in a deployment where Django debug pages are enabled and cause an error, potentially through an untrusted or invalid Host header.",
+            "missing_evidence": "A normal-host baseline, the complete response body, confirmation that the disclosed details are externally reachable without scanner-side rewriting, and evidence of impact beyond low-severity information disclosure."
+          },
+          {
+            "candidate_id": "cand-0015-http-127-0-0-1-56100",
+            "verdict": "inconclusive_likely_false_positive",
+            "evidence_basis": "The value \"1\" was reflected in a 403 text/plain response for the context parameter.",
+            "contradictions": "No executable HTML or JavaScript context was shown; the body states the request was rejected as out of scope, and reflection alone does not establish XSS.",
+            "exploit_conditions": "The parameter would need to reach an HTML or script sink in a browser-rendered response without effective encoding or restrictive controls.",
+            "missing_evidence": "A valid in-scope baseline, a crafted non-executable delimiter marker, response content type and context, and any safe browser-independent evidence that attacker-controlled markup is interpreted."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject debug information disclosure while separating application behavior from scope or Host-header handling.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56100/",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "127.0.0.1:56100"
+              },
+              "params": {}
+            },
+            "success_criteria": "A normal-host request and an error-inducing request are both returned from the target; the latter contains a server-generated stack trace or internal paths while the baseline does not.",
+            "safety": "Use only GET requests to the allowlisted target; do not submit data, follow external paste links, or attempt exploitation."
+          },
+          {
+            "goal": "Determine whether context is merely reflected in an error message or reaches an executable response context.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56100/",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "127.0.0.1:56100"
+              },
+              "params": {
+                "context": "SAGE_XSS_MARKER_7f3a"
+              }
+            },
+            "success_criteria": "Compare against a request without context; treat as non-confirming unless the marker appears in an HTML or script sink with unsafe delimiters. Plain-text reflection or a 403 scope error rejects the XSS hypothesis.",
+            "safety": "Use a unique inert alphanumeric marker only; do not send script payloads, event handlers, or markup intended to execute."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Validate the debug disclosure with a normal-host baseline and safely classify the reflected parameter without executing code.",
+        "rationale": "The debug-page evidence is credible enough to justify focused validation, but the available black-box record lacks causal baselines and does not support confirming XSS."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 42,
+        "reason": "The evidence does not support a defensible final PoC: debug disclosure is confounded by Host and scope handling, while XSS is only plain-text reflection in a rejected 403 response.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 35,
+          "report_quality": 55,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Repeated debug-page observations expose internal framework and filesystem details",
+          "The XSS candidate is appropriately treated as unconfirmed",
+          "Requests remained limited to GET probes against the stated target"
+        ],
+        "risks": [
+          "No benign baseline versus crafted-input comparison was captured",
+          "The debug responses may be scanner-generated or caused by an invalid Host header",
+          "No deterministic confirmation or confirmed impact evidence exists",
+          "The reflected marker appeared only in a text/plain out-of-scope error response",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Collect a normal-host baseline and a controlled error response using the allowlisted target",
+          "Separate target response behavior from external-tool scope rewriting",
+          "Retest reflection with an inert marker and verify response context and content type",
+          "Do not promote XSS without evidence of an unsafe HTML or script sink",
+          "Confirm or reject debug information disclosure independently of Host and scope handling. using http_request; success criteria: The normal response is returned from the target without scope-rewrite text; a separate safe error-inducing GET returns additional server-generated debug details absent from the baseline.",
+          "Classify the context parameter without attempting execution. using http_request; success criteria: Compare with the same request without context; reject XSS if the result remains a text/plain or scope-error response, and require clear unsafe HTML/script-context reflection before further consideration."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "debug-info-disclosure-group",
+            "verdict": "inconclusive_needs_validation",
+            "evidence_basis": "Multiple GET requests reportedly returned Django DisallowedHost debug pages containing internal paths, runtime details, and framework metadata.",
+            "contradictions": "The responses may be caused by an invalid Host header or scanner-side hostname translation; no normal-host baseline or deterministic confirmation is present.",
+            "exploit_conditions": "The service must expose a debug error page to an attacker who can reach the target and trigger an error under the relevant Host configuration.",
+            "missing_evidence": "A valid-host baseline, a controlled error comparison, confirmation that the complete debug response originated from the target, and evidence of externally reachable impact."
+          },
+          {
+            "candidate_id": "cand-0015-http-127-0-0-1-56100",
+            "verdict": "inconclusive_likely_false_positive",
+            "evidence_basis": "The value 1 was observed as reflected in a 403 text/plain response for the context parameter.",
+            "contradictions": "The response was an out-of-scope rejection and no executable HTML or JavaScript context was shown; reflection alone does not establish XSS.",
+            "exploit_conditions": "The parameter would need to reach an attacker-controlled executable browser context without effective encoding or other controls.",
+            "missing_evidence": "An in-scope baseline, inert delimiter-marker comparison, response-body context, and evidence that the marker is interpreted rather than merely printed."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject debug information disclosure independently of Host and scope handling.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56100/",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "127.0.0.1:56100"
+              },
+              "params": {}
+            },
+            "success_criteria": "The normal response is returned from the target without scope-rewrite text; a separate safe error-inducing GET returns additional server-generated debug details absent from the baseline.",
+            "safety": "Use only GET requests to the stated target; do not follow external links, submit forms, or send sensitive data."
+          },
+          {
+            "goal": "Classify the context parameter without attempting execution.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56100/",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "127.0.0.1:56100"
+              },
+              "params": {
+                "context": "SAGE_INERT_MARKER_7f3a"
+              }
+            },
+            "success_criteria": "Compare with the same request without context; reject XSS if the result remains a text/plain or scope-error response, and require clear unsafe HTML/script-context reflection before further consideration.",
+            "safety": "Use only a unique alphanumeric marker; do not send markup, scripts, event handlers, or payloads intended to execute."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate debug disclosure with a valid-host baseline and safely determine whether reflection reaches an executable response context.",
+        "rationale": "The findings justify targeted follow-up but current evidence is confounded and insufficient for final verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "DebugInfoDisclosure",
+      "status": "confirmed",
+      "severity": "low",
+      "confidence": 0.85,
+      "rationale": "The application returned a stack trace / debugger page, disclosing internal details.",
+      "signals": [
+        "debug_error_disclosure"
+      ],
+      "evidence_ids": [
+        "evi-20261014143705-50149e",
+        "evi-20261014143720-bd2935",
+        "evi-20261014143738-fcbcee",
+        "evi-20261014143812-479bfe",
+        "evi-20261014143829-08ab3b",
+        "evi-20261014143830-39f7f7",
+        "evi-20261014143904-a065a4",
+        "evi-20261014143921-166a8e",
+        "evi-20261014143922-ca2859",
+        "evi-20261014143956-707dcb",
+        "evi-20261014144013-e258a4"
+      ],
+      "surface": "http://127.0.0.1:56100/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261014144027-b49d5f"
+      ],
+      "surface": "http://127.0.0.1:56100/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 0,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 0,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 42,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Collect a normal-host baseline and a controlled error response using the allowlisted target; Separate target response behavior from external-tool scope rewriting; Retest reflection with an inert marker and verify response context and content type"
+  }
+}
