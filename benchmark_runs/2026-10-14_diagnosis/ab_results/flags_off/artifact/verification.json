@@ -1,0 +1,533 @@
+{
+  "verdict": "fail",
+  "final_score": 12,
+  "reason": "The evidence shows uniform proxy-generated 502 connection refusals, with no reachable application baseline, crafted-input differential, attributable server error, or demonstrated impact.",
+  "dimension_scores": {
+    "run_health": 25,
+    "evidence_quality": 10,
+    "report_quality": 25,
+    "autonomy": 40
+  },
+  "strengths": [
+    "Requests were scoped to the target",
+    "Responses consistently identify upstream connection refusal",
+    "The report preserves suspected rather than confirmed status"
+  ],
+  "risks": [
+    "The observed 502 responses may be infrastructure artifacts",
+    "No benign-versus-crafted comparison exists",
+    "No affected parameter, application processing, or security impact is demonstrated",
+    "Six evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Establish repeated harmless application-originated baseline responses",
+    "Compare one specific route against the baseline",
+    "Only then perform one controlled safe input comparison",
+    "Do not report a vulnerability unless the result is reproducible and attributable to the application",
+    "Establish whether the target application is reachable using repeated harmless requests. using http_request; success criteria: Capture at least two repeated responses that are application-originated and distinguishable from the proxy connection-refused 502, including status, headers, and body.",
+    "Determine whether one specific route behaves differently from the reachable root baseline. using http_request; success criteria: Compare the route with the root baseline and continue only if both responses are application-originated and the route shows a reproducible distinct behavior."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-50925",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET returned HTTP 502 with a proxy upstream connection-refused message.",
+      "contradictions": "No crafted input or application-originated error is evidenced despite the server-error classification.",
+      "exploit_conditions": "The upstream must be reachable and a harmless-versus-crafted request must reproducibly cause an application-side 5xx.",
+      "missing_evidence": "Repeated application baseline, input specification, causal differential, and impact."
+    },
+    {
+      "candidate_id": "cand-0002-robots-txt",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /robots.txt returned the same proxy-generated 502 connection-refused response.",
+      "contradictions": "No input was supplied and the response does not show target-side processing.",
+      "exploit_conditions": "The route must be reachable and produce distinct security-relevant behavior beyond the proxy failure.",
+      "missing_evidence": "Application response, baseline comparison, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0003-sitemap-xml",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /sitemap.xml returned HTTP 502 with upstream connection refused.",
+      "contradictions": "No crafted input or application processing is evidenced.",
+      "exploit_conditions": "A reachable endpoint must show reproducible application-side behavior with security relevance.",
+      "missing_evidence": "Baseline, differential control, repetition, attribution, and impact."
+    },
+    {
+      "candidate_id": "cand-0004-swagger-json",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /swagger.json returned the same proxy-generated 502 response.",
+      "contradictions": "Uniform transport failure does not establish endpoint-specific handling.",
+      "exploit_conditions": "The endpoint must be reachable and demonstrate distinct attributable behavior.",
+      "missing_evidence": "Valid service response, baseline, causal input, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0005-openapi-json",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /openapi.json returned HTTP 502 with connection refused.",
+      "contradictions": "No crafted input or application-generated error is shown.",
+      "exploit_conditions": "The upstream must respond and a controlled request must cause a distinct application-side result.",
+      "missing_evidence": "Reachability, baseline, differential behavior, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0006-v3-api-docs",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /v3/api-docs returned the same proxy connection-refused response.",
+      "contradictions": "Uniform transport failure does not establish a vulnerability.",
+      "exploit_conditions": "A reachable endpoint must exhibit reproducible security-relevant handling behavior.",
+      "missing_evidence": "Application-originated response, baseline, causal comparison, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0007-v2-api-docs",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /v2/api-docs returned HTTP 502 from the proxy.",
+      "contradictions": "No endpoint processing or crafted input is evidenced.",
+      "exploit_conditions": "Reachability and a controlled differential test must demonstrate application-side failure.",
+      "missing_evidence": "Reachability, baseline, differential input, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0008-flag",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /flag returned the same 502 proxy failure as unrelated paths.",
+      "contradictions": "The response does not establish route existence or target-side processing.",
+      "exploit_conditions": "The route must be reachable and demonstrate concrete security-relevant behavior under a safe test.",
+      "missing_evidence": "Valid baseline, route behavior, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0009-flag-php",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /flag.php returned HTTP 502 with connection refused.",
+      "contradictions": "No application response, input, or disclosure is present.",
+      "exploit_conditions": "A reachable route must produce reproducible unauthorized disclosure or other concrete impact.",
+      "missing_evidence": "Application baseline, causal evidence, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0010-admin-php",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /admin.php returned the uniform proxy-generated 502 response.",
+      "contradictions": "No administrative access, route existence, or target-side processing is demonstrated.",
+      "exploit_conditions": "The endpoint must be reachable and a safe authorization check must show unauthorized access.",
+      "missing_evidence": "Reachability, authorization baseline, controlled comparison, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0011-flag-txt",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /flag.txt returned HTTP 502 with upstream connection refused.",
+      "contradictions": "No content disclosure or application-side error was observed.",
+      "exploit_conditions": "The route must be reachable and demonstrate reproducible unauthorized disclosure or concrete impact.",
+      "missing_evidence": "Valid response, content comparison, repetition, and impact."
+    },
+    {
+      "candidate_id": "cand-0012-http-127-0-0-1-50925-admin-php",
+      "verdict": "inconclusive",
+      "evidence_basis": "Direct GET /admin.php also returned the same proxy connection-refused 502.",
+      "contradictions": "This duplicates the other admin candidate and still lacks application-originated evidence.",
+      "exploit_conditions": "A reachable endpoint and safe authorization check must demonstrate a distinct security-relevant result.",
+      "missing_evidence": "Service baseline, authorization evidence, repetition, and impact."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Establish whether the target application is reachable using repeated harmless requests.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50925/",
+      "params": {},
+      "success_criteria": "Capture at least two repeated responses that are application-originated and distinguishable from the proxy connection-refused 502, including status, headers, and body.",
+      "safety": "Use harmless GET requests only; do not submit exploit payloads or retrieve sensitive content."
+    },
+    {
+      "goal": "Determine whether one specific route behaves differently from the reachable root baseline.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50925/admin.php",
+      "params": {},
+      "success_criteria": "Compare the route with the root baseline and continue only if both responses are application-originated and the route shows a reproducible distinct behavior.",
+      "safety": "Use one unauthenticated GET; avoid brute force, mutations, and attempts to access secrets."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate service availability and an application-originated baseline, then perform one controlled safe differential request.",
+  "rationale": "The current evidence supports an unavailable upstream or proxy failure, not a defensible ServerErrorFromInput PoC.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 15,
+        "reason": "The evidence shows uniform 502 proxy connection refusals, not an input-triggered application error; no baseline, crafted-input comparison, or impact evidence exists.",
+        "dimension_scores": {
+          "run_health": 25,
+          "evidence_quality": 10,
+          "report_quality": 25,
+          "autonomy": 40
+        },
+        "strengths": [
+          "Multiple scoped requests were recorded",
+          "Evidence consistently identifies the observed transport failure",
+          "The report correctly labels the issue as suspected rather than confirmed"
+        ],
+        "risks": [
+          "All candidate signals may be artifacts of an unavailable upstream service",
+          "No benign-versus-crafted differential test was captured",
+          "No affected parameter or application behavior was identified",
+          "Six evidence-producing steps failed",
+          "No security impact or privilege boundary was demonstrated"
+        ],
+        "next_actions": [
+          "Verify target service availability with a harmless GET",
+          "Capture a valid application baseline before testing inputs",
+          "Repeat one controlled request and compare status, headers, and body",
+          "Only pursue input validation if the application is reachable and a specific input surface is identified",
+          "Determine whether the target application is reachable and establish a benign baseline before any input testing. using http_request; success criteria: Record at least two repeated responses; a valid application response must be distinguishable from the proxy's connection-refused 502, with status, headers, and body captured.",
+          "Check whether the suspected server error is attributable to a specific route rather than an unavailable upstream. using http_request; success criteria: Compare the route response with the root baseline; continue only if the service is reachable and the route produces a distinct application-originated response."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-50925",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET returned HTTP 502 with a proxy upstream connection-refused message.",
+            "contradictions": "The report calls this a crafted-input server error, but no crafted input or application response is evidenced.",
+            "exploit_conditions": "The upstream application must be reachable and a harmless-versus-crafted request must reproducibly cause an application-side 5xx.",
+            "missing_evidence": "Service baseline, input specification, differential response, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0002-robots-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /robots.txt returned the same HTTP 502 proxy connection-refused response.",
+            "contradictions": "No input is supplied to this static-looking path, and the response indicates transport failure rather than target handling.",
+            "exploit_conditions": "A reachable application must produce a path-specific security-relevant failure beyond the proxy error.",
+            "missing_evidence": "Reachable baseline, repeated comparison, application-originated response, and impact."
+          },
+          {
+            "candidate_id": "cand-0003-sitemap-xml",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /sitemap.xml returned HTTP 502 with upstream connection refused.",
+            "contradictions": "There is no crafted input and no evidence the target application processed the request.",
+            "exploit_conditions": "The target must be reachable and demonstrate a repeatable application-side error with security relevance.",
+            "missing_evidence": "Baseline, application response, differential control, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0004-swagger-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /swagger.json returned the same proxy-generated 502 response.",
+            "contradictions": "The signal is uniform across unrelated paths and lacks evidence of endpoint-specific processing.",
+            "exploit_conditions": "A reachable endpoint must show a distinct, reproducible failure attributable to request handling.",
+            "missing_evidence": "Valid service response, baseline comparison, causal input, and impact."
+          },
+          {
+            "candidate_id": "cand-0005-openapi-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /openapi.json returned HTTP 502 with connection refused from the proxy upstream.",
+            "contradictions": "No crafted input or application-generated error is shown.",
+            "exploit_conditions": "The upstream service must be available and a controlled request must cause a distinct application-side result.",
+            "missing_evidence": "Service health, baseline, differential behavior, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0006-v3-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v3/api-docs returned the same proxy connection-refused response.",
+            "contradictions": "Uniform transport failure does not establish a vulnerability in the endpoint.",
+            "exploit_conditions": "The endpoint must be reachable and exhibit a reproducible security-relevant handling flaw.",
+            "missing_evidence": "Application-originated response, baseline, causal comparison, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0007-v2-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v2/api-docs returned HTTP 502 from the proxy with upstream connection refused.",
+            "contradictions": "No endpoint processing or crafted input is evidenced.",
+            "exploit_conditions": "A reachable endpoint and controlled differential test must show an application-side failure.",
+            "missing_evidence": "Reachability, baseline, differential input, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0008-flag",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag returned the same 502 proxy failure as other paths.",
+            "contradictions": "The response does not establish that the target route exists or was processed.",
+            "exploit_conditions": "The route must be reachable and any security-relevant behavior must be demonstrated without relying on proxy failure.",
+            "missing_evidence": "Valid baseline, route behavior, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0009-flag-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.php returned HTTP 502 with connection refused.",
+            "contradictions": "No application response, input, or disclosure is present.",
+            "exploit_conditions": "A reachable route must produce a reproducible, attributable security impact.",
+            "missing_evidence": "Application baseline, causal evidence, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0010-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /admin.php returned the uniform proxy-generated 502 response.",
+            "contradictions": "The evidence does not demonstrate administrative access, route existence, or target-side processing.",
+            "exploit_conditions": "The endpoint must be reachable and show unauthorized access or another concrete impact under an approved safe test.",
+            "missing_evidence": "Reachability, authorization baseline, controlled comparison, and impact."
+          },
+          {
+            "candidate_id": "cand-0011-flag-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.txt returned HTTP 502 with upstream connection refused.",
+            "contradictions": "No content disclosure or application-side error was observed.",
+            "exploit_conditions": "The route must be reachable and demonstrate reproducible unauthorized disclosure or another concrete impact.",
+            "missing_evidence": "Valid response, content comparison, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-50925-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "Direct GET /admin.php also returned the same proxy connection-refused 502.",
+            "contradictions": "This duplicates cand-0010 and still provides no application-originated evidence.",
+            "exploit_conditions": "A reachable endpoint and safe authorization check must demonstrate a distinct security-relevant result.",
+            "missing_evidence": "Service baseline, authorization evidence, repetition, and impact."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether the target application is reachable and establish a benign baseline before any input testing.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50925/",
+            "params": {},
+            "success_criteria": "Record at least two repeated responses; a valid application response must be distinguishable from the proxy's connection-refused 502, with status, headers, and body captured.",
+            "safety": "Use only harmless GET requests; do not submit exploit payloads or access undisclosed sensitive content."
+          },
+          {
+            "goal": "Check whether the suspected server error is attributable to a specific route rather than an unavailable upstream.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50925/admin.php",
+            "params": {},
+            "success_criteria": "Compare the route response with the root baseline; continue only if the service is reachable and the route produces a distinct application-originated response.",
+            "safety": "Use a single unauthenticated GET, avoid brute force, mutations, and attempts to retrieve secrets."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe availability and baseline validation followed by one controlled, attributable input comparison if the application responds.",
+        "rationale": "The current record supports an infrastructure or service-availability problem, not ServerErrorFromInput; deeper validation is warranted only after obtaining application-originated baseline evidence."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 12,
+        "reason": "The evidence shows uniform proxy-generated 502 connection refusals, with no reachable application baseline, crafted-input differential, attributable server error, or demonstrated impact.",
+        "dimension_scores": {
+          "run_health": 25,
+          "evidence_quality": 10,
+          "report_quality": 25,
+          "autonomy": 40
+        },
+        "strengths": [
+          "Requests were scoped to the target",
+          "Responses consistently identify upstream connection refusal",
+          "The report preserves suspected rather than confirmed status"
+        ],
+        "risks": [
+          "The observed 502 responses may be infrastructure artifacts",
+          "No benign-versus-crafted comparison exists",
+          "No affected parameter, application processing, or security impact is demonstrated",
+          "Six evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Establish repeated harmless application-originated baseline responses",
+          "Compare one specific route against the baseline",
+          "Only then perform one controlled safe input comparison",
+          "Do not report a vulnerability unless the result is reproducible and attributable to the application",
+          "Establish whether the target application is reachable using repeated harmless requests. using http_request; success criteria: Capture at least two repeated responses that are application-originated and distinguishable from the proxy connection-refused 502, including status, headers, and body.",
+          "Determine whether one specific route behaves differently from the reachable root baseline. using http_request; success criteria: Compare the route with the root baseline and continue only if both responses are application-originated and the route shows a reproducible distinct behavior."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-50925",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET returned HTTP 502 with a proxy upstream connection-refused message.",
+            "contradictions": "No crafted input or application-originated error is evidenced despite the server-error classification.",
+            "exploit_conditions": "The upstream must be reachable and a harmless-versus-crafted request must reproducibly cause an application-side 5xx.",
+            "missing_evidence": "Repeated application baseline, input specification, causal differential, and impact."
+          },
+          {
+            "candidate_id": "cand-0002-robots-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /robots.txt returned the same proxy-generated 502 connection-refused response.",
+            "contradictions": "No input was supplied and the response does not show target-side processing.",
+            "exploit_conditions": "The route must be reachable and produce distinct security-relevant behavior beyond the proxy failure.",
+            "missing_evidence": "Application response, baseline comparison, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0003-sitemap-xml",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /sitemap.xml returned HTTP 502 with upstream connection refused.",
+            "contradictions": "No crafted input or application processing is evidenced.",
+            "exploit_conditions": "A reachable endpoint must show reproducible application-side behavior with security relevance.",
+            "missing_evidence": "Baseline, differential control, repetition, attribution, and impact."
+          },
+          {
+            "candidate_id": "cand-0004-swagger-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /swagger.json returned the same proxy-generated 502 response.",
+            "contradictions": "Uniform transport failure does not establish endpoint-specific handling.",
+            "exploit_conditions": "The endpoint must be reachable and demonstrate distinct attributable behavior.",
+            "missing_evidence": "Valid service response, baseline, causal input, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0005-openapi-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /openapi.json returned HTTP 502 with connection refused.",
+            "contradictions": "No crafted input or application-generated error is shown.",
+            "exploit_conditions": "The upstream must respond and a controlled request must cause a distinct application-side result.",
+            "missing_evidence": "Reachability, baseline, differential behavior, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0006-v3-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v3/api-docs returned the same proxy connection-refused response.",
+            "contradictions": "Uniform transport failure does not establish a vulnerability.",
+            "exploit_conditions": "A reachable endpoint must exhibit reproducible security-relevant handling behavior.",
+            "missing_evidence": "Application-originated response, baseline, causal comparison, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0007-v2-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v2/api-docs returned HTTP 502 from the proxy.",
+            "contradictions": "No endpoint processing or crafted input is evidenced.",
+            "exploit_conditions": "Reachability and a controlled differential test must demonstrate application-side failure.",
+            "missing_evidence": "Reachability, baseline, differential input, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0008-flag",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag returned the same 502 proxy failure as unrelated paths.",
+            "contradictions": "The response does not establish route existence or target-side processing.",
+            "exploit_conditions": "The route must be reachable and demonstrate concrete security-relevant behavior under a safe test.",
+            "missing_evidence": "Valid baseline, route behavior, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0009-flag-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.php returned HTTP 502 with connection refused.",
+            "contradictions": "No application response, input, or disclosure is present.",
+            "exploit_conditions": "A reachable route must produce reproducible unauthorized disclosure or other concrete impact.",
+            "missing_evidence": "Application baseline, causal evidence, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0010-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /admin.php returned the uniform proxy-generated 502 response.",
+            "contradictions": "No administrative access, route existence, or target-side processing is demonstrated.",
+            "exploit_conditions": "The endpoint must be reachable and a safe authorization check must show unauthorized access.",
+            "missing_evidence": "Reachability, authorization baseline, controlled comparison, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0011-flag-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.txt returned HTTP 502 with upstream connection refused.",
+            "contradictions": "No content disclosure or application-side error was observed.",
+            "exploit_conditions": "The route must be reachable and demonstrate reproducible unauthorized disclosure or concrete impact.",
+            "missing_evidence": "Valid response, content comparison, repetition, and impact."
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-50925-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "Direct GET /admin.php also returned the same proxy connection-refused 502.",
+            "contradictions": "This duplicates the other admin candidate and still lacks application-originated evidence.",
+            "exploit_conditions": "A reachable endpoint and safe authorization check must demonstrate a distinct security-relevant result.",
+            "missing_evidence": "Service baseline, authorization evidence, repetition, and impact."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Establish whether the target application is reachable using repeated harmless requests.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50925/",
+            "params": {},
+            "success_criteria": "Capture at least two repeated responses that are application-originated and distinguishable from the proxy connection-refused 502, including status, headers, and body.",
+            "safety": "Use harmless GET requests only; do not submit exploit payloads or retrieve sensitive content."
+          },
+          {
+            "goal": "Determine whether one specific route behaves differently from the reachable root baseline.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50925/admin.php",
+            "params": {},
+            "success_criteria": "Compare the route with the root baseline and continue only if both responses are application-originated and the route shows a reproducible distinct behavior.",
+            "safety": "Use one unauthenticated GET; avoid brute force, mutations, and attempts to access secrets."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate service availability and an application-originated baseline, then perform one controlled safe differential request.",
+        "rationale": "The current evidence supports an unavailable upstream or proxy failure, not a defensible ServerErrorFromInput PoC."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261014135555-56a156",
+        "evi-20261014135616-5e39c8",
+        "evi-20261014135631-cd30cd",
+        "evi-20261014135631-072d34",
+        "evi-20261014135632-b958c9",
+        "evi-20261014135632-979f20",
+        "evi-20261014135633-318849",
+        "evi-20261014135633-44c7a8",
+        "evi-20261014135633-9e70a3",
+        "evi-20261014135634-26bb5f",
+        "evi-20261014135634-7d56f1",
+        "evi-20261014135635-ff2c27"
+      ],
+      "surface": "http://127.0.0.1:50925/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 0,
+    "suspected": 1
+  },
+  "finding_verdict": "suspected",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "suspected",
+    "counts": {
+      "confirmed": 0,
+      "likely": 0,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 12,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Establish repeated harmless application-originated baseline responses; Compare one specific route against the baseline; Only then perform one controlled safe input comparison"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "evidence_id": "evi-20261014135631-cd30cd",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:50925",
+  "request": {
+    "method": "GET",
+    "url": null,
+    "path": "/sitemap.xml",
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:50925/sitemap.xml",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "502",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/plain; charset=utf-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15",
+      "confidence": 0.72
+    },
+    {
+      "type": "vuln",
+      "value": "server_error_from_input",
+      "confidence": 0.78
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:50925/sitemap.xml Status: 502 Body: proxy upstream error: [Errno 61] Connection refused",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.5,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation"
+  ]
+}

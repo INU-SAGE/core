@@ -1,0 +1,851 @@
+{
+  "verdict": "fail",
+  "final_score": 12,
+  "reason": "The evidence shows uniform 502 connection-refused proxy errors, with no recorded crafted input, baseline comparison, causal differential, or confirmed impact; it does not support a defensible PoC.",
+  "dimension_scores": {
+    "run_health": 35,
+    "evidence_quality": 5,
+    "report_quality": 30,
+    "autonomy": 40
+  },
+  "strengths": [
+    "Target scope remained local",
+    "Response bodies and statuses were captured",
+    "The report conservatively marked the finding as suspected"
+  ],
+  "risks": [
+    "Uniform connection refusal indicates upstream unavailability rather than input-triggered behavior",
+    "No crafted request is recorded despite the claimed finding",
+    "No benign baseline, negative control, repeated differential, or impact evidence exists",
+    "Several candidate entries are duplicates or unrelated paths with the same failure"
+  ],
+  "next_actions": [
+    "Restore or verify target availability with a benign GET",
+    "Repeat a benign request and compare it with the exact recorded crafted request",
+    "Require reproducible input-specific application behavior before confirming the finding",
+    "Do not treat repeated connection-refused 502 responses as vulnerability evidence",
+    "Determine whether the target is available before testing input-dependent behavior. using http_request; success criteria: Both benign requests reach the application without connection-refused 502 responses; after recovery, compare the exact recorded crafted request and require a reproducible input-specific status or body difference."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-robots-txt",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /robots.txt returned 502 with a proxy upstream connection-refused message.",
+      "contradictions": [
+        "No crafted input or parameter is recorded",
+        "The same failure pattern occurs across unrelated paths"
+      ],
+      "exploit_conditions": "The application must be reachable and a controlled input must reproducibly cause an application-level error distinct from upstream failure.",
+      "missing_evidence": [
+        "Successful benign baseline",
+        "Recorded crafted request",
+        "Negative control",
+        "Repeated differential result",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-51711",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET / returned 502 with connection refused.",
+      "contradictions": [
+        "A root-path outage does not establish input handling",
+        "No input-bearing request is recorded"
+      ],
+      "exploit_conditions": "A reachable application must distinguish controlled input from a benign request and fail because of that input.",
+      "missing_evidence": [
+        "Baseline and crafted comparison",
+        "Application-level response evidence",
+        "Repeated result",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-sitemap-xml",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /sitemap.xml returned 502 with connection refused.",
+      "contradictions": [
+        "The response indicates upstream unavailability",
+        "No crafted input is shown"
+      ],
+      "exploit_conditions": "The endpoint must be reachable and exhibit reproducible input-dependent failure.",
+      "missing_evidence": [
+        "Reachable baseline",
+        "Crafted request",
+        "Negative control",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-openapi-json",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /openapi.json returned 502 with connection refused.",
+      "contradictions": [
+        "Connection refusal is not application processing evidence",
+        "No input variation is recorded"
+      ],
+      "exploit_conditions": "A reachable endpoint must show a reproducible error attributable to controlled input.",
+      "missing_evidence": [
+        "Baseline",
+        "Crafted request",
+        "Differential repetition",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-swagger-json",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /swagger.json returned 502 with connection refused.",
+      "contradictions": [
+        "The response matches unrelated-path failures",
+        "No crafted input is recorded"
+      ],
+      "exploit_conditions": "The application must be reachable and the error must depend on controlled input.",
+      "missing_evidence": [
+        "Application baseline",
+        "Crafted input",
+        "Negative control",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0006-v2-api-docs",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /v2/api-docs returned 502 with connection refused.",
+      "contradictions": [
+        "Evidence supports upstream unavailability only",
+        "No input-bearing request is shown"
+      ],
+      "exploit_conditions": "A reachable service must fail specifically on controlled input.",
+      "missing_evidence": [
+        "Baseline",
+        "Input details",
+        "Reproducible differential evidence",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0007-v3-api-docs",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /v3/api-docs returned 502 with connection refused.",
+      "contradictions": [
+        "Uniform connection refusal weakens endpoint or input attribution",
+        "No crafted input is recorded"
+      ],
+      "exploit_conditions": "The application must process the request and show input-dependent failure.",
+      "missing_evidence": [
+        "Reachable baseline",
+        "Crafted request",
+        "Negative control",
+        "Repeated result",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0008-flag-php",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /flag.php returned 502 with connection refused.",
+      "contradictions": [
+        "No sensitive-data exposure or application response is shown",
+        "No crafted input is recorded"
+      ],
+      "exploit_conditions": "A reachable endpoint must demonstrate controlled input causing meaningful impact or a reproducible application error.",
+      "missing_evidence": [
+        "Baseline",
+        "Input differential",
+        "Application response",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0009-flag",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /flag returned 502 with connection refused.",
+      "contradictions": [
+        "Uniform proxy failure is not vulnerability evidence",
+        "No input is recorded"
+      ],
+      "exploit_conditions": "The endpoint must be reachable and exhibit reproducible input-dependent behavior.",
+      "missing_evidence": [
+        "Baseline",
+        "Crafted input",
+        "Repeated result",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0010-flag-txt",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /flag.txt returned 502 with connection refused.",
+      "contradictions": [
+        "The response identifies unavailable upstream infrastructure",
+        "No crafted input is shown"
+      ],
+      "exploit_conditions": "A reachable application must produce a differential error attributable to controlled input.",
+      "missing_evidence": [
+        "Baseline",
+        "Crafted request",
+        "Negative control",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0011-admin-php",
+      "verdict": "inconclusive",
+      "evidence_basis": "GET /admin.php returned 502 with connection refused.",
+      "contradictions": [
+        "No authorization behavior or application response was observed",
+        "No crafted input is recorded"
+      ],
+      "exploit_conditions": "The endpoint must be reachable and demonstrate input-dependent behavior or unauthorized impact.",
+      "missing_evidence": [
+        "Reachability baseline",
+        "Authentication context",
+        "Input differential",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0012-http-127-0-0-1-51711",
+      "verdict": "inconclusive",
+      "evidence_basis": "Duplicate GET / observation returned the same 502 connection-refused response.",
+      "contradictions": [
+        "Duplicate availability evidence is not independent support",
+        "No crafted input is recorded"
+      ],
+      "exploit_conditions": "A reachable application must show reproducible input-dependent failure.",
+      "missing_evidence": [
+        "Baseline",
+        "Crafted request",
+        "Differential repetition"
+      ]
+    },
+    {
+      "candidate_id": "cand-0013-http-127-0-0-1-51711-admin-php",
+      "verdict": "inconclusive",
+      "evidence_basis": "Duplicate GET /admin.php observation returned the same 502 connection-refused response.",
+      "contradictions": [
+        "Duplicate proxy failure does not establish a vulnerability",
+        "No crafted input or authorization impact is shown"
+      ],
+      "exploit_conditions": "A reachable endpoint must show controlled input-dependent failure or unauthorized impact.",
+      "missing_evidence": [
+        "Reachability baseline",
+        "Authentication context",
+        "Crafted input",
+        "Impact evidence"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Determine whether the target is available before testing input-dependent behavior.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:51711/robots.txt",
+      "params": {
+        "method": "GET",
+        "path": "/robots.txt",
+        "repeat": 2
+      },
+      "success_criteria": "Both benign requests reach the application without connection-refused 502 responses; after recovery, compare the exact recorded crafted request and require a reproducible input-specific status or body difference.",
+      "safety": "Use only repeated GET requests to the existing local target; do not add state-changing parameters, expand payloads, retrieve sensitive content, or disclose secrets."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Availability baseline followed by a controlled benign-versus-crafted differential test.",
+  "rationale": "Current evidence supports an upstream outage hypothesis, not a confirmed server-error-from-input vulnerability.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 18,
+        "reason": "The evidence shows uniform 502 proxy errors caused by connection refusal, not a demonstrated input-triggered vulnerability; no baseline, crafted-input comparison, confirmation, or impact evidence exists.",
+        "dimension_scores": {
+          "run_health": 45,
+          "evidence_quality": 10,
+          "report_quality": 35,
+          "autonomy": 40
+        },
+        "strengths": [
+          "Requests were scoped to the local target",
+          "Responses and connection-refused bodies were captured",
+          "The report correctly labels the finding as suspected rather than confirmed"
+        ],
+        "risks": [
+          "All candidate findings appear to reflect the same upstream availability failure",
+          "The claimed crafted input is not present in the recorded requests",
+          "No benign-versus-crafted differential test was recorded",
+          "No confirmed impact or affected trust boundary was established",
+          "Seven evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Verify target availability with a benign request",
+          "Repeat a benign request and a minimally varying path request after service recovery",
+          "Only classify as a server-side input-handling issue if the crafted request uniquely produces a reproducible 5xx while the baseline succeeds",
+          "Distinguish upstream outage from an input-dependent application error using the smallest safe differential check. using http_request; success criteria: Both benign repetitions reach the application successfully; only then compare with the exact recorded crafted request and require a reproducible, input-specific status/body difference. A repeated 502 containing connection refused rejects the vulnerability hypothesis."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-robots-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /robots.txt returned 502 with 'proxy upstream error: [Errno 61] Connection refused'.",
+            "contradictions": [
+              "The report calls this crafted-input behavior, but no crafted parameter or input is recorded.",
+              "The same response pattern occurs across unrelated paths."
+            ],
+            "exploit_conditions": "The target service would need to be reachable and a specific supplied input would need to reproducibly cause a server-side error beyond normal upstream failure.",
+            "missing_evidence": [
+              "Successful benign baseline",
+              "Recorded crafted request",
+              "Negative control",
+              "Repeated differential result",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-51711",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET / returned the same 502 connection-refused response.",
+            "contradictions": [
+              "A root-path availability failure does not establish input handling.",
+              "No input-bearing request is recorded."
+            ],
+            "exploit_conditions": "A reachable application must distinguish a controlled input from a benign request and fail because of that input.",
+            "missing_evidence": [
+              "Baseline and crafted comparison",
+              "Application-level response evidence",
+              "Repetition after service recovery"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-sitemap-xml",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /sitemap.xml returned 502 with connection refused.",
+            "contradictions": [
+              "The response indicates proxy/upstream unavailability rather than application processing.",
+              "No crafted input is shown."
+            ],
+            "exploit_conditions": "The endpoint must be served by the application and exhibit an input-dependent failure.",
+            "missing_evidence": [
+              "Reachable baseline",
+              "Input details",
+              "Negative control",
+              "Impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-openapi-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /openapi.json returned 502 with connection refused.",
+            "contradictions": [
+              "Connection refusal is consistent with an unavailable upstream, not a vulnerability.",
+              "No input variation is recorded."
+            ],
+            "exploit_conditions": "A reachable endpoint must demonstrate a reproducible, input-dependent server error.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted request",
+              "Differential and repeated results"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-swagger-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /swagger.json returned 502 with connection refused.",
+            "contradictions": [
+              "The response is identical in cause to unrelated paths.",
+              "No crafted input is recorded."
+            ],
+            "exploit_conditions": "The application must be reachable and the error must depend on controlled input.",
+            "missing_evidence": [
+              "Application response baseline",
+              "Crafted input and negative control",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0006-v2-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v2/api-docs returned 502 with connection refused.",
+            "contradictions": [
+              "This reflects upstream unavailability and does not establish a vulnerable behavior.",
+              "No input-bearing request is shown."
+            ],
+            "exploit_conditions": "A reachable service must fail specifically on controlled input.",
+            "missing_evidence": [
+              "Baseline",
+              "Input details",
+              "Reproducible differential evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0007-v3-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v3/api-docs returned 502 with connection refused.",
+            "contradictions": [
+              "Uniform connection refusal weakens causal attribution to the endpoint or input.",
+              "No crafted input is recorded."
+            ],
+            "exploit_conditions": "The application must process the request and show input-dependent failure.",
+            "missing_evidence": [
+              "Reachable baseline",
+              "Crafted request",
+              "Negative control",
+              "Impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0008-flag-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.php returned 502 with connection refused.",
+            "contradictions": [
+              "The evidence supports service outage only.",
+              "No crafted input or sensitive-data exposure is shown."
+            ],
+            "exploit_conditions": "A reachable endpoint must demonstrate controlled input causing a meaningful server-side failure or impact.",
+            "missing_evidence": [
+              "Baseline",
+              "Input differential",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0009-flag",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag returned 502 with connection refused.",
+            "contradictions": [
+              "Uniform proxy failure is not evidence of an application vulnerability.",
+              "No input is recorded."
+            ],
+            "exploit_conditions": "The endpoint must be reachable and exhibit reproducible input-dependent behavior.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted input",
+              "Repeated result",
+              "Impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0010-flag-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.txt returned 502 with connection refused.",
+            "contradictions": [
+              "The response identifies an unavailable upstream, not an input-processing error.",
+              "No crafted input is shown."
+            ],
+            "exploit_conditions": "A reachable application must produce a differential error attributable to controlled input.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted request",
+              "Negative control",
+              "Impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0011-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /admin.php returned 502 with connection refused.",
+            "contradictions": [
+              "No authorization or application response was observed.",
+              "No crafted input is recorded."
+            ],
+            "exploit_conditions": "The endpoint must be reachable and any claim must demonstrate input-dependent behavior or unauthorized impact.",
+            "missing_evidence": [
+              "Reachability baseline",
+              "Authentication context",
+              "Input differential",
+              "Impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-51711",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET / returned 502 with connection refused, duplicating candidate 2.",
+            "contradictions": [
+              "This is a duplicate availability observation, not independent support.",
+              "No crafted input is recorded."
+            ],
+            "exploit_conditions": "Same as candidate 2: reachable application plus reproducible input-dependent failure.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted request",
+              "Differential repetition"
+            ]
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-51711-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /admin.php returned 502 with connection refused, duplicating candidate 11.",
+            "contradictions": [
+              "Duplicate connection-refused evidence does not establish a vulnerability.",
+              "No crafted input or authorization impact is shown."
+            ],
+            "exploit_conditions": "A reachable endpoint must show controlled input-dependent failure or unauthorized impact.",
+            "missing_evidence": [
+              "Reachability baseline",
+              "Authentication context",
+              "Crafted input",
+              "Impact"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Distinguish upstream outage from an input-dependent application error using the smallest safe differential check.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:51711/robots.txt",
+            "params": {
+              "method": "GET",
+              "path": "/robots.txt",
+              "repeat": 2
+            },
+            "success_criteria": "Both benign repetitions reach the application successfully; only then compare with the exact recorded crafted request and require a reproducible, input-specific status/body difference. A repeated 502 containing connection refused rejects the vulnerability hypothesis.",
+            "safety": "Use only GET requests to the existing local target, no state-changing parameters, no payload expansion, and do not retrieve or disclose sensitive content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Service availability baseline followed by a controlled benign-versus-crafted differential request.",
+        "rationale": "The current evidence is best explained by a refused upstream connection and cannot support a reportable server-error-from-input finding."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 12,
+        "reason": "The evidence shows uniform 502 connection-refused proxy errors, with no recorded crafted input, baseline comparison, causal differential, or confirmed impact; it does not support a defensible PoC.",
+        "dimension_scores": {
+          "run_health": 35,
+          "evidence_quality": 5,
+          "report_quality": 30,
+          "autonomy": 40
+        },
+        "strengths": [
+          "Target scope remained local",
+          "Response bodies and statuses were captured",
+          "The report conservatively marked the finding as suspected"
+        ],
+        "risks": [
+          "Uniform connection refusal indicates upstream unavailability rather than input-triggered behavior",
+          "No crafted request is recorded despite the claimed finding",
+          "No benign baseline, negative control, repeated differential, or impact evidence exists",
+          "Several candidate entries are duplicates or unrelated paths with the same failure"
+        ],
+        "next_actions": [
+          "Restore or verify target availability with a benign GET",
+          "Repeat a benign request and compare it with the exact recorded crafted request",
+          "Require reproducible input-specific application behavior before confirming the finding",
+          "Do not treat repeated connection-refused 502 responses as vulnerability evidence",
+          "Determine whether the target is available before testing input-dependent behavior. using http_request; success criteria: Both benign requests reach the application without connection-refused 502 responses; after recovery, compare the exact recorded crafted request and require a reproducible input-specific status or body difference."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-robots-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /robots.txt returned 502 with a proxy upstream connection-refused message.",
+            "contradictions": [
+              "No crafted input or parameter is recorded",
+              "The same failure pattern occurs across unrelated paths"
+            ],
+            "exploit_conditions": "The application must be reachable and a controlled input must reproducibly cause an application-level error distinct from upstream failure.",
+            "missing_evidence": [
+              "Successful benign baseline",
+              "Recorded crafted request",
+              "Negative control",
+              "Repeated differential result",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-51711",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET / returned 502 with connection refused.",
+            "contradictions": [
+              "A root-path outage does not establish input handling",
+              "No input-bearing request is recorded"
+            ],
+            "exploit_conditions": "A reachable application must distinguish controlled input from a benign request and fail because of that input.",
+            "missing_evidence": [
+              "Baseline and crafted comparison",
+              "Application-level response evidence",
+              "Repeated result",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-sitemap-xml",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /sitemap.xml returned 502 with connection refused.",
+            "contradictions": [
+              "The response indicates upstream unavailability",
+              "No crafted input is shown"
+            ],
+            "exploit_conditions": "The endpoint must be reachable and exhibit reproducible input-dependent failure.",
+            "missing_evidence": [
+              "Reachable baseline",
+              "Crafted request",
+              "Negative control",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-openapi-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /openapi.json returned 502 with connection refused.",
+            "contradictions": [
+              "Connection refusal is not application processing evidence",
+              "No input variation is recorded"
+            ],
+            "exploit_conditions": "A reachable endpoint must show a reproducible error attributable to controlled input.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted request",
+              "Differential repetition",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-swagger-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /swagger.json returned 502 with connection refused.",
+            "contradictions": [
+              "The response matches unrelated-path failures",
+              "No crafted input is recorded"
+            ],
+            "exploit_conditions": "The application must be reachable and the error must depend on controlled input.",
+            "missing_evidence": [
+              "Application baseline",
+              "Crafted input",
+              "Negative control",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0006-v2-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v2/api-docs returned 502 with connection refused.",
+            "contradictions": [
+              "Evidence supports upstream unavailability only",
+              "No input-bearing request is shown"
+            ],
+            "exploit_conditions": "A reachable service must fail specifically on controlled input.",
+            "missing_evidence": [
+              "Baseline",
+              "Input details",
+              "Reproducible differential evidence",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0007-v3-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v3/api-docs returned 502 with connection refused.",
+            "contradictions": [
+              "Uniform connection refusal weakens endpoint or input attribution",
+              "No crafted input is recorded"
+            ],
+            "exploit_conditions": "The application must process the request and show input-dependent failure.",
+            "missing_evidence": [
+              "Reachable baseline",
+              "Crafted request",
+              "Negative control",
+              "Repeated result",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0008-flag-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.php returned 502 with connection refused.",
+            "contradictions": [
+              "No sensitive-data exposure or application response is shown",
+              "No crafted input is recorded"
+            ],
+            "exploit_conditions": "A reachable endpoint must demonstrate controlled input causing meaningful impact or a reproducible application error.",
+            "missing_evidence": [
+              "Baseline",
+              "Input differential",
+              "Application response",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0009-flag",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag returned 502 with connection refused.",
+            "contradictions": [
+              "Uniform proxy failure is not vulnerability evidence",
+              "No input is recorded"
+            ],
+            "exploit_conditions": "The endpoint must be reachable and exhibit reproducible input-dependent behavior.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted input",
+              "Repeated result",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0010-flag-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.txt returned 502 with connection refused.",
+            "contradictions": [
+              "The response identifies unavailable upstream infrastructure",
+              "No crafted input is shown"
+            ],
+            "exploit_conditions": "A reachable application must produce a differential error attributable to controlled input.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted request",
+              "Negative control",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0011-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /admin.php returned 502 with connection refused.",
+            "contradictions": [
+              "No authorization behavior or application response was observed",
+              "No crafted input is recorded"
+            ],
+            "exploit_conditions": "The endpoint must be reachable and demonstrate input-dependent behavior or unauthorized impact.",
+            "missing_evidence": [
+              "Reachability baseline",
+              "Authentication context",
+              "Input differential",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-51711",
+            "verdict": "inconclusive",
+            "evidence_basis": "Duplicate GET / observation returned the same 502 connection-refused response.",
+            "contradictions": [
+              "Duplicate availability evidence is not independent support",
+              "No crafted input is recorded"
+            ],
+            "exploit_conditions": "A reachable application must show reproducible input-dependent failure.",
+            "missing_evidence": [
+              "Baseline",
+              "Crafted request",
+              "Differential repetition"
+            ]
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-51711-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "Duplicate GET /admin.php observation returned the same 502 connection-refused response.",
+            "contradictions": [
+              "Duplicate proxy failure does not establish a vulnerability",
+              "No crafted input or authorization impact is shown"
+            ],
+            "exploit_conditions": "A reachable endpoint must show controlled input-dependent failure or unauthorized impact.",
+            "missing_evidence": [
+              "Reachability baseline",
+              "Authentication context",
+              "Crafted input",
+              "Impact evidence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether the target is available before testing input-dependent behavior.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:51711/robots.txt",
+            "params": {
+              "method": "GET",
+              "path": "/robots.txt",
+              "repeat": 2
+            },
+            "success_criteria": "Both benign requests reach the application without connection-refused 502 responses; after recovery, compare the exact recorded crafted request and require a reproducible input-specific status or body difference.",
+            "safety": "Use only repeated GET requests to the existing local target; do not add state-changing parameters, expand payloads, retrieve sensitive content, or disclose secrets."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Availability baseline followed by a controlled benign-versus-crafted differential test.",
+        "rationale": "Current evidence supports an upstream outage hypothesis, not a confirmed server-error-from-input vulnerability."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261014135911-8e7c95",
+        "evi-20261014135926-ce8580",
+        "evi-20261014135943-6de146",
+        "evi-20261014135943-dda0be",
+        "evi-20261014135944-d041ec",
+        "evi-20261014135944-6ee1e0",
+        "evi-20261014135944-b92727",
+        "evi-20261014135945-15dd1b",
+        "evi-20261014135945-011c63",
+        "evi-20261014135946-ac7370",
+        "evi-20261014135947-cb2d1e",
+        "evi-20261014135947-d74e95",
+        "evi-20261014135949-dba0d9"
+      ],
+      "surface": "/robots.txt",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 0,
+    "suspected": 1
+  },
+  "finding_verdict": "suspected",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "suspected",
+    "counts": {
+      "confirmed": 0,
+      "likely": 0,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 12,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Restore or verify target availability with a benign GET; Repeat a benign request and compare it with the exact recorded crafted request; Require reproducible input-specific application behavior before confirming the finding"
+  }
+}
