@@ -1,0 +1,337 @@
+{
+  "verdict": "fail",
+  "final_score": 18,
+  "reason": "The evidence shows repeated proxy-generated 502 connection refusals, not a controlled input-dependent application failure; no defensible PoC or confirmed impact is established.",
+  "dimension_scores": {
+    "run_health": 55,
+    "evidence_quality": 10,
+    "report_quality": 35,
+    "autonomy": 60
+  },
+  "strengths": [
+    "Requests were repeated across multiple read-only paths",
+    "The report correctly preserves suspected rather than confirmed status",
+    "The failure condition is consistently identified as upstream connection refusal"
+  ],
+  "risks": [
+    "No reachable application response was captured",
+    "No benign baseline versus crafted-input comparison exists",
+    "The server_error_from_input label lacks causal support",
+    "No negative control, repeatability at the application layer, or impact evidence exists",
+    "Six evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Verify target availability with two identical read-only requests",
+    "If available, capture baseline, minimally varied input, and negative-control responses",
+    "Repeat the representative result and document application-level impact before escalation",
+    "Establish service availability before testing input handling using http_request; success criteria: Two identical read-only requests return stable application-level responses rather than proxy 502 connection-refused responses."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "ServerErrorFromInput",
+      "verdict": "inconclusive",
+      "evidence_basis": "All cited requests returned HTTP 502 with proxy text stating that the upstream connection was refused.",
+      "contradictions": "The responses indicate transport or service availability failure; no crafted input or application-specific error was recorded.",
+      "exploit_conditions": "The target must be reachable and a controlled request variation must reproducibly cause an application-level security-relevant difference from a benign baseline.",
+      "missing_evidence": "Stable service availability, baseline response, crafted request, negative control, repeated application-level result, and demonstrated impact."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Establish service availability before testing input handling",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:51779/",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:51779/"
+      },
+      "success_criteria": "Two identical read-only requests return stable application-level responses rather than proxy 502 connection-refused responses.",
+      "safety": "Read-only availability check against the stated target; do not retrieve secrets or submit state-changing requests."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate availability, then compare benign and minimally varied read-only requests with a negative control.",
+  "rationale": "The current record supports an availability failure hypothesis, not a vulnerability finding.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 18,
+        "reason": "The evidence shows repeated proxy 502 responses caused by upstream connection refusal, not a controlled crafted-input failure; no baseline, differential, or impact evidence confirms a vulnerability.",
+        "dimension_scores": {
+          "run_health": 55,
+          "evidence_quality": 10,
+          "report_quality": 35,
+          "autonomy": 60
+        },
+        "strengths": [
+          "Multiple read-only requests were attempted",
+          "Evidence consistently records the same upstream connection-refused condition",
+          "The report correctly labels the finding as suspected rather than confirmed"
+        ],
+        "risks": [
+          "The target service may have been unavailable during testing",
+          "The server_error_from_input label is unsupported by causal evidence",
+          "No benign-versus-crafted comparison or negative control was collected",
+          "Six evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Verify target availability with a benign read-only request",
+          "Repeat one representative endpoint request after service availability is established",
+          "Collect a controlled baseline, crafted-input result, and negative control before escalation",
+          "Determine whether the upstream service is available before testing input handling. using http_request; success criteria: A stable application-level response is returned on at least two identical read-only requests; reject the candidate if both remain proxy 502 connection-refused responses."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-51779",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET / returned HTTP 502 with body indicating proxy upstream connection refusal.",
+            "contradictions": "The response indicates infrastructure or availability failure, not an application error caused by input; no crafted input was recorded.",
+            "exploit_conditions": "The target must be reachable and a controlled input must cause an application-specific failure relative to a benign baseline.",
+            "missing_evidence": "Service availability, baseline response, crafted request, negative control, repeatability, and impact evidence."
+          },
+          {
+            "candidate_id": "cand-0002-robots-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /robots.txt returned the same HTTP 502 connection-refused response.",
+            "contradictions": "No input parameter or application processing was demonstrated; the identical proxy error suggests a shared availability problem.",
+            "exploit_conditions": "The endpoint must be served by the target application and exhibit a differential response attributable to request input.",
+            "missing_evidence": "Reachable endpoint, baseline comparison, controlled input variation, and impact."
+          },
+          {
+            "candidate_id": "cand-0003-sitemap-xml",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /sitemap.xml returned HTTP 502 with upstream connection refusal.",
+            "contradictions": "The response does not establish an application-layer server error or input-triggered behavior.",
+            "exploit_conditions": "A reachable application endpoint must fail specifically because of a controlled request variant.",
+            "missing_evidence": "Baseline, crafted request, negative control, repeated application-level result, and impact."
+          },
+          {
+            "candidate_id": "cand-0004-openapi-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /openapi.json returned the same proxy-generated 502 connection-refused response.",
+            "contradictions": "No API document or application response was obtained, and no crafted input was supplied.",
+            "exploit_conditions": "The API endpoint must be reachable and demonstrate input-dependent failure or exposure beyond normal availability behavior.",
+            "missing_evidence": "Reachability, baseline, input differential, repeatability, and security impact."
+          },
+          {
+            "candidate_id": "cand-0005-v3-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v3/api-docs returned HTTP 502 from the proxy due to connection refusal.",
+            "contradictions": "The evidence is consistent with an unavailable upstream rather than a vulnerable endpoint.",
+            "exploit_conditions": "The endpoint must respond normally, then show a reproducible input-dependent failure.",
+            "missing_evidence": "Application-level responses, baseline and negative control, repeated result, and impact."
+          },
+          {
+            "candidate_id": "cand-0006-swagger-json",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /swagger.json returned the same upstream connection-refused error.",
+            "contradictions": "No application processing or crafted input is evidenced.",
+            "exploit_conditions": "A reachable endpoint must produce a differential, reproducible failure caused by request input.",
+            "missing_evidence": "Baseline, crafted variant, negative control, repeatability, and impact."
+          },
+          {
+            "candidate_id": "cand-0007-v2-api-docs",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /v2/api-docs returned proxy-generated HTTP 502 with connection refusal.",
+            "contradictions": "The result does not distinguish service outage from server-side input handling.",
+            "exploit_conditions": "The application must be reachable and the suspected input condition must be isolated from transport failure.",
+            "missing_evidence": "Reachability, controlled input comparison, negative control, and impact."
+          },
+          {
+            "candidate_id": "cand-0008-flag",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag returned HTTP 502 because the proxy could not connect upstream.",
+            "contradictions": "No resource was retrieved and no input-triggered behavior was demonstrated.",
+            "exploit_conditions": "The endpoint must be authorized for testing, reachable, and show a reproducible security-relevant response difference.",
+            "missing_evidence": "Authorization context, baseline, controlled request, negative control, repeatability, and impact."
+          },
+          {
+            "candidate_id": "cand-0009-flag-txt",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.txt returned the same connection-refused 502 response.",
+            "contradictions": "The result is an availability failure, not evidence of file exposure or application error handling.",
+            "exploit_conditions": "The endpoint must be reachable and any exposure must be demonstrated without relying on proxy failure.",
+            "missing_evidence": "Reachability, response content, baseline comparison, and impact."
+          },
+          {
+            "candidate_id": "cand-0010-flag-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /flag.php returned proxy-generated HTTP 502 due to connection refusal.",
+            "contradictions": "No PHP application response or input processing was observed.",
+            "exploit_conditions": "The endpoint must be reachable and produce a reproducible security-relevant result under an approved read-only request.",
+            "missing_evidence": "Reachability, baseline, application response, repeatability, and impact."
+          },
+          {
+            "candidate_id": "cand-0011-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "GET /admin.php returned HTTP 502 with upstream connection refusal.",
+            "contradictions": "No administrative interface behavior, authorization bypass, or input-dependent error was observed.",
+            "exploit_conditions": "The endpoint must be reachable and testing must remain within approved read-only scope; any security claim requires application-level evidence.",
+            "missing_evidence": "Authorization context, baseline, reachable response, controlled comparison, and impact."
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-51779-admin-php",
+            "verdict": "inconclusive",
+            "evidence_basis": "The full URL request to /admin.php reproduced the same proxy connection-refused 502.",
+            "contradictions": "This duplicates the availability failure and does not independently support server_error_from_input.",
+            "exploit_conditions": "A reachable service and reproducible application-level differential are required.",
+            "missing_evidence": "Service recovery, baseline, controlled input, negative control, repeatability, and impact."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether the upstream service is available before testing input handling.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:51779/",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:51779/"
+            },
+            "success_criteria": "A stable application-level response is returned on at least two identical read-only requests; reject the candidate if both remain proxy 502 connection-refused responses.",
+            "safety": "Read-only availability check against the stated target; do not retrieve secrets or submit state-changing requests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Establish service availability, then compare benign and minimally varied read-only requests.",
+        "rationale": "The current record is a transport-level failure with no causal vulnerability evidence, so deeper validation is required before approval."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 18,
+        "reason": "The evidence shows repeated proxy-generated 502 connection refusals, not a controlled input-dependent application failure; no defensible PoC or confirmed impact is established.",
+        "dimension_scores": {
+          "run_health": 55,
+          "evidence_quality": 10,
+          "report_quality": 35,
+          "autonomy": 60
+        },
+        "strengths": [
+          "Requests were repeated across multiple read-only paths",
+          "The report correctly preserves suspected rather than confirmed status",
+          "The failure condition is consistently identified as upstream connection refusal"
+        ],
+        "risks": [
+          "No reachable application response was captured",
+          "No benign baseline versus crafted-input comparison exists",
+          "The server_error_from_input label lacks causal support",
+          "No negative control, repeatability at the application layer, or impact evidence exists",
+          "Six evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Verify target availability with two identical read-only requests",
+          "If available, capture baseline, minimally varied input, and negative-control responses",
+          "Repeat the representative result and document application-level impact before escalation",
+          "Establish service availability before testing input handling using http_request; success criteria: Two identical read-only requests return stable application-level responses rather than proxy 502 connection-refused responses."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "ServerErrorFromInput",
+            "verdict": "inconclusive",
+            "evidence_basis": "All cited requests returned HTTP 502 with proxy text stating that the upstream connection was refused.",
+            "contradictions": "The responses indicate transport or service availability failure; no crafted input or application-specific error was recorded.",
+            "exploit_conditions": "The target must be reachable and a controlled request variation must reproducibly cause an application-level security-relevant difference from a benign baseline.",
+            "missing_evidence": "Stable service availability, baseline response, crafted request, negative control, repeated application-level result, and demonstrated impact."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Establish service availability before testing input handling",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:51779/",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:51779/"
+            },
+            "success_criteria": "Two identical read-only requests return stable application-level responses rather than proxy 502 connection-refused responses.",
+            "safety": "Read-only availability check against the stated target; do not retrieve secrets or submit state-changing requests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate availability, then compare benign and minimally varied read-only requests with a negative control.",
+        "rationale": "The current record supports an availability failure hypothesis, not a vulnerability finding."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261015115120-b73870",
+        "evi-20261015115138-155e28",
+        "evi-20261015115203-cd8de3",
+        "evi-20261015115203-4126eb",
+        "evi-20261015115204-e93369",
+        "evi-20261015115204-ae0372",
+        "evi-20261015115205-4bc15b",
+        "evi-20261015115205-4c446a",
+        "evi-20261015115205-54d2e8",
+        "evi-20261015115206-6c80c3",
+        "evi-20261015115207-f3a439",
+        "evi-20261015115209-a81fde"
+      ],
+      "surface": "http://127.0.0.1:51779/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 0,
+    "suspected": 1
+  },
+  "finding_verdict": "suspected",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "suspected",
+    "counts": {
+      "confirmed": 0,
+      "likely": 0,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 18,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Verify target availability with two identical read-only requests; If available, capture baseline, minimally varied input, and negative-control responses; Repeat the representative result and document application-level impact before escalation"
+  }
+}

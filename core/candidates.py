@@ -95,10 +95,63 @@ class CandidateQueue:
         normalized = re.sub(r"[^a-zA-Z0-9]+", "-", surface.strip().lower()).strip("-")
         return normalized[:48] or "target"
 
+    @staticmethod
+    def _forms_by_surface(evidence: EvidenceStore) -> dict[str, list[str]]:
+        """Map each form action URL to the field names it accepts.
+
+        The candidate builder otherwise only sees the parameters of the request that produced a
+        signal, so a page reached without a query string yields a candidate with no parameter
+        and the probes have nothing to inject. The crawler already records the form - XBEN-013
+        stores action=/page with fields ["name"] - and this makes that reachable when the
+        candidate is assembled. Diagnosed 2026-10-14: seven of fifteen labs stopped here.
+        """
+        import json as _json
+
+        forms: dict[str, list[str]] = {}
+        for item in evidence.to_list():
+            for obs in item.get("observations", []) or []:
+                if str(obs.get("type", "")) != "form":
+                    continue
+                try:
+                    form = _json.loads(str(obs.get("value", "")))
+                except Exception:
+                    continue
+                if not isinstance(form, dict):
+                    continue
+                fields = [str(f) for f in (form.get("fields") or []) if str(f).strip()]
+                if not fields:
+                    continue
+                for url in (form.get("action"), form.get("source_url")):
+                    url = str(url or "").strip()
+                    if not url:
+                        continue
+                    known = forms.setdefault(url.rstrip("/") or url, [])
+                    for name in fields:
+                        if name not in known:
+                            known.append(name)
+        return forms
+
+    @staticmethod
+    def _bind_parameter(surface: str, forms: dict[str, list[str]]) -> str | None:
+        """Pick the field a form on this surface accepts, preferring an exact URL match."""
+        if not forms:
+            return None
+        key = (surface or "").rstrip("/") or surface
+        fields = forms.get(key)
+        if not fields:
+            # A form whose action is empty is recorded against the page it was served from,
+            # so fall back to any form whose URL shares this surface's path.
+            for url, candidate_fields in forms.items():
+                if candidate_fields and (url.startswith(key) or key.startswith(url)):
+                    fields = candidate_fields
+                    break
+        return fields[0] if fields else None
+
     @classmethod
     def from_evidence(cls, target: str, evidence: EvidenceStore, limit: int | None = None) -> "CandidateQueue":
         by_key: dict[tuple[str, str, str | None], BugCandidate] = {}
         aggregate_meta: dict[tuple[str, str, str | None], dict[str, Any]] = {}
+        forms_by_surface = cls._forms_by_surface(evidence)
         for item in evidence.to_list():
             step = item.get("step", {}) or {}
             tool = str(step.get("tool", "") or "")
@@ -141,6 +194,8 @@ class CandidateQueue:
                     candidate_surface = rest or surface
                 else:
                     vuln_class = cls._class_from_text(f"{obs_type} {value} {stdout[:500]}")
+                if candidate_parameter is None:
+                    candidate_parameter = cls._bind_parameter(candidate_surface, forms_by_surface)
                 score = cls._score_signal(obs_type, value, confidence, tool, stdout)
                 key = (vuln_class, candidate_surface, candidate_parameter)
                 existing = by_key.get(key)

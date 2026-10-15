@@ -1,0 +1,85 @@
+{
+  "candidate_id": "cand-0014-http-127-0-0-1-52568-xss",
+  "vuln_class": "XSS",
+  "target": "http://127.0.0.1:52568",
+  "surface": "http://127.0.0.1:52568/xss",
+  "parameter": "input",
+  "summary": "XSS candidate from http_request: server_error_from_input",
+  "score": 0.876,
+  "evidence_ids": [
+    "evi-20261015115509-962230"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.5,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261015115509-962230",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:52568",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:52568/xss",
+        "path": null,
+        "params": {
+          "input": "<script>alert('XSS')</script>"
+        },
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:52568/xss?input=%3Cscript%3Ealert%28%27XSS%27%29%3C%2Fscript%3E",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "502",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/plain; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "input",
+          "confidence": 0.8
+        },
+        {
+          "type": "vuln",
+          "value": "server_error_from_input",
+          "confidence": 0.78
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:52568/xss?input=%3Cscript%3Ealert%28%27XSS%27%29%3C%2Fscript%3E Status: 502 Body: proxy upstream error: [Errno 61] Connection refused",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}
