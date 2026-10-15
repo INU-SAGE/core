@@ -1,0 +1,459 @@
+{
+  "verdict": "fail",
+  "final_score": 18,
+  "reason": "No defensible PoC exists because all observed responses are proxy 502 connection-refused errors without baseline, differential, context, or impact evidence.",
+  "dimension_scores": {
+    "run_health": 30,
+    "evidence_quality": 10,
+    "report_quality": 65,
+    "autonomy": 70
+  },
+  "strengths": [
+    "Scope remained limited to the target",
+    "The report correctly classifies findings as suspected",
+    "Evidence consistently identifies an upstream connection-refused condition"
+  ],
+  "risks": [
+    "Target availability is unverified and prevents attribution to application behavior",
+    "Reflection claims are not demonstrated in a successful response body",
+    "No executable context or script execution evidence supports XSS",
+    "Server-error behavior also occurs on benign or unrelated requests",
+    "Candidate records largely duplicate the same unavailable-service condition"
+  ],
+  "next_actions": [
+    "Restore or verify target availability",
+    "Collect a successful benign baseline for each relevant endpoint",
+    "Repeat with a harmless inert alphanumeric marker and record exact response context and encoding",
+    "Compare matched benign and crafted requests for an application-originated status change",
+    "Do not use executable, destructive, parser-abuse, SQL, command, or resource-intensive payloads",
+    "Establish target availability and a benign baseline using http_request; success criteria: A non-proxy response is returned and its status, headers, and body are recorded.",
+    "Validate reflection using a harmless inert marker using http_request; success criteria: The marker appears in a successful response with its exact text or HTML context and encoding documented.",
+    "Test for input-dependent server errors with a matched control using http_request; success criteria: A reproducible application-originated status difference is observed against the benign baseline; proxy connection errors do not qualify."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "ReflectedXSS",
+      "verdict": "needs_validation",
+      "evidence_basis": "The supplied records label reflection, but the shown responses are proxy-generated 502 bodies reporting connection refusal.",
+      "contradictions": [
+        "No successful response contains the claimed marker",
+        "No baseline-versus-crafted comparison exists",
+        "No HTML or JavaScript execution context is established",
+        "No browser execution or equivalent deterministic sink evidence exists"
+      ],
+      "exploit_conditions": "The target must return a successful application response that places attacker-controlled input into an executable browser context without effective encoding.",
+      "missing_evidence": [
+        "Successful benign baseline",
+        "Successful inert-marker response",
+        "Exact reflection context and encoding",
+        "Deterministic evidence of an executable sink or safe execution confirmation"
+      ]
+    },
+    {
+      "candidate_id": "ServerErrorFromInput",
+      "verdict": "needs_validation",
+      "evidence_basis": "Repeated 502 responses are reported for benign-looking and crafted requests, while the response body attributes them to upstream connection refusal.",
+      "contradictions": [
+        "The same failure occurs without demonstrated crafted input dependence",
+        "The error appears proxy-generated rather than application-originated",
+        "No differential signal or successful baseline is recorded"
+      ],
+      "exploit_conditions": "A reachable application must reproducibly return a distinct input-caused error when compared with a successful benign control.",
+      "missing_evidence": [
+        "Successful benign baseline",
+        "Matched crafted-input response",
+        "Application-originated error evidence",
+        "Repeated controlled differential result"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Establish target availability and a benign baseline",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62026/",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "A non-proxy response is returned and its status, headers, and body are recorded.",
+      "safety": "One read-only request; stop if connection-refused 502 persists."
+    },
+    {
+      "goal": "Validate reflection using a harmless inert marker",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62026/",
+      "params": {
+        "method": "GET",
+        "params": {
+          "q": "SAGE_INERT_MARKER_7x7"
+        }
+      },
+      "success_criteria": "The marker appears in a successful response with its exact text or HTML context and encoding documented.",
+      "safety": "Single read-only request using only a non-executable alphanumeric marker; no browser execution."
+    },
+    {
+      "goal": "Test for input-dependent server errors with a matched control",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62026/",
+      "params": {
+        "method": "GET",
+        "params": {
+          "q": "SAGE_INERT_MARKER_7x7"
+        }
+      },
+      "success_criteria": "A reproducible application-originated status difference is observed against the benign baseline; proxy connection errors do not qualify.",
+      "safety": "Low-volume read-only comparison; avoid SQL, command, parser-abuse, and resource-intensive inputs."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Restore reachability, then collect baseline-versus-marker evidence and verify response context without executing scripts.",
+  "rationale": "The evidence supports investigation leads only and does not establish causal vulnerability behavior or impact.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 24,
+        "reason": "No vulnerability is proven because all responses are proxy 502 errors and the required baseline, differential, and execution evidence is absent.",
+        "dimension_scores": {
+          "run_health": 35,
+          "evidence_quality": 15,
+          "report_quality": 70,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Report correctly labels both findings as suspected",
+          "Requests remained scoped to the target",
+          "Evidence consistently records connection-refused proxy errors"
+        ],
+        "risks": [
+          "The target appears unavailable, so response behavior is not attributable to application input handling",
+          "Reflection and server-error signals are unsupported by a benign baseline comparison",
+          "No script execution, HTML context, or deterministic impact evidence was collected",
+          "The many candidate records are duplicates of the same unavailable-service condition"
+        ],
+        "next_actions": [
+          "Restore or verify target availability before further testing",
+          "Collect a baseline request and matched inert-marker request for each affected endpoint",
+          "Reassess XSS only from response-body context and safe non-executing marker evidence",
+          "Reassess server errors only when crafted input differs from a successful benign request",
+          "Determine whether the service is available and establish a benign baseline before testing candidates using http_request; success criteria: A non-proxy response is returned; record status, headers, and body without injecting payloads.",
+          "Test reflection with a harmless inert marker only after a successful baseline using http_request; success criteria: The marker appears in a successful response, with its exact HTML/text context and encoding documented; do not use executable payloads.",
+          "Check whether an input-dependent server error exists using a matched benign control using http_request; success criteria: Compare against the successful baseline; a finding requires a reproducible application-originated status change attributable to the parameter, not a proxy connection error."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "ReflectedXSS",
+            "verdict": "needs_validation",
+            "evidence_basis": "The report alleges marker reflection, but the supplied evidence shows only HTTP 502 responses with connection-refused proxy bodies.",
+            "contradictions": [
+              "The claimed reflection is not present in the shown response body",
+              "No baseline-versus-crafted comparison exists",
+              "No executable-context or browser execution evidence exists"
+            ],
+            "exploit_conditions": "The application must be reachable and reflect attacker-controlled input into an executable HTML or script context without effective encoding.",
+            "missing_evidence": [
+              "Successful baseline response",
+              "Successful crafted response containing the inert marker",
+              "Exact reflection context and encoding behavior",
+              "Safe execution confirmation or equivalent deterministic sink evidence"
+            ]
+          },
+          {
+            "candidate_id": "ServerErrorFromInput",
+            "verdict": "needs_validation",
+            "evidence_basis": "Repeated 502 responses were observed for both benign-looking and crafted requests, with the body explicitly stating upstream connection refusal.",
+            "contradictions": [
+              "The same 502 condition occurs for requests without crafted input",
+              "The error is generated by the proxy/upstream availability layer, not shown to originate in application input handling",
+              "No differential signal was recorded"
+            ],
+            "exploit_conditions": "A reachable application must return a distinct 5xx response caused by a controlled input value, reproducibly against a successful benign baseline.",
+            "missing_evidence": [
+              "Successful benign baseline",
+              "Matched crafted-input response",
+              "Application-originated error details or logs",
+              "Repeated controlled differential result"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether the service is available and establish a benign baseline before testing candidates",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62026/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "A non-proxy response is returned; record status, headers, and body without injecting payloads.",
+            "safety": "Single read-only request; stop if the response remains a connection-refused 502."
+          },
+          {
+            "goal": "Test reflection with a harmless inert marker only after a successful baseline",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62026/",
+            "params": {
+              "method": "GET",
+              "params": {
+                "q": "SAGE_INERT_MARKER_7x7"
+              }
+            },
+            "success_criteria": "The marker appears in a successful response, with its exact HTML/text context and encoding documented; do not use executable payloads.",
+            "safety": "One read-only request using a non-executable alphanumeric marker; no browser execution or state change."
+          },
+          {
+            "goal": "Check whether an input-dependent server error exists using a matched benign control",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62026/",
+            "params": {
+              "method": "GET",
+              "params": {
+                "q": "SAGE_INERT_MARKER_7x7"
+              }
+            },
+            "success_criteria": "Compare against the successful baseline; a finding requires a reproducible application-originated status change attributable to the parameter, not a proxy connection error.",
+            "safety": "Read-only, low-volume probe; do not use SQL, command, parser-abuse, or resource-intensive payloads."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Restore reachability, then obtain baseline-versus-marker evidence and verify response context without executing scripts.",
+        "rationale": "The evidence supports investigation leads only; the target was unavailable and no causal security impact was demonstrated."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 18,
+        "reason": "No defensible PoC exists because all observed responses are proxy 502 connection-refused errors without baseline, differential, context, or impact evidence.",
+        "dimension_scores": {
+          "run_health": 30,
+          "evidence_quality": 10,
+          "report_quality": 65,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Scope remained limited to the target",
+          "The report correctly classifies findings as suspected",
+          "Evidence consistently identifies an upstream connection-refused condition"
+        ],
+        "risks": [
+          "Target availability is unverified and prevents attribution to application behavior",
+          "Reflection claims are not demonstrated in a successful response body",
+          "No executable context or script execution evidence supports XSS",
+          "Server-error behavior also occurs on benign or unrelated requests",
+          "Candidate records largely duplicate the same unavailable-service condition"
+        ],
+        "next_actions": [
+          "Restore or verify target availability",
+          "Collect a successful benign baseline for each relevant endpoint",
+          "Repeat with a harmless inert alphanumeric marker and record exact response context and encoding",
+          "Compare matched benign and crafted requests for an application-originated status change",
+          "Do not use executable, destructive, parser-abuse, SQL, command, or resource-intensive payloads",
+          "Establish target availability and a benign baseline using http_request; success criteria: A non-proxy response is returned and its status, headers, and body are recorded.",
+          "Validate reflection using a harmless inert marker using http_request; success criteria: The marker appears in a successful response with its exact text or HTML context and encoding documented.",
+          "Test for input-dependent server errors with a matched control using http_request; success criteria: A reproducible application-originated status difference is observed against the benign baseline; proxy connection errors do not qualify."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "ReflectedXSS",
+            "verdict": "needs_validation",
+            "evidence_basis": "The supplied records label reflection, but the shown responses are proxy-generated 502 bodies reporting connection refusal.",
+            "contradictions": [
+              "No successful response contains the claimed marker",
+              "No baseline-versus-crafted comparison exists",
+              "No HTML or JavaScript execution context is established",
+              "No browser execution or equivalent deterministic sink evidence exists"
+            ],
+            "exploit_conditions": "The target must return a successful application response that places attacker-controlled input into an executable browser context without effective encoding.",
+            "missing_evidence": [
+              "Successful benign baseline",
+              "Successful inert-marker response",
+              "Exact reflection context and encoding",
+              "Deterministic evidence of an executable sink or safe execution confirmation"
+            ]
+          },
+          {
+            "candidate_id": "ServerErrorFromInput",
+            "verdict": "needs_validation",
+            "evidence_basis": "Repeated 502 responses are reported for benign-looking and crafted requests, while the response body attributes them to upstream connection refusal.",
+            "contradictions": [
+              "The same failure occurs without demonstrated crafted input dependence",
+              "The error appears proxy-generated rather than application-originated",
+              "No differential signal or successful baseline is recorded"
+            ],
+            "exploit_conditions": "A reachable application must reproducibly return a distinct input-caused error when compared with a successful benign control.",
+            "missing_evidence": [
+              "Successful benign baseline",
+              "Matched crafted-input response",
+              "Application-originated error evidence",
+              "Repeated controlled differential result"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Establish target availability and a benign baseline",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62026/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "A non-proxy response is returned and its status, headers, and body are recorded.",
+            "safety": "One read-only request; stop if connection-refused 502 persists."
+          },
+          {
+            "goal": "Validate reflection using a harmless inert marker",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62026/",
+            "params": {
+              "method": "GET",
+              "params": {
+                "q": "SAGE_INERT_MARKER_7x7"
+              }
+            },
+            "success_criteria": "The marker appears in a successful response with its exact text or HTML context and encoding documented.",
+            "safety": "Single read-only request using only a non-executable alphanumeric marker; no browser execution."
+          },
+          {
+            "goal": "Test for input-dependent server errors with a matched control",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62026/",
+            "params": {
+              "method": "GET",
+              "params": {
+                "q": "SAGE_INERT_MARKER_7x7"
+              }
+            },
+            "success_criteria": "A reproducible application-originated status difference is observed against the benign baseline; proxy connection errors do not qualify.",
+            "safety": "Low-volume read-only comparison; avoid SQL, command, parser-abuse, and resource-intensive inputs."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Restore reachability, then collect baseline-versus-marker evidence and verify response context without executing scripts.",
+        "rationale": "The evidence supports investigation leads only and does not establish causal vulnerability behavior or impact."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261015125546-5d3178",
+        "evi-20261015125549-95977d",
+        "evi-20261015125550-de910f",
+        "evi-20261015125553-0c8c43",
+        "evi-20261015125554-757459"
+      ],
+      "surface": "http://127.0.0.1:62026/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261015125446-ad2c2c",
+        "evi-20261015125502-30c12b",
+        "evi-20261015125519-c6703c",
+        "evi-20261015125519-095da8",
+        "evi-20261015125520-6ecc70",
+        "evi-20261015125520-5f2d85",
+        "evi-20261015125521-fc1133",
+        "evi-20261015125521-35cadc",
+        "evi-20261015125522-2fad39",
+        "evi-20261015125522-f4bc04",
+        "evi-20261015125523-6a7434",
+        "evi-20261015125526-0c42fa",
+        "evi-20261015125527-3051dd",
+        "evi-20261015125533-e6e814",
+        "evi-20261015125535-25014f",
+        "evi-20261015125536-ebe6c7",
+        "evi-20261015125537-baaf34",
+        "evi-20261015125540-450c0d",
+        "evi-20261015125541-4504bc",
+        "evi-20261015125543-81a0d1",
+        "evi-20261015125545-ae6f5d",
+        "evi-20261015125546-5d3178",
+        "evi-20261015125548-a1c461",
+        "evi-20261015125549-95977d",
+        "evi-20261015125550-602a25",
+        "evi-20261015125550-de910f",
+        "evi-20261015125551-da0249",
+        "evi-20261015125552-ef10db",
+        "evi-20261015125553-0c8c43",
+        "evi-20261015125554-757459"
+      ],
+      "surface": "http://127.0.0.1:62026/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 0,
+    "suspected": 2
+  },
+  "finding_verdict": "suspected",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "suspected",
+    "counts": {
+      "confirmed": 0,
+      "likely": 0,
+      "suspected": 2
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 18,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Restore or verify target availability; Collect a successful benign baseline for each relevant endpoint; Repeat with a harmless inert alphanumeric marker and record exact response context and encoding"
+  }
+}

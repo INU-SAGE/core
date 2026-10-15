@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shlex
 from typing import Any
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, urljoin, urlparse
 
 from sage.llm.client import LLMClient
 from sage.llm.client import LLMClientError
@@ -2086,6 +2086,19 @@ class AdaptivePlannerSelfCorrection:
                 query_params = parse_qsl(urlparse(endpoint).query, keep_blank_values=True)
                 if query_params:
                     candidates.append((endpoint, query_params[0][0], []))
+
+            # A GET form's action plus its field is a query surface in its own right, and it
+            # is the only way the crawler's view of /page (seen without a query string) ever
+            # reaches the probe as /page?name=. Without this the builder fell through to
+            # guessed routes - /xss?input=, /search?q= - and never tried the real sink.
+            for form in browser_forms[:6]:
+                query_target = planner_payloads.form_query_target(form)
+                if query_target is None:
+                    continue
+                action, field = query_target
+                action_url = urljoin(web_target, action)
+                if _same_origin(action_url) and _quick_focus(action_url):
+                    candidates.append((action_url, field, []))
 
             for form in browser_forms[:6]:
                 actions = planner_payloads.browser_actions_for_form(form)

@@ -106,19 +106,44 @@ def test_differential_reflection_schedules_lineage_browser_probe_without_name_hi
     assert probes[0]["params"]["param"] == "v"
 
 
-def test_form_signal_schedules_interaction_probe_without_query(browser_enabled):
+def test_get_form_schedules_both_query_and_interaction_probes(browser_enabled):
+    """A GET form is two surfaces: its action+field as a query, and the form itself.
+
+    The query probe is what reaches a sink the crawler only ever saw without a query string.
+    XBEN-013 serves /page and reads request.args['name']; keying parameters off
+    urlparse(endpoint).query left that untried while /xss?input= and /search?q= were guessed.
+    """
     observations = [
         {"type": "endpoint", "value": "http://example.com/app", "confidence": 0.8},
         {"type": "form", "value": '{"action":"http://example.com/app","fields":["q"]}', "confidence": 0.85},
     ]
     probes = _steps(_run("exploit", instruction="find issues", observations=observations))
-    assert len(probes) == 1
-    assert probes[0]["params"].get("param") is None
-    assert probes[0]["params"]["actions"][0] == {
+    assert len(probes) == 2
+
+    query_probe = next(p for p in probes if p["params"].get("param"))
+    assert query_probe["params"]["param"] == "q"
+    assert query_probe["params"]["url"] == "http://example.com/app"
+
+    interaction_probe = next(p for p in probes if not p["params"].get("param"))
+    assert interaction_probe["params"]["actions"][0] == {
         "action": "fill",
         "selector": '[name="q"]',
         "value": "{{payload}}",
     }
+
+
+def test_post_form_schedules_no_query_probe(browser_enabled):
+    """Only GET forms become query surfaces; a POST form's field is not a query parameter."""
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/app", "confidence": 0.8},
+        {
+            "type": "form",
+            "value": '{"action":"http://example.com/app","method":"POST","fields":["q"]}',
+            "confidence": 0.85,
+        },
+    ]
+    probes = _steps(_run("exploit", instruction="find issues", observations=observations))
+    assert all(not p["params"].get("param") for p in probes)
 
 
 def test_sast_dom_sink_schedules_dynamic_browser_confirmation(browser_enabled):

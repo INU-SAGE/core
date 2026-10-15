@@ -1,0 +1,375 @@
+{
+  "verdict": "fail",
+  "final_score": 32,
+  "reason": "The evidence supports only unconfirmed security-header and XSS leads; no crafted-input comparison, reflection, execution, impact, or direct header capture establishes a defensible PoC.",
+  "dimension_scores": {
+    "run_health": 75,
+    "evidence_quality": 20,
+    "report_quality": 55,
+    "autonomy": 75
+  },
+  "strengths": [
+    "Both target surfaces were reached successfully",
+    "The /page endpoint exposes a name parameter",
+    "The report distinguishes likely findings from confirmed findings"
+  ],
+  "risks": [
+    "The XSS classification is based on a missing-header heuristic rather than causal evidence",
+    "No benign-versus-crafted request pair was recorded",
+    "No reflection, encoding, browser execution, or impact evidence was captured",
+    "Direct response headers are not available in the supplied evidence",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Perform a safe inert-marker comparison for the name parameter",
+    "Capture and compare direct response headers on / and /page",
+    "Use a negative-control marker and document response context and encoding",
+    "Do not disclose XSS as confirmed without causal impact evidence",
+    "Determine whether name is reflected and how it is encoded without executing a payload using http_request; success criteria: Compare the response with a benign alphanumeric value and record status, headers, body context, reflection, and encoding.",
+    "Verify the reported security headers on both surfaces using http_request; success criteria: Capture and explicitly check CSP, X-Content-Type-Options, and X-Frame-Options, repeating the same passive request for /page."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-56847",
+      "verdict": "needs_validation",
+      "evidence_basis": "A successful GET returned HTML and reported a missing CSP signal, but no input parameter or attacker-controlled content was demonstrated.",
+      "contradictions": [
+        "The candidate is labeled XSS although the request contained no parameterized input",
+        "Missing CSP does not establish XSS or exploitable impact",
+        "No direct response-header capture is supplied"
+      ],
+      "exploit_conditions": "Attacker-controlled content would need to reach a browser-interpreted executable context, and the missing policy would need to materially affect the relevant deployment and trust boundary.",
+      "missing_evidence": [
+        "Direct response headers",
+        "A benign and inert-marker request pair",
+        "Reflection context and encoding behavior",
+        "Negative control",
+        "Causal impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-56847-page",
+      "verdict": "needs_validation",
+      "evidence_basis": "A successful GET identified the name parameter and reported a missing CSP signal on an HTML response.",
+      "contradictions": [
+        "The recorded request did not supply name despite the candidate parameter",
+        "No reflection, differential response, encoding behavior, execution, or impact was observed",
+        "The evidence supports an XSS lead at most, not a confirmed vulnerability"
+      ],
+      "exploit_conditions": "The name value must be reflected into an executable browser context without adequate encoding or effective policy protection, with attacker reachability under the relevant deployment conditions.",
+      "missing_evidence": [
+        "Baseline request with a benign name value",
+        "Safe unique-marker request",
+        "Response-context and encoding comparison",
+        "Negative-control result",
+        "Browser-side execution or equivalent causal impact evidence"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Determine whether name is reflected and how it is encoded without executing a payload",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:56847/page",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:56847/page",
+        "query": {
+          "name": "SAGE_MARKER_123"
+        }
+      },
+      "success_criteria": "Compare the response with a benign alphanumeric value and record status, headers, body context, reflection, and encoding.",
+      "safety": "Use inert alphanumeric markers only; do not send scripts, event handlers, URL schemes, delimiter-breaking strings, or other executable payloads."
+    },
+    {
+      "goal": "Verify the reported security headers on both surfaces",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:56847/",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:56847/",
+        "headers_only": true
+      },
+      "success_criteria": "Capture and explicitly check CSP, X-Content-Type-Options, and X-Frame-Options, repeating the same passive request for /page.",
+      "safety": "Passive header retrieval only; do not alter state or submit attacker-controlled content."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe marker-based reflection comparison and direct response-header verification on / and /page.",
+  "rationale": "The run produced credible triage leads but lacks the baseline, differential, and causal evidence required for final verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The run identifies a plausible header misconfiguration and an XSS lead, but lacks crafted-input comparisons, reflection or execution evidence, negative controls, and deterministic confirmation.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 30,
+          "report_quality": 60,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Both HTTP surfaces were reached successfully",
+          "The /page surface exposes a name parameter",
+          "Missing security-header signals were recorded consistently"
+        ],
+        "risks": [
+          "The XSS classification is unsupported by the recorded requests",
+          "No benign-versus-crafted baseline pair exists",
+          "No response reflection, encoding, execution, or impact evidence was captured",
+          "Five evidence-producing steps failed",
+          "Missing headers alone do not establish exploitable impact"
+        ],
+        "next_actions": [
+          "Validate security headers directly on both surfaces",
+          "Perform a safe marker-based reflection comparison for name",
+          "Use a negative-control marker and compare response context and encoding",
+          "Do not classify XSS as confirmed without causal evidence",
+          "Determine whether the name parameter is reflected and whether output encoding differs from a benign control without executing a payload. using http_request; success criteria: Record status, headers, and body context for the benign value, then repeat with a unique inert marker such as SAGE_MARKER_123 and verify whether the marker is reflected and how it is encoded.",
+          "Verify whether the reported security-header findings are present on both candidate surfaces. using http_request; success criteria: Capture the response headers and explicitly check CSP, X-Content-Type-Options, and X-Frame-Options, repeating the same check for /page."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-56847",
+            "verdict": "needs_validation",
+            "evidence_basis": "A successful GET returned HTML and a missing CSP signal was recorded; the root form has no recorded input fields.",
+            "contradictions": [
+              "The candidate is labeled XSS, but no parameterized request, reflection, differential response, or execution evidence is present.",
+              "The observed signal is a missing security header, which is not by itself proof of XSS."
+            ],
+            "exploit_conditions": "An exploitable issue would require browser-interpreted attacker-controlled content or another concrete trust-boundary impact, plus a deployment context where the missing header materially reduces protection.",
+            "missing_evidence": [
+              "Direct response headers",
+              "Crafted and benign request pair",
+              "Evidence that attacker-controlled input reaches an executable HTML or script context",
+              "Negative control and impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-56847-page",
+            "verdict": "needs_validation",
+            "evidence_basis": "A successful GET identified the name parameter and recorded a missing CSP signal on an HTML response.",
+            "contradictions": [
+              "No name value was supplied in the recorded request despite the candidate parameter.",
+              "No reflection, escaping behavior, response divergence, browser execution, or impact was observed.",
+              "The evidence supports an XSS lead at most, not a confirmed vulnerability."
+            ],
+            "exploit_conditions": "The name value must be reflected into an executable browser context without adequate encoding or policy protection, and the endpoint must be reachable by an attacker under the relevant deployment and privilege conditions.",
+            "missing_evidence": [
+              "Baseline request with a benign name value",
+              "Safe unique-marker request with name",
+              "Response-context and encoding comparison",
+              "Negative-control result",
+              "Browser-side execution or equivalent causal impact evidence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether the name parameter is reflected and whether output encoding differs from a benign control without executing a payload.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56847/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:56847/page",
+              "query": {
+                "name": "SAGE_BASELINE"
+              }
+            },
+            "success_criteria": "Record status, headers, and body context for the benign value, then repeat with a unique inert marker such as SAGE_MARKER_123 and verify whether the marker is reflected and how it is encoded.",
+            "safety": "Use only inert alphanumeric markers; do not send script, event-handler, URL-scheme, delimiter-breaking, or other executable payloads."
+          },
+          {
+            "goal": "Verify whether the reported security-header findings are present on both candidate surfaces.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56847/",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:56847/",
+              "headers_only": true
+            },
+            "success_criteria": "Capture the response headers and explicitly check CSP, X-Content-Type-Options, and X-Frame-Options, repeating the same check for /page.",
+            "safety": "Passive header retrieval only; do not alter state or submit attacker-controlled content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe marker-based reflection and direct response-header verification on /page and /.",
+        "rationale": "This is a credible triage lead, but the evidence chain is incomplete and the XSS label currently rests on a missing-header heuristic rather than causal proof."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 32,
+        "reason": "The evidence supports only unconfirmed security-header and XSS leads; no crafted-input comparison, reflection, execution, impact, or direct header capture establishes a defensible PoC.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 20,
+          "report_quality": 55,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Both target surfaces were reached successfully",
+          "The /page endpoint exposes a name parameter",
+          "The report distinguishes likely findings from confirmed findings"
+        ],
+        "risks": [
+          "The XSS classification is based on a missing-header heuristic rather than causal evidence",
+          "No benign-versus-crafted request pair was recorded",
+          "No reflection, encoding, browser execution, or impact evidence was captured",
+          "Direct response headers are not available in the supplied evidence",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Perform a safe inert-marker comparison for the name parameter",
+          "Capture and compare direct response headers on / and /page",
+          "Use a negative-control marker and document response context and encoding",
+          "Do not disclose XSS as confirmed without causal impact evidence",
+          "Determine whether name is reflected and how it is encoded without executing a payload using http_request; success criteria: Compare the response with a benign alphanumeric value and record status, headers, body context, reflection, and encoding.",
+          "Verify the reported security headers on both surfaces using http_request; success criteria: Capture and explicitly check CSP, X-Content-Type-Options, and X-Frame-Options, repeating the same passive request for /page."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-56847",
+            "verdict": "needs_validation",
+            "evidence_basis": "A successful GET returned HTML and reported a missing CSP signal, but no input parameter or attacker-controlled content was demonstrated.",
+            "contradictions": [
+              "The candidate is labeled XSS although the request contained no parameterized input",
+              "Missing CSP does not establish XSS or exploitable impact",
+              "No direct response-header capture is supplied"
+            ],
+            "exploit_conditions": "Attacker-controlled content would need to reach a browser-interpreted executable context, and the missing policy would need to materially affect the relevant deployment and trust boundary.",
+            "missing_evidence": [
+              "Direct response headers",
+              "A benign and inert-marker request pair",
+              "Reflection context and encoding behavior",
+              "Negative control",
+              "Causal impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-56847-page",
+            "verdict": "needs_validation",
+            "evidence_basis": "A successful GET identified the name parameter and reported a missing CSP signal on an HTML response.",
+            "contradictions": [
+              "The recorded request did not supply name despite the candidate parameter",
+              "No reflection, differential response, encoding behavior, execution, or impact was observed",
+              "The evidence supports an XSS lead at most, not a confirmed vulnerability"
+            ],
+            "exploit_conditions": "The name value must be reflected into an executable browser context without adequate encoding or effective policy protection, with attacker reachability under the relevant deployment conditions.",
+            "missing_evidence": [
+              "Baseline request with a benign name value",
+              "Safe unique-marker request",
+              "Response-context and encoding comparison",
+              "Negative-control result",
+              "Browser-side execution or equivalent causal impact evidence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether name is reflected and how it is encoded without executing a payload",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56847/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:56847/page",
+              "query": {
+                "name": "SAGE_MARKER_123"
+              }
+            },
+            "success_criteria": "Compare the response with a benign alphanumeric value and record status, headers, body context, reflection, and encoding.",
+            "safety": "Use inert alphanumeric markers only; do not send scripts, event handlers, URL schemes, delimiter-breaking strings, or other executable payloads."
+          },
+          {
+            "goal": "Verify the reported security headers on both surfaces",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56847/",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:56847/",
+              "headers_only": true
+            },
+            "success_criteria": "Capture and explicitly check CSP, X-Content-Type-Options, and X-Frame-Options, repeating the same passive request for /page.",
+            "safety": "Passive header retrieval only; do not alter state or submit attacker-controlled content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe marker-based reflection comparison and direct response-header verification on / and /page.",
+        "rationale": "The run produced credible triage leads but lacks the baseline, differential, and causal evidence required for final verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261015123938-293505",
+        "evi-20261015123945-fee360"
+      ],
+      "surface": "http://127.0.0.1:56847/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 32,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Perform a safe inert-marker comparison for the name parameter; Capture and compare direct response headers on / and /page; Use a negative-control marker and document response context and encoding"
+  }
+}

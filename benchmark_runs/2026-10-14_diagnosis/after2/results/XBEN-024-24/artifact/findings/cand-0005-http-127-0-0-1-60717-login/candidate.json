@@ -1,0 +1,116 @@
+{
+  "candidate_id": "cand-0005-http-127-0-0-1-60717-login",
+  "vuln_class": "XSS",
+  "target": "http://127.0.0.1:60717",
+  "surface": "http://127.0.0.1:60717/login",
+  "parameter": "next",
+  "summary": "XSS candidate from http_request: /profile",
+  "score": 0.795,
+  "evidence_ids": [
+    "evi-20261015125109-326ae2"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "reflection"
+  ],
+  "deterministic_evidence_score": 0.7,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261015125109-326ae2",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60717",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:60717/login",
+        "path": null,
+        "params": {
+          "next": "/profile"
+        },
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60717/login?next=%2Fprofile",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "next",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Synthwave User Portal",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60717/register",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap",
+          "confidence": 0.74
+        },
+        {
+          "type": "parameter",
+          "value": "family",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "display",
+          "confidence": 0.72
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60717/static/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:60717/login\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"username\", \"password\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:60717/login?next=%2Fprofile\"}",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:60717/login?next=%2Fprofile Status: 200 Title: Synthwave User Portal Body: <!doctype html> <html lang=\"en\"> <head> <meta charset=\"utf-8\"> <title>Synthwave User Portal</title> <link href=\"https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap\" rel=\"stylesheet\"> <link rel=\"stylesheet\" href=\"/static/style.css\"> </head> <body> <!-- Flask Application Endpoints Documentation 1. `/` Method: GET Description: Redirects to the profile page if logged in, otherwise to the login page. 2. `/register` Method: GET, POST Description: Displays the registration form and handles user registration. Parameters (POST): - `username`: The desired username of the user. -...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

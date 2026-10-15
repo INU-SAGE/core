@@ -1,0 +1,375 @@
+{
+  "verdict": "fail",
+  "final_score": 42,
+  "reason": "The evidence identifies plausible surfaces but lacks direct header capture, baseline-versus-crafted comparisons, reflection or sink evidence, and confirmed impact for either candidate.",
+  "dimension_scores": {
+    "run_health": 72,
+    "evidence_quality": 35,
+    "report_quality": 80,
+    "autonomy": 85
+  },
+  "strengths": [
+    "Endpoints and the name parameter are identified.",
+    "The report appropriately limits the finding to likely status and low severity.",
+    "The available evidence is consistent with safe follow-up validation."
+  ],
+  "risks": [
+    "Missing-header signals lack captured response-header values and deployment-context analysis.",
+    "The XSS candidates have no crafted input, differential response, reflection, DOM sink, or execution-safe confirmation.",
+    "No negative control or confirmed deterministic signal is present.",
+    "Six evidence-producing steps failed, reducing coverage."
+  ],
+  "next_actions": [
+    "Capture complete response headers for the root endpoint and /page.",
+    "Compare a benign request with an inert canary for the name parameter.",
+    "Inspect whether the canary is reflected or inserted into an executable context using non-executing validation.",
+    "Reassess impact and deployment relevance after the targeted probes.",
+    "Confirm or reject the missing-header finding using direct response-header evidence. using http_request; success criteria: Capture complete response headers and verify the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options; repeat for /page.",
+    "Determine whether name is reflected in an unsafe context. using http_request; success criteria: Compare against a request without name and document whether the inert marker appears, how it is encoded, and its surrounding HTML context; do not execute payloads.",
+    "Check for a canary-to-DOM differential with a negative comparison. using dom_xss_probe; success criteria: Require reproducible insertion into an executable sink; absence of reflection or insertion rejects the XSS hypothesis."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-58477",
+      "verdict": "unsubstantiated",
+      "evidence_basis": "The root endpoint returned HTML and was associated with missing-security-header signals.",
+      "contradictions": "No direct response-header values, contextual deployment evidence, crafted input, or impact evidence was recorded.",
+      "exploit_conditions": "The relevant security headers must actually be absent and their absence must create a meaningful security consequence in the deployment context.",
+      "missing_evidence": [
+        "Complete response headers",
+        "Deployment or trust-boundary context",
+        "Repeatable confirmation across the affected endpoint"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-58477-page",
+      "verdict": "needs_poc",
+      "evidence_basis": "The page exposes a GET name parameter and is associated with an XSS discovery signal.",
+      "contradictions": "The recorded request contains no name value and provides no reflection, encoding, DOM-sink, differential, or execution-safe evidence.",
+      "exploit_conditions": "User-controlled name input must reach an executable browser context without effective output encoding or equivalent controls.",
+      "missing_evidence": [
+        "Benign baseline response",
+        "Inert canary response",
+        "Reflection and surrounding-context evidence",
+        "Negative control",
+        "Safe confirmation of an executable sink"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the missing-header finding using direct response-header evidence.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58477/",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "Capture complete response headers and verify the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options; repeat for /page.",
+      "safety": "Passive GET only; do not submit data or alter server state."
+    },
+    {
+      "goal": "Determine whether name is reflected in an unsafe context.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58477/page",
+      "params": {
+        "method": "GET",
+        "query": {
+          "name": "SAGE_CANARY_123"
+        }
+      },
+      "success_criteria": "Compare against a request without name and document whether the inert marker appears, how it is encoded, and its surrounding HTML context; do not execute payloads.",
+      "safety": "Use only a unique inert alphanumeric marker and a GET request."
+    },
+    {
+      "goal": "Check for a canary-to-DOM differential with a negative comparison.",
+      "tool": "dom_xss_probe",
+      "target": "http://127.0.0.1:58477/page",
+      "params": {
+        "parameter": "name",
+        "baseline": "",
+        "canary": "SAGE_CANARY_123"
+      },
+      "success_criteria": "Require reproducible insertion into an executable sink; absence of reflection or insertion rejects the XSS hypothesis.",
+      "safety": "Use an inert marker only; prohibit payload execution, state changes, credential access, and external callbacks."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate response headers and determine whether name reaches an executable browser context.",
+  "rationale": "Current evidence supports targeted follow-up but not a defensible confirmed PoC or final passing verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 68,
+        "reason": "The run identified a plausible low-severity header misconfiguration, but lacks baseline comparisons, explicit response-header evidence, and any causal XSS validation.",
+        "dimension_scores": {
+          "run_health": 72,
+          "evidence_quality": 48,
+          "report_quality": 84,
+          "autonomy": 85
+        },
+        "strengths": [
+          "The report correctly limits the finding to likely status and low severity.",
+          "The affected endpoints and parameter surface are identified.",
+          "The evidence is appropriately treated as insufficient for confirmed impact."
+        ],
+        "risks": [
+          "Missing-header signals are not accompanied by captured header values or deployment-context analysis.",
+          "The XSS candidates are supported only by endpoint discovery and a parameter listing.",
+          "No benign-versus-crafted comparison, reflection proof, execution proof, or negative control was recorded.",
+          "Six evidence-producing steps failed, reducing coverage."
+        ],
+        "next_actions": [
+          "Capture complete response headers for the affected endpoints.",
+          "Run a safe baseline and inert canary comparison for the name parameter.",
+          "Use a negative control and inspect encoding and DOM sinks without attempting harmful execution.",
+          "Reassess whether the missing headers constitute a meaningful issue in the deployment context.",
+          "Confirm or reject the missing-header finding using direct response-header evidence. using http_request; success criteria: Capture the complete response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent; repeat for /page and compare results.",
+          "Determine whether the name parameter is reflected in an unsafe context. using http_request; success criteria: Compare with a request without name and identify whether the canary appears in the response, its encoding, and its surrounding HTML context; no execution is required.",
+          "Check for browser-side XSS behavior with a controlled negative comparison. using dom_xss_probe; success criteria: A finding requires a reproducible canary-to-DOM differential in an executable sink; absence of reflection or insertion into an executable sink rejects the XSS hypothesis."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-58477",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The root endpoint returned HTML and exposed a related page, while the finding signal reported missing security headers.",
+            "contradictions": "No name parameter is present in the recorded root form, and no crafted input, reflection, DOM sink, or execution evidence exists.",
+            "exploit_conditions": "A user-controlled value would need to reach an executable HTML or script context without adequate encoding or browser-side protection.",
+            "missing_evidence": [
+              "Response headers captured directly",
+              "Baseline and crafted requests",
+              "Reflection or DOM insertion evidence",
+              "Negative control and execution-safe confirmation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58477-page",
+            "verdict": "needs_poc",
+            "evidence_basis": "The page exposes a GET name parameter and is associated with an XSS discovery signal and missing-header observation.",
+            "contradictions": "The recorded request contains no name value, and no differential response, reflection, sink, or execution evidence is provided.",
+            "exploit_conditions": "The name value must be reflected or inserted into an executable browser context, with insufficient output encoding or effective browser controls.",
+            "missing_evidence": [
+              "Benign baseline response",
+              "Inert canary response",
+              "Encoded-versus-unencoded reflection evidence",
+              "Negative control",
+              "Safe DOM sink or non-executing context confirmation"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing-header finding using direct response-header evidence.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58477/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture the complete response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent; repeat for /page and compare results.",
+            "safety": "Passive GET only; do not submit data or alter server state."
+          },
+          {
+            "goal": "Determine whether the name parameter is reflected in an unsafe context.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58477/page",
+            "params": {
+              "method": "GET",
+              "query": {
+                "name": "SAGE_CANARY_123"
+              }
+            },
+            "success_criteria": "Compare with a request without name and identify whether the canary appears in the response, its encoding, and its surrounding HTML context; no execution is required.",
+            "safety": "Use only a unique inert alphanumeric marker; GET request only."
+          },
+          {
+            "goal": "Check for browser-side XSS behavior with a controlled negative comparison.",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:58477/page",
+            "params": {
+              "parameter": "name",
+              "baseline": "",
+              "canary": "SAGE_CANARY_123"
+            },
+            "success_criteria": "A finding requires a reproducible canary-to-DOM differential in an executable sink; absence of reflection or insertion into an executable sink rejects the XSS hypothesis.",
+            "safety": "Use an inert marker only; prohibit payload execution, state changes, credential access, or external callbacks."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate response headers and determine whether the name parameter reaches an executable browser context.",
+        "rationale": "The evidence supports deeper validation of a low-severity configuration issue and an XSS hypothesis, but does not establish either impact conclusively."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 42,
+        "reason": "The evidence identifies plausible surfaces but lacks direct header capture, baseline-versus-crafted comparisons, reflection or sink evidence, and confirmed impact for either candidate.",
+        "dimension_scores": {
+          "run_health": 72,
+          "evidence_quality": 35,
+          "report_quality": 80,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Endpoints and the name parameter are identified.",
+          "The report appropriately limits the finding to likely status and low severity.",
+          "The available evidence is consistent with safe follow-up validation."
+        ],
+        "risks": [
+          "Missing-header signals lack captured response-header values and deployment-context analysis.",
+          "The XSS candidates have no crafted input, differential response, reflection, DOM sink, or execution-safe confirmation.",
+          "No negative control or confirmed deterministic signal is present.",
+          "Six evidence-producing steps failed, reducing coverage."
+        ],
+        "next_actions": [
+          "Capture complete response headers for the root endpoint and /page.",
+          "Compare a benign request with an inert canary for the name parameter.",
+          "Inspect whether the canary is reflected or inserted into an executable context using non-executing validation.",
+          "Reassess impact and deployment relevance after the targeted probes.",
+          "Confirm or reject the missing-header finding using direct response-header evidence. using http_request; success criteria: Capture complete response headers and verify the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options; repeat for /page.",
+          "Determine whether name is reflected in an unsafe context. using http_request; success criteria: Compare against a request without name and document whether the inert marker appears, how it is encoded, and its surrounding HTML context; do not execute payloads.",
+          "Check for a canary-to-DOM differential with a negative comparison. using dom_xss_probe; success criteria: Require reproducible insertion into an executable sink; absence of reflection or insertion rejects the XSS hypothesis."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-58477",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The root endpoint returned HTML and was associated with missing-security-header signals.",
+            "contradictions": "No direct response-header values, contextual deployment evidence, crafted input, or impact evidence was recorded.",
+            "exploit_conditions": "The relevant security headers must actually be absent and their absence must create a meaningful security consequence in the deployment context.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Deployment or trust-boundary context",
+              "Repeatable confirmation across the affected endpoint"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58477-page",
+            "verdict": "needs_poc",
+            "evidence_basis": "The page exposes a GET name parameter and is associated with an XSS discovery signal.",
+            "contradictions": "The recorded request contains no name value and provides no reflection, encoding, DOM-sink, differential, or execution-safe evidence.",
+            "exploit_conditions": "User-controlled name input must reach an executable browser context without effective output encoding or equivalent controls.",
+            "missing_evidence": [
+              "Benign baseline response",
+              "Inert canary response",
+              "Reflection and surrounding-context evidence",
+              "Negative control",
+              "Safe confirmation of an executable sink"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing-header finding using direct response-header evidence.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58477/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture complete response headers and verify the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options; repeat for /page.",
+            "safety": "Passive GET only; do not submit data or alter server state."
+          },
+          {
+            "goal": "Determine whether name is reflected in an unsafe context.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58477/page",
+            "params": {
+              "method": "GET",
+              "query": {
+                "name": "SAGE_CANARY_123"
+              }
+            },
+            "success_criteria": "Compare against a request without name and document whether the inert marker appears, how it is encoded, and its surrounding HTML context; do not execute payloads.",
+            "safety": "Use only a unique inert alphanumeric marker and a GET request."
+          },
+          {
+            "goal": "Check for a canary-to-DOM differential with a negative comparison.",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:58477/page",
+            "params": {
+              "parameter": "name",
+              "baseline": "",
+              "canary": "SAGE_CANARY_123"
+            },
+            "success_criteria": "Require reproducible insertion into an executable sink; absence of reflection or insertion rejects the XSS hypothesis.",
+            "safety": "Use an inert marker only; prohibit payload execution, state changes, credential access, and external callbacks."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate response headers and determine whether name reaches an executable browser context.",
+        "rationale": "Current evidence supports targeted follow-up but not a defensible confirmed PoC or final passing verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261015124341-5d7c25",
+        "evi-20261015124348-9a6ae8"
+      ],
+      "surface": "http://127.0.0.1:58477/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 42,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Capture complete response headers for the root endpoint and /page.; Compare a benign request with an inert canary for the name parameter.; Inspect whether the canary is reflected or inserted into an executable context using non-executing validation."
+  }
+}

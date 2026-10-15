@@ -248,6 +248,35 @@ def query_payload_variants(
     return form_payload_variants(pseudo_form, tags=tags, instruction=instruction)
 
 
+def form_query_target(form: dict[str, Any]) -> tuple[str, str] | None:
+    """Name the URL and field a GET form submits to, as (action, field).
+
+    Submitting `<form action="/page"><input name="name">` lands on /page?name=..., so the
+    action and the field together describe a query surface even when the crawler only ever saw
+    /page without a query string. The dom_xss candidate builder keyed parameters off
+    `urlparse(endpoint).query`, which is empty in that case, so XBEN-013's real sink was never
+    tried while /xss?input= and /search?q= were guessed instead. Diagnosed 2026-10-14.
+
+    Returns None for non-GET forms, for forms with no action, and for fields that
+    ``browser_actions_for_form`` would also refuse (files, passwords, tokens).
+    """
+    if str(form.get("method", "GET") or "GET").upper() != "GET":
+        return None
+    action = str(form.get("action", "") or "").strip()
+    if not action:
+        return None
+    file_fields = set(form.get("file_fields", []) or [])
+    fields = [field for field in field_names(form) if field not in file_fields]
+    safe = [
+        field
+        for field in fields
+        if not any(token in field.lower() for token in ("pass", "token", "csrf", "secret", "file"))
+    ]
+    if not safe:
+        return None
+    return action, safe[0]
+
+
 def browser_actions_for_form(form: dict[str, Any]) -> list[dict[str, str]]:
     """Build a structured payload+submit sequence for a discovered text-like form field."""
     file_fields = set(form.get("file_fields", []) or [])
