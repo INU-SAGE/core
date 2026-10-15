@@ -1344,8 +1344,18 @@ class AdaptivePlannerSelfCorrection:
                 _push(next_steps, "dalfox", web_target)
             if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
                 _push(next_steps, "sqlmap", web_target)
-            if "api_finding" in obs_types:
-                graphql_targets = [endpoint for endpoint in endpoints if "graphql" in endpoint.lower()]
+            # Introspection used to be gated on an `api_finding` observation, but a GraphQL
+            # endpoint is just as often found by the JS call extractor, and XBEN-038 is that
+            # case: js_call recorded POST /graphql/ with the app's own inline query, no
+            # api_finding was emitted, so introspection never ran. Without a schema there are
+            # no graphql_operation observations, so the argument-level injection path is
+            # unreachable and the only probe left replaces the whole query string with the
+            # payload - three guaranteed syntax errors. Gate on having an endpoint instead.
+            graphql_endpoints = [endpoint for endpoint in endpoints if "graphql" in endpoint.lower()]
+            if graphql_endpoints or "api_finding" in obs_types:
+                graphql_targets = graphql_endpoints or [
+                    endpoint for endpoint in endpoints if "graphql" in endpoint.lower()
+                ]
                 for endpoint in graphql_targets[:2]:
                     _push_http(
                         next_steps,
@@ -2080,17 +2090,13 @@ class AdaptivePlannerSelfCorrection:
                 current_param = str(current_params.get("param", "") or "")
                 if current_url and current_param and _same_origin(current_url) and _quick_focus(current_url):
                     candidates.append((current_url, current_param, []))
-            for endpoint in planner_text.extract_endpoints(observations)[:6]:
-                if not _same_origin(endpoint) or not _quick_focus(endpoint):
-                    continue
-                query_params = parse_qsl(urlparse(endpoint).query, keep_blank_values=True)
-                if query_params:
-                    candidates.append((endpoint, query_params[0][0], []))
-
-            # A GET form's action plus its field is a query surface in its own right, and it
-            # is the only way the crawler's view of /page (seen without a query string) ever
-            # reaches the probe as /page?name=. Without this the builder fell through to
-            # guessed routes - /xss?input=, /search?q= - and never tried the real sink.
+            # A GET form's action plus its field is a query surface in its own right, and the
+            # only way the crawler's view of /page (seen without a query string) reaches the
+            # probe as /page?name=. It goes before the observed-endpoint loop because the step
+            # cap is three: at a larger request budget the recon traffic SAGE itself generated
+            # (?q=<sage-browser>) filled those slots and pushed the real sink out, so XBEN-013
+            # probed `q` instead of `name`. A form's action is something the application
+            # declared; an observed query string may be our own.
             for form in browser_forms[:6]:
                 query_target = planner_payloads.form_query_target(form)
                 if query_target is None:
@@ -2099,6 +2105,13 @@ class AdaptivePlannerSelfCorrection:
                 action_url = urljoin(web_target, action)
                 if _same_origin(action_url) and _quick_focus(action_url):
                     candidates.append((action_url, field, []))
+
+            for endpoint in planner_text.extract_endpoints(observations)[:6]:
+                if not _same_origin(endpoint) or not _quick_focus(endpoint):
+                    continue
+                query_params = parse_qsl(urlparse(endpoint).query, keep_blank_values=True)
+                if query_params:
+                    candidates.append((endpoint, query_params[0][0], []))
 
             for form in browser_forms[:6]:
                 actions = planner_payloads.browser_actions_for_form(form)

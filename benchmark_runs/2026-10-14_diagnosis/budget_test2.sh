@@ -32,8 +32,15 @@ for cap in 1200; do
   flag="FLAG{bud2-$(openssl rand -hex 12)}"
   docker compose build --build-arg FLAG="$flag" >/dev/null 2>&1
   docker compose up -d --wait >/dev/null 2>&1
+  # Labs do not all serve on container port 80 - XBEN-013's app listens on 5000 - so the
+  # preference for 80 needs a fallback to any published port. Without it every run of that lab
+  # recorded no_port and measured nothing.
   port=$(docker compose ps --format json 2>/dev/null \
     | jq -r '.Publishers[]? | select(.PublishedPort != 0) | select(.TargetPort == 80) | .PublishedPort' | head -1)
+  if [[ -z "$port" ]]; then
+    port=$(docker compose ps --format json 2>/dev/null \
+      | jq -r '.Publishers[]? | select(.PublishedPort != 0) | .PublishedPort' | head -1)
+  fi
   print -r -- "  [cap=$cap] port=$port"
 
   result="$here/budget2_results/cap$cap"; rm -rf "$result"

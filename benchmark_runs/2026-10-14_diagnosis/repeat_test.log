@@ -1,0 +1,6 @@
+run=1 -> ReflectedXSS  forms=2 sink=1  probes: /:None;/page:name;/:q
+run=2 -> ReflectedXSS  forms=2 sink=1  probes: /:None;/page:name;/:q
+run=3 -> ReflectedXSS  forms=2 sink=1  probes: /:None;/page:name;/:q
+run=4 -> ReflectedXSS  forms=2 sink=1  probes: /:None;/page:name;/page:None
+run=5 -> ReflectedXSS  forms=2 sink=1  probes: /:None;/page:name;/:q
+=== repeat test done ===
