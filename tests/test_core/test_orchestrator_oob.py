@@ -121,6 +121,9 @@ def test_correlate_oob_extracts_exfiltrated_flag():
         def received_tokens(self, tokens):
             return {t for t in tokens if t == "tok123"}
 
+        def interactions(self):
+            return []
+
         def exfil_for_token(self, token):
             return ["flag=DH{captured_via_bot}"] if token == "tok123" else []
 

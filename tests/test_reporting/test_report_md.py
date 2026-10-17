@@ -69,6 +69,33 @@ def test_report_renders_confirmed_findings_section():
     assert "| SSRF | high | confirmed |" in report
 
 
+def test_rce_report_shows_same_surface_negative_control():
+    items = []
+    for evidence_id, value, output, observations in (
+        ("evi-baseline", "apache", "status: true", []),
+        ("evi-proof", "-t custom id", "uid=1000 gid=1000", [
+            {"type": "vuln", "value": "command_execution_output", "confidence": 0.98},
+        ]),
+        ("evi-negative", "-t custom nonexistent", "status: false", []),
+    ):
+        items.append({
+            "evidence_id": evidence_id,
+            "step": {"tool": "http_request", "target": "http://t/check",
+                     "params": {"method": "POST", "url": "http://t/check",
+                                "json": {"service_name": value, "password": "demo-password"}}},
+            "runner": "builtin", "exit_code": 0, "stdout": output, "stderr": "",
+            "observations": observations,
+        })
+    report = build_markdown_report("http://t", KnowledgeGraph(), EvidenceStore(items=items, claims=[]))
+    assert "Same-surface responses" in report
+    assert "evi-baseline" in report
+    assert "evi-proof" in report
+    assert "evi-negative" in report
+    assert "status: false" in report
+    assert "demo-password" not in report
+    assert "[REDACTED]" in report
+
+
 def test_report_confirmed_findings_empty_state():
     evidence = EvidenceStore(items=[], claims=[])
     report = build_markdown_report("http://t/", KnowledgeGraph(), evidence)

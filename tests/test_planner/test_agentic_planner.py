@@ -19,6 +19,69 @@ class _SequenceLLM:
         return self.responses.pop(0)
 
 
+def test_quick_replans_once_after_oob_attack_rejection():
+    llm = _SequenceLLM([{"rationale": "try an accepted argument shape", "next_steps": []}])
+    planner = AdaptivePlannerSelfCorrection(llm=llm)
+    planner._agent_replans = 2
+    observations = [
+        {"type": "oob_probe", "family": "rce", "control": True, "response_status": 200},
+        {"type": "oob_probe", "family": "rce", "control": False,
+         "response_status": 400, "response_excerpt": "Invalid service name"},
+    ]
+    kwargs = dict(target="http://example.com/check", step={"tool": "oob_probe"},
+                  result={"exit_code": 0}, observations=observations,
+                  completed_tools=set(), pending_tools=set(), profile="exploit",
+                  scan_mode="quick", instruction="", force=False)
+    planner._llm_agent_next_steps(**kwargs)
+    assert len(llm.calls) == 1
+    assert "Invalid service name" in llm.calls[0][1]
+    assert "help/usage or option-parsing probe" in llm.calls[0][0]
+    assert "Do not repeat rejected syntax" in llm.calls[0][0]
+    planner._llm_agent_next_steps(**kwargs)
+    assert len(llm.calls) == 1
+
+
+def test_quick_replans_after_observed_usage_only_once():
+    class _KG:
+        def summary(self):
+            return {"evidence_ids": ["evi-current"]}
+
+    llm = _SequenceLLM([{"rationale": "use documented option safely", "next_steps": []}])
+    planner = AdaptivePlannerSelfCorrection(llm=llm)
+    planner._agent_replans = 3
+    kwargs = dict(target="http://example.com/check",
+                  step={"tool": "http_request", "planner_source": "agentic_primary"},
+                  result={"exit_code": 0, "stdout": "Usage: check [-t type] [name]"},
+                  observations=[], completed_tools=set(), pending_tools=set(),
+                  profile="exploit", scan_mode="quick", instruction="", force=False,
+                  kg=_KG())
+    planner._llm_agent_next_steps(**kwargs)
+    assert len(llm.calls) == 1
+    assert "Use only options shown there" in llm.calls[0][0]
+    assert "identity command such as id" in llm.calls[0][0]
+    assert "twice with the same request shape" in llm.calls[0][0]
+    assert "second equivalent read-only identity check" in llm.calls[0][0]
+    assert '"evidence_id": "evi-current"' in llm.calls[0][1]
+    planner._llm_agent_next_steps(**kwargs)
+    assert len(llm.calls) == 1
+
+
+def test_quick_does_not_replan_for_oob_request_shape_failure():
+    llm = _SequenceLLM([])
+    planner = AdaptivePlannerSelfCorrection(llm=llm)
+    planner._agent_replans = 2
+    planner._llm_agent_next_steps(
+        target="http://example.com/check", step={"tool": "oob_probe"},
+        result={"exit_code": 0},
+        observations=[
+            {"type": "oob_probe", "control": True, "response_status": 415},
+            {"type": "oob_probe", "control": False, "response_status": 400},
+        ], completed_tools=set(), pending_tools=set(), profile="exploit",
+        scan_mode="quick", instruction="", force=False,
+    )
+    assert llm.calls == []
+
+
 def test_agentic_self_correct_prefers_llm_suggestions():
     planner = AdaptivePlannerSelfCorrection(
         llm=_StubLLM(

@@ -115,8 +115,9 @@ class _RecordingServer(ThreadingHTTPServer):
 class OOBListener:
     """A local HTTP collaborator that records inbound callbacks for token correlation."""
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 0) -> None:
+    def __init__(self, host: str = "127.0.0.1", port: int = 0, advertise_host: str | None = None) -> None:
         self._host = host
+        self._advertise_host = advertise_host or host
         self._requested_port = port
         self._server: _RecordingServer | None = None
         self._thread: threading.Thread | None = None
@@ -125,8 +126,8 @@ class OOBListener:
     def base_url(self) -> str:
         if self._server is None:
             raise RuntimeError("OOB listener is not started")
-        host, port = self._server.server_address[0], self._server.server_address[1]
-        return f"http://{host}:{port}"
+        port = self._server.server_address[1]
+        return f"http://{self._advertise_host}:{port}"
 
     def start(self) -> "OOBListener":
         if self._server is not None:

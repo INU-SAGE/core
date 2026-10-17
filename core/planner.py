@@ -80,6 +80,7 @@ class AdaptivePlannerSelfCorrection:
     _primary_llm_client: LLMClient | None = field(default=None, init=False, repr=False)
     _secondary_llm_client: LLMClient | None = field(default=None, init=False, repr=False)
     _agent_replans: int = field(default=0, init=False, repr=False)
+    _last_llm_trace: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     _fallback_tools: dict[str, list[str]] = field(
         default_factory=lambda: {
@@ -270,6 +271,7 @@ class AdaptivePlannerSelfCorrection:
                 planner_source=source,
                 planner_rationale=str(primary_result.get("rationale", "") or ""),
                 available_evidence_ids=available_evidence_ids,
+                diagnostics=self._last_llm_trace,
             )
             if review_rationale is not None:
                 kwargs["planner_review_rationale"] = review_rationale
@@ -386,11 +388,28 @@ class AdaptivePlannerSelfCorrection:
             observation_types
             & {
                 "auth_signal", "auth_surface",
-                "diff_finding", "exposure", "parameter", "reflection", "secret",
+                "browser_request_template", "diff_finding", "exposure", "js_api_call",
+                "parameter", "reflection", "secret",
             }
         ) or form_has_fields or actionable_vuln or actionable_capability or js_call_has_shape
+        oob_rejected = step_tool == "oob_probe" and any(
+            item.get("type") == "oob_probe" and item.get("control") is True
+            and isinstance(item.get("response_status"), int)
+            and 200 <= item["response_status"] < 400
+            for item in observations
+        ) and any(
+            item.get("type") == "oob_probe" and item.get("control") is False
+            and item.get("response_status") in (400, 422)
+            for item in observations
+        )
+        usage_disclosed = (
+            step_tool == "http_request"
+            and str(step.get("planner_source", "")).startswith("agentic_")
+            and any(marker in str(result.get("stdout", "")) for marker in ("Usage:", "usage:", "Options:", "options:"))
+        )
         if step_tool != "bootstrap" and scan_mode == "quick":
-            if self._agent_replans >= 2 or not high_signal:
+            limit = 4 if usage_disclosed else 3 if oob_rejected else 2
+            if self._agent_replans >= limit or not (high_signal or oob_rejected or usage_disclosed):
                 return []
 
         tools_manifest = load_tools_manifest()
@@ -413,6 +432,26 @@ class AdaptivePlannerSelfCorrection:
         adaptive_instruction = ""
         if exit_code != 0:
             adaptive_instruction = "The previous step FAILED. Analyze stderr/stdout to bypass the issue (e.g., WAF, timeout, missing param) or suggest an alternative tool. "
+        if oob_rejected:
+            adaptive_instruction += (
+                "The control request succeeded but injected requests were rejected. "
+                "Propose at most two harmless requests to the same observed endpoint and field: "
+                "one help/usage or option-parsing probe and one ordinary control. "
+                "Do not repeat rejected syntax or probe flag paths before execution is evidenced. "
+            )
+        if usage_disclosed:
+            adaptive_instruction += (
+                "The previous response exposed usage/options. Use only options shown there "
+                "for a bounded, non-destructive check repeated twice, a distinct "
+                "read-only check, and a matched negative control. "
+                "If the usage explicitly offers custom command execution, prefer a harmless "
+                "identity command such as id twice with the same request shape, a second "
+                "equivalent read-only identity check when supported, and an invalid-command "
+                "control to distinguish repeated "
+                "execution output from a generic success response. Do not infer execution "
+                "or request flag paths from help text alone. Put the test value inside the "
+                "observed HTTP request field, never in a shell-tool action. "
+            )
 
         system_prompt = (
             "You are an autonomous security scan planner. "
@@ -440,7 +479,10 @@ class AdaptivePlannerSelfCorrection:
             "target must be one of: host, web, same, target. "
             "Prefer structured http_request actions for web interaction, keep noise low, and avoid destructive commands. "
             "When forms or parameters are visible, prefer explicit request fields instead of generic revisit steps. "
-            "For high-signal endpoints such as login, graphql, SOAP/XML, file upload, sqli, ssti, lfi, ssrf, command, cmd, or redirect flows, "
+            "When browser_request_template observations exist, use their observed method, URL, content type, and field names; do not invent alternate field names. "
+            "If a crafted input was rejected with 400/422, stop repeating that syntax; use the rejection body and observed request shape to propose one bounded, benign control that tests a different accepted input grammar. "
+            "When shell metacharacters are rejected on a command-oriented input, consider whether the value is parsed as separate arguments or options; derive any alternate syntax from observed behavior, never assume a specific command wrapper, and use one harmless validation step before claiming execution. "
+            "For high-signal endpoints such as login, graphql, SOAP/XML, file upload, sqli, ssti, lfi, ssrf, command, cmd, service, process, exec, shell, or redirect flows, "
             "propose concrete validation payloads in params/data/fields when you have enough context from observations. "
             "For an XML/SOAP endpoint and an operator-provided file-read goal, authenticate with supplied credentials, reuse the observed XML body shape, and test one bounded file entity with literal and missing-file controls before generic enumeration. "
             "If you do not have enough context for a concrete payload, prefer a conservative follow-up over guessing. "
@@ -479,6 +521,11 @@ class AdaptivePlannerSelfCorrection:
             for value in (kg_summary.get("evidence_ids", []) if isinstance(kg_summary, dict) else [])
             if str(value).strip()
         }
+        latest_evidence_id = (
+            str(kg_summary.get("evidence_ids", [])[-1])
+            if isinstance(kg_summary, dict) and kg_summary.get("evidence_ids")
+            else ""
+        )
 
         user_prompt = {
             "target": target,
@@ -490,6 +537,7 @@ class AdaptivePlannerSelfCorrection:
                 "tool": step.get("tool"),
                 "target": step.get("target"),
                 "exit_code": exit_code,
+                "evidence_id": latest_evidence_id,
             },
             "observations": observations[:20],
             "visible_forms": visible_forms[:10],
@@ -521,6 +569,7 @@ class AdaptivePlannerSelfCorrection:
 
         if not self._acquire_llm_call("planner_primary"):
             return []
+        self._last_llm_trace = {"called": 1}
         if step_tool != "bootstrap":
             self._agent_replans += 1
         try:
@@ -540,6 +589,7 @@ class AdaptivePlannerSelfCorrection:
                 tools_manifest=tools_manifest,
                 available_evidence_ids=available_evidence_ids,
             )
+            self._last_llm_trace["reviewed"] = len(planned)
             tags = planner_text.instruction_tags(instruction)
             browser_grounded = bool(
                 tags & {"browser", "xss"}
@@ -689,6 +739,8 @@ class AdaptivePlannerSelfCorrection:
         if scan_mode == "deep":
             return True
         obs_types = {str(item.get("type", "")) for item in observations}
+        if "js_api_call" in obs_types:
+            return True
         if "auth_surface" in obs_types:
             return True
         for item in observations:
@@ -1467,13 +1519,22 @@ class AdaptivePlannerSelfCorrection:
             if self._should_schedule_browser(observations, scan_mode, tags) and (
                 "form" in obs_types
                 or "auth_surface" in obs_types
+                or "js_api_call" in obs_types
                 or any("graphql" in endpoint.lower() for endpoint in endpoints[:2])
             ):
+                browser_url = next(
+                    (
+                        str(item.get("source_url"))
+                        for item in observations
+                        if item.get("type") == "js_api_call" and item.get("source_url")
+                    ),
+                    current_step_url or web_target,
+                )
                 _push_browser(
                     next_steps,
-                    current_step_url or web_target,
+                    browser_url,
                     {
-                        "url": current_step_url or web_target,
+                        "url": browser_url,
                         "capture_safe_forms": "form" in obs_types,
                     },
                 )
@@ -1944,7 +2005,14 @@ class AdaptivePlannerSelfCorrection:
                     )
                 )
             ]
-            return _merge_steps(llm_suggested, auth_forms + deterministic_probes, limit=merge_limit)
+            browser_steps = [
+                item for item in next_steps
+                if item.get("tool") == "browser_visit" and "js_api_call" in obs_types
+            ]
+            return _merge_steps(browser_steps + llm_suggested, auth_forms + deterministic_probes, limit=merge_limit)
+        if "js_api_call" in obs_types:
+            browser_steps = [item for item in next_steps if item.get("tool") == "browser_visit"]
+            next_steps = browser_steps + [item for item in next_steps if item.get("tool") != "browser_visit"]
         return _merge_steps(next_steps, deterministic_probes, limit=merge_limit)
 
 
@@ -1961,6 +2029,7 @@ class AdaptivePlannerSelfCorrection:
         force: bool = False,
         kg: Any | None = None,
     ) -> list[dict]:
+        self._last_llm_trace = {}
         tool = step.get("tool", "")
         exit_code = int(result.get("exit_code", 0))
         completed = completed_tools or set()
@@ -2067,6 +2136,9 @@ class AdaptivePlannerSelfCorrection:
             # --triage-with-llm hand candidate_triage.py a real LLM client without reopening
             # this path.
             llm_suggested: list[dict] = []
+        elif tool == "http_request" and "js_api_call" in obs_types and scan_mode == "quick":
+            # Ground the limited Quick replans in observed browser traffic, not guessed JS bodies.
+            llm_suggested = []
         else:
             llm_suggested = self._llm_agent_next_steps(
                 target=target_for_llm,

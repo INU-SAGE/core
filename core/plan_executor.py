@@ -429,6 +429,11 @@ class PlanExecutor:
                         next_step.setdefault("hypothesis_confidence", 0.5)
                         next_step.setdefault("preconditions", [])
                         next_step.setdefault("expected_observations", [])
+                    planner_trace = dict(getattr(self.planner, "_last_llm_trace", {}) or {})
+                    if planner_trace:
+                        planner_trace.update({"followups": len(next_steps), "enqueued": 0,
+                                              "pruned": 0, "duplicate": 0})
+                        run_log["planner_trace"] = planner_trace
                     next_steps = self.scheduler.schedule(next_steps, profile=self.profile)
                     planner_ms = (time.perf_counter() - planner_started) * 1000.0
                     run_log["planner_ms"] = round(planner_ms, 3)
@@ -462,13 +467,19 @@ class PlanExecutor:
                             continue
                         if should_prune(next_step):
                             add_metric("steps_pruned", 1)
+                            if planner_trace:
+                                planner_trace["pruned"] += 1
                             continue
                         next_signature = self._step_signature(next_step)
                         if self._is_multi_instance_tool(next_tool):
                             if next_signature in state.completed_step_signatures or next_signature in state.pending_step_signatures:
+                                if planner_trace:
+                                    planner_trace["duplicate"] += 1
                                 continue
                         else:
                             if next_tool in state.completed_tools or next_tool in state.pending_tools:
+                                if planner_trace:
+                                    planner_trace["duplicate"] += 1
                                 continue
                         next_step.setdefault("planner_source", "heuristic")
                         next_step.setdefault("planner_rationale", f"follow-up after {tool_name} exit={result.get('exit_code')}")
@@ -477,6 +488,8 @@ class PlanExecutor:
                         queued_at[id(next_step)] = time.perf_counter()
                         state.pending_tools.add(next_tool)
                         state.pending_step_signatures.add(next_signature)
+                        if planner_trace:
+                            planner_trace["enqueued"] += 1
                     state.plan = deque(sorted(state.plan, key=_step_priority))
                     completed_since_checkpoint += 1
 

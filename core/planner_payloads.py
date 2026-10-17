@@ -54,7 +54,7 @@ def probe_compatible(tool: str, param: str, tags: set[str]) -> bool:
     if tool == "differential_probe":
         return bool(_param_tokens(lowered) & _SQLISH_PARAM_TOKENS)
     if tool == "oob_probe":
-        return any(token in lowered for token in ("url", "uri", "host", "domain", "ip", "callback", "webhook", "xml", "file", "cmd", "command", "ping"))
+        return any(token in lowered for token in ("url", "uri", "host", "domain", "ip", "callback", "webhook", "xml", "file", "cmd", "command", "ping", "service", "process", "exec", "shell"))
     if tool == "misconfig_probe":
         return any(token in lowered for token in ("url", "uri", "next", "redirect", "return", "callback", "host", "origin", "header"))
     if tool == "ssti_probe":
@@ -192,7 +192,7 @@ def form_payload_variants(
     identifier = [field for field in fields if field.lower() in {"id", "uid", "idx", "no", "num"} or field.lower().endswith("_id")]
     fileish = [field for field in fields if any(token in field.lower() for token in ("file", "path", "page", "template", "view"))]
     urlish = [field for field in fields if any(token in field.lower() for token in ("url", "uri", "next", "redirect", "return", "callback", "host", "ip", "domain"))]
-    commandish = [field for field in fields if any(token in field.lower() for token in ("cmd", "command", "host", "ip", "domain", "ping"))]
+    commandish = [field for field in fields if any(token in field.lower() for token in ("cmd", "command", "host", "ip", "domain", "ping", "service", "process", "exec", "shell"))]
 
     if searchable:
         reflected = dict(base)

@@ -971,7 +971,10 @@ class HTTPRunner:
 
         extracted_urls = []
         for js_url in self._extract_js_urls(body)[:20]:
-            extracted_urls.append(urljoin(document_base_url, js_url))
+            absolute = urljoin(document_base_url, js_url)
+            extracted_urls.append(absolute)
+            if "html" in content_type.lower():
+                observations.append({"type": "js_api_call", "value": absolute, "source_url": response_url, "confidence": 0.8})
         extracted_urls.extend(extract_endpoints_from_text(body, document_base_url, limit=80))
         seen_extracted: set[str] = set()
         for absolute in extracted_urls:
@@ -1021,7 +1024,7 @@ class HTTPRunner:
         # body (common in FastAPI and custom handlers). Preserve field names, never values, so
         # the deterministic planner can validate the same JSON/form boundary next.
         request_method = str(request_cfg.get("method", "GET") or "GET").upper()
-        if request_method != "GET":
+        if request_method != "GET" and response.status_code not in (404, 405, 415):
             for mapping_key, enctype in (
                 ("json", "application/json"),
                 ("data", "application/x-www-form-urlencoded"),
@@ -1062,7 +1065,8 @@ class HTTPRunner:
 
         for value in request_values[:20]:
             if value and value in body:
-                observations.append({"type": "reflection", "value": value, "confidence": 0.85})
+                observations.append({"type": "reflection", "value": value,
+                                     "content_type": content_type, "confidence": 0.85})
 
         lowered_body = body.lower()
         if "generic_web" in active_packs:

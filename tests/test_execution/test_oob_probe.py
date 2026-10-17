@@ -192,6 +192,82 @@ def test_raw_xml_oob_probe_sends_entity_in_xml_body(monkeypatch):
     assert "<!ENTITY x SYSTEM" in captured["data"]
 
 
+def test_rce_oob_probe_sends_control_and_two_unique_canaries(monkeypatch):
+    runner = HTTPRunner()
+    sent = []
+
+    def fake_request(session, **kwargs):
+        sent.append(kwargs["data"]["ip_address"])
+        return None, None
+
+    monkeypatch.setattr(runner, "_request_with_scope", fake_request)
+    result = runner.run(
+        {
+            "tool": "oob_probe", "target": "http://example.com/ping",
+            "oob_base_url": "http://collaborator.test:12345",
+            "params": {"method": "POST", "location": "data", "param": "ip_address",
+                       "baseline_value": "127.0.0.1", "families": ["rce"]},
+        },
+        _oob_tool(),
+    )
+    probes = result["observations"]
+    assert len(probes) == len(sent) == 3
+    assert probes[0]["control"] is True
+    assert sent[0] == probes[0]["callback_url"]
+    assert all(";curl -s " in value for value in sent[1:])
+    assert len({probe["token"] for probe in probes}) == 3
+
+
+def test_oob_probe_preserves_json_injection_location(monkeypatch):
+    runner = HTTPRunner()
+    sent = []
+
+    def fake_request(session, **kwargs):
+        sent.append(kwargs)
+        return None, None
+
+    monkeypatch.setattr(runner, "_request_with_scope", fake_request)
+    runner.run(
+        {
+            "tool": "oob_probe", "target": "http://example.com/check",
+            "oob_base_url": "http://collaborator.test:12345",
+            "params": {"method": "POST", "location": "json", "param": "service_name",
+                       "baseline_value": "service", "families": ["rce"]},
+        },
+        _oob_tool(),
+    )
+    assert len(sent) == 3
+    assert all(call["json_body"]["service_name"] for call in sent)
+    assert all(call["data"] is None and call["params"] == {} for call in sent)
+
+
+def test_oob_probe_records_bounded_rejection_body(monkeypatch):
+    from types import SimpleNamespace
+
+    runner = HTTPRunner()
+    responses = iter([
+        SimpleNamespace(status_code=200, text="accepted", content=b"accepted"),
+        SimpleNamespace(status_code=400, text="Invalid service name" * 30,
+                        content=(b"Invalid service name" * 30)),
+        SimpleNamespace(status_code=422, text="Invalid syntax", content=b"Invalid syntax"),
+    ])
+    monkeypatch.setattr(runner, "_request_with_scope", lambda session, **kwargs: (next(responses), None))
+    result = runner.run(
+        {
+            "tool": "oob_probe", "target": "http://example.com/check",
+            "oob_base_url": "http://collaborator.test:12345",
+            "params": {"method": "POST", "location": "json", "param": "service_name",
+                       "baseline_value": "service", "families": ["rce"]},
+        },
+        _oob_tool(),
+    )
+    probes = result["observations"]
+    assert "response_excerpt" not in probes[0]
+    assert probes[1]["response_excerpt"].startswith("Invalid service name")
+    assert len(probes[1]["response_excerpt"]) == 300
+    assert probes[2]["response_excerpt"] == "Invalid syntax"
+
+
 def test_oob_finding_folds_into_confirmation():
     """An oob_finding observation surfaces as a confirmed finding via confirm_findings."""
     ev = EvidenceStore()
@@ -249,3 +325,9 @@ def test_external_oob_poll_client_correlates_generic_json_api_without_leaking_ke
     assert calls[0][0].endswith("/token-1")
     assert calls[0][1]["headers"]["Authorization"] == "Bearer private-key"
     assert client.exfil_for_token("token-1") == ["yes"]
+
+
+def test_oob_listener_can_advertise_docker_host_without_exposing_listener():
+    with OOBListener(advertise_host="host.docker.internal") as listener:
+        assert listener.base_url.startswith("http://host.docker.internal:")
+        assert listener._server.server_address[0] == "127.0.0.1"

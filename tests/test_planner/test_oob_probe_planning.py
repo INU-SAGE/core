@@ -50,3 +50,28 @@ def test_xml_endpoint_schedules_raw_xxe_probe_only_in_exploit_profile():
         for step in probes
     )
     assert _oob_steps(_run("normal", endpoint="http://example.com/soap_service")) == []
+
+
+def test_planner_prompt_adapts_after_shell_syntax_rejection():
+    prompts = []
+
+    class _LLM:
+        def generate_json(self, system_prompt, user_prompt):
+            prompts.append(system_prompt)
+            return {"rationale": "", "next_steps": []}
+
+    planner = AdaptivePlannerSelfCorrection(llm=_LLM())
+    planner.self_correct(
+        step={"tool": "form_submit", "target": "http://example.com/check"},
+        result={"exit_code": 0, "stdout": "HTTP 400 Invalid service name"},
+        observations=[{"type": "http_status", "value": "400"}],
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="balanced",
+        instruction="find issues",
+        force=True,
+    )
+    assert prompts
+    assert "parsed as separate arguments or options" in prompts[0]
+    assert "never assume a specific command wrapper" in prompts[0]

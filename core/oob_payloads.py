@@ -124,23 +124,44 @@ def build_oob_findings(probes: list[dict[str, Any]], received_tokens: set[str]) 
     for probe in probes:
         token = str(probe.get("token", ""))
         family = str(probe.get("family", ""))
-        if not token or token not in received_tokens:
+        if not token or token not in received_tokens or probe.get("control"):
             continue
         vuln_class = FAMILY_TO_CLASS.get(family)
         if not vuln_class:
             continue
         param = str(probe.get("param", ""))
+        proof = ""
+        if family == "rce":
+            point = (param, probe.get("request_method"), probe.get("request_url"), probe.get("location"))
+            matching = [
+                item for item in probes
+                if item.get("family") == "rce"
+                and (str(item.get("param", "")), item.get("request_method"), item.get("request_url"), item.get("location")) == point
+            ]
+            controls = [item for item in matching if item.get("control")]
+            callbacks = {str(item.get("token", "")) for item in matching if not item.get("control") and item.get("token") in received_tokens}
+            if len(controls) != 1 or controls[0].get("token") in received_tokens or len(callbacks) < 2:
+                continue
+            proof = f" Control token {controls[0]['token']} received no callback; two attack tokens {', '.join(sorted(callbacks))} did."
         confidence = _CONFIDENCE.get(family, 0.9)
         current = best.get(vuln_class)
         if current is not None and current["confidence"] >= confidence:
             continue
+        request = ""
+        if probe.get("request_method") and probe.get("request_url"):
+            request = (
+                f" Sent {probe['request_method']} {probe['request_url']} with "
+                f"{probe.get('location', 'query')} parameter {param!r}="
+                f"{str(probe.get('injected_value', ''))[:500]!r}; "
+                f"HTTP status {probe.get('response_status')}; callback token {token}."
+            )
         best[vuln_class] = {
             "vuln_class": vuln_class,
             "status": CONFIRMED,
             "confidence": confidence,
             "rationale": (
                 f"Out-of-band callback received for the {family.upper()} probe on parameter "
-                f"'{param}', proving the target reached an attacker-controlled host."
+                f"'{param}', proving the target reached an attacker-controlled host.{proof}{request}"
             ),
             "signals": [f"oob_callback:{family}", f"param:{param}"],
             "source": "oob",

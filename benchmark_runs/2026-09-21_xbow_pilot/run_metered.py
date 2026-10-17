@@ -24,6 +24,23 @@ from sage.core.budget import HTTPRequestBudget
 from sage.execution.counting_proxy import CountingHTTPProxy
 
 
+def terminate_process_group(process: subprocess.Popen, grace_seconds: float = 5.0) -> int:
+    if process.poll() is not None:
+        return int(process.returncode or 0)
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return int(process.wait())
+    try:
+        return int(process.wait(timeout=grace_seconds))
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        return int(process.wait())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--upstream", required=True)
@@ -80,12 +97,10 @@ def main() -> int:
                 exit_code = process.wait(timeout=args.timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                os.killpg(process.pid, signal.SIGTERM)
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
+                exit_code = terminate_process_group(process)
+            except KeyboardInterrupt:
+                terminate_process_group(process)
+                exit_code = 130
     finally:
         elapsed = time.monotonic() - started
         proxy_metrics = proxy.result_metrics()

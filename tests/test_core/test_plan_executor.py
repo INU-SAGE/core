@@ -134,6 +134,33 @@ def test_plan_executor_drains_plan_and_appends_followups(tmp_path):
     assert (tmp_path / "runlog.json").exists()
 
 
+def test_plan_executor_records_llm_funnel_counts(tmp_path):
+    class _TracePlanner(_ScriptedPlanner):
+        def self_correct(self, *args, **kwargs):
+            self._last_llm_trace = {"called": 1, "proposed": 2,
+                                    "rejected_evidence_refs": 1, "normalized": 1,
+                                    "reviewed": 1}
+            return super().self_correct(*args, **kwargs)
+
+    state = ExecState(plan=deque([{"tool": "httpx", "target": "http://example.com", "params": {}}]),
+                      run_logs=[])
+    executor = _make_executor(
+        kg=_FakeKG(), evidence=_FakeEvidence(), policy=_FakePolicy(),
+        scheduler=_FakeScheduler(), planner=_TracePlanner(
+            [{"tool": "katana", "target": "http://example.com", "params": {}}]),
+        runtime=_FakeRuntime(),
+    )
+    executor.drain(
+        state=state, cfg=RunConfig(), manifest={"tools": {}}, max_concurrency=1,
+        final_scope=[], signal_pack_names=[], out_dir=tmp_path, target_root=tmp_path,
+        snapshot_path=tmp_path / "snapshot.json", effective_instruction=lambda: "",
+    )
+    assert state.run_logs[0]["planner_trace"] == {
+        "called": 1, "proposed": 2, "rejected_evidence_refs": 1, "normalized": 1,
+        "reviewed": 1, "followups": 1, "enqueued": 1, "pruned": 0, "duplicate": 0,
+    }
+
+
 def test_plan_executor_records_policy_blocked_step(tmp_path):
     kg, evidence, scheduler, runtime = _FakeKG(), _FakeEvidence(), _FakeScheduler(), _FakeRuntime()
     executor = _make_executor(

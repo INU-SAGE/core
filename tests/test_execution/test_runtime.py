@@ -8,6 +8,21 @@ from sage.execution._shared import ObservationHTMLParser
 import json
 
 
+def test_javascript_fetch_is_marked_as_browser_request_surface():
+    class Response:
+        status_code = 200
+        url = "http://example.com/"
+        text = "<script>fetch('/check', {method: 'POST', body: JSON.stringify({name: 'x'})})</script>"
+        headers = {"Content-Type": "text/html"}
+        cookies = []
+
+    observations = HTTPRunner()._extract_observations(Response.url, {"method": "GET"}, Response())
+    assert {
+        "type": "js_api_call", "value": "http://example.com/check",
+        "source_url": "http://example.com/", "confidence": 0.8,
+    } in observations
+
+
 class _StubLocal:
     def run(self, step, tool):
         return {"observations": [], "stdout": "", "stderr": "not found", "exit_code": 127, "runner": "local"}
@@ -332,6 +347,8 @@ def test_http_runner_extracts_forms_links_and_reflection():
     assert ("endpoint", "http://example.com/login") in values
     assert ("parameter", "q") in values
     assert ("reflection", "needle") in values
+    assert any(item.get("content_type") == "text/html" for item in result["observations"]
+               if item["type"] == "reflection")
     assert any(item["type"] == "form" for item in result["observations"])
 
 

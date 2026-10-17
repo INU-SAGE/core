@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 from sage.core.candidates import CandidateQueue
 from sage.core.confirmation import confirm_findings, summarize as confirmation_summarize
 from sage.memory.kg import KnowledgeGraph
-from sage.memory.evidence_store import EvidenceStore, redact_sensitive_text
+from sage.memory.evidence_store import EvidenceStore, redact_sensitive_text, redact_sensitive_value
 from sage.reporting.proof_renderer import render_finding_proof
 
 _STATUS_ORDER = {"confirmed": 0, "likely": 1, "suspected": 2}
@@ -262,7 +262,7 @@ def _request_summary(item: dict[str, Any]) -> str:
     }
     detail = ""
     if interesting:
-        detail = " params=" + json.dumps(interesting, ensure_ascii=True, sort_keys=True, default=str)
+        detail = " params=" + json.dumps(redact_sensitive_value(interesting), ensure_ascii=True, sort_keys=True, default=str)
     return _excerpt(f"{method + ' ' if method else ''}{target}{detail}", 420)
 
 
@@ -320,6 +320,30 @@ def _finding_details(
         if requests:
             lines.extend(["", "**Evidence-linked reproduction context**", ""])
             lines.extend(f"- `{_escape_cell(value)}`" for value in requests[:6])
+        if vuln_class == "RCE" and status == "confirmed" and evidence_ids:
+            proof_item = evidence_by_id.get(evidence_ids[0], {})
+            proof_step = proof_item.get("step", {}) if isinstance(proof_item, dict) else {}
+            proof_params = proof_step.get("params", {}) if isinstance(proof_step, dict) else {}
+            proof_url = str(proof_params.get("url") or proof_step.get("target") or "")
+            proof_method = str(proof_params.get("method", "GET")).upper()
+            comparable = []
+            for item in evidence.to_list():
+                step = item.get("step", {}) or {}
+                params = step.get("params", {}) or {}
+                if (step.get("tool") == "http_request"
+                    and str(params.get("url") or step.get("target") or "") == proof_url
+                    and str(params.get("method", "GET")).upper() == proof_method):
+                    comparable.append(item)
+            if comparable:
+                lines.extend(["", "**Same-surface responses (compare controls; not independent proof)**", ""])
+                for item in comparable[-6:]:
+                    params = (item.get("step", {}) or {}).get("params", {}) or {}
+                    submitted = params.get("json") or params.get("data") or params.get("params") or {}
+                    lines.append(
+                        f"- `{_escape_cell(item.get('evidence_id', '-'))}` "
+                        f"input=`{_escape_cell(_excerpt(json.dumps(redact_sensitive_value(submitted), ensure_ascii=True, default=str), 120))}` "
+                        f"response=`{_escape_cell(_excerpt(item.get('stdout', ''), 220))}`"
+                    )
         proof_lines = render_finding_proof(finding, evidence.to_list())
         if proof_lines:
             lines.extend(["", "**Deterministic response controls**", "", *proof_lines])

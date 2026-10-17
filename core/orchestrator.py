@@ -565,7 +565,7 @@ class SAGECoreOrchestrator:
                 return None, external.rstrip("/")
             return client, external.rstrip("/")
         try:
-            listener = OOBListener().start()
+            listener = OOBListener(advertise_host=os.environ.get("SAGE_OOB_ADVERTISE_HOST") or None).start()
         except OSError:
             return None, ""
         return listener, listener.base_url
@@ -588,6 +588,20 @@ class SAGECoreOrchestrator:
         tokens = [str(obs.get("token", "")) for obs in probes if obs.get("token")]
         received = listener.received_tokens(tokens)
         findings = build_oob_findings(probes, received)
+        for finding in findings:
+            family = next((signal.split(":", 1)[1] for signal in finding["signals"] if signal.startswith("oob_callback:")), "")
+            probe = next((p for p in probes if p.get("family") == family and not p.get("control") and p.get("token") in received), None)
+            if probe is None:
+                continue
+            hits = [
+                h for h in listener.interactions()
+                if any(h.mentions(str(p.get("token"))) for p in probes if p.get("family") == family and not p.get("control") and p.get("token") in received)
+            ]
+            for hit in hits:
+                finding["rationale"] += (
+                    f" Correlated callback: {hit.method} {urlparse(hit.path).path} "
+                    f"from {hit.remote} at {hit.ts:.3f}."
+                )
 
         observations: list[dict] = [
             _oob_finding_observation(finding) for finding in findings

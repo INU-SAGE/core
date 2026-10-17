@@ -44,6 +44,18 @@ def test_reflection_is_only_suspected_xss():
     assert findings["ReflectedXSS"]["status"] == SUSPECTED
 
 
+def test_json_reflection_is_not_reported_as_xss():
+    ev = _evidence([{"type": "reflection", "value": "service_name",
+                     "content_type": "application/json", "confidence": 0.85}])
+    assert "ReflectedXSS" not in _by_class(confirm_findings(ev))
+
+
+def test_html_reflection_remains_suspected_xss():
+    ev = _evidence([{"type": "reflection", "value": "<marker>",
+                     "content_type": "text/html; charset=utf-8", "confidence": 0.85}])
+    assert _by_class(confirm_findings(ev))["ReflectedXSS"]["status"] == SUSPECTED
+
+
 def test_confirms_sensitive_object_exposure_and_flag():
     ev = _evidence(
         [{"type": "exposure", "value": "privileged_document_id:255", "confidence": 0.92}],

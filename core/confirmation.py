@@ -320,13 +320,24 @@ def confirm_findings(evidence: Any) -> list[dict[str, Any]]:
             idx.evidence_ids(("vuln", "sql_error_disclosure"), ("capability", "sql_input_reaches_parser")),
         )
 
-    # Reflected XSS (reflected, execution not proven)
-    if idx.has_type("reflection"):
+    # JSON/plain-text echo is useful input tracing, but not an HTML XSS candidate.
+    xss_reflection_ids = list(dict.fromkeys(
+        str(item.get("evidence_id", ""))
+        for item in evidence.to_list()
+        for obs in (item.get("observations", []) or [])
+        if str(obs.get("type", "")) == "reflection"
+        and (not obs.get("content_type") or any(
+            html_type in str(obs.get("content_type", "")).lower()
+            for html_type in ("text/html", "application/xhtml+xml")
+        ))
+        and item.get("evidence_id")
+    ))
+    if xss_reflection_ids:
         add(
             "ReflectedXSS", SUSPECTED, "medium", 0.5,
             "A crafted marker was reflected into the response, but script execution was not confirmed.",
             ["reflection"],
-            idx.evidence_ids_for_type("reflection"),
+            xss_reflection_ids,
         )
 
     # Debug / stack-trace information disclosure

@@ -1,5 +1,15 @@
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
 from sage.evalkit.harness import TargetSpec, _csrf_value, _prepare_benchmark_session, load_targets
 from sage.evalkit.run_eval import run_external_benchmarks
 
@@ -156,3 +166,36 @@ def test_external_benchmark_fails_on_confirmed_false_positive(tmp_path, monkeypa
 
     assert result["overall"]["false_positives"] == 1
     assert result["passed"] is False
+
+
+def test_metered_runner_stops_child_and_writes_metrics_when_interrupted(tmp_path):
+    runner = Path(__file__).resolve().parents[2] / "benchmark_runs/2026-09-21_xbow_pilot/run_metered.py"
+    result_dir = tmp_path / "metered-run"
+    child_pid_file = tmp_path / "child.pid"
+    child_code = "import pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(__import__('os').getpid())); time.sleep(60)"
+    process = subprocess.Popen(
+        [
+            sys.executable, str(runner), "--upstream", "http://127.0.0.1:1",
+            "--result-dir", str(result_dir), "--", sys.executable, "-c", child_code,
+            str(child_pid_file),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not child_pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert child_pid_file.exists()
+        child_pid = int(child_pid_file.read_text())
+        process.send_signal(signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 130, (stdout, stderr)
+        metrics = json.loads((result_dir / "metrics.json").read_text())
+        assert metrics["exit_code"] == 130
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_pid, 0)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)

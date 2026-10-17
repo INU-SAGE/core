@@ -53,10 +53,14 @@ def normalize_llm_steps(
     planner_rationale: str = "",
     planner_review_rationale: str = "",
     available_evidence_ids: set[str] | None = None,
+    diagnostics: dict[str, int] | None = None,
 ) -> list[dict]:
     next_steps = llm_result.get("next_steps", [])
     if not isinstance(next_steps, list):
         return []
+    if diagnostics is not None:
+        diagnostics["proposed"] = len(next_steps)
+        diagnostics["rejected_evidence_refs"] = 0
     llm_rationale = llm_result.get("rationale", "")
     llm_rationale_text = llm_rationale if isinstance(llm_rationale, str) else json.dumps(llm_rationale, ensure_ascii=True)
 
@@ -82,6 +86,8 @@ def normalize_llm_steps(
         proposed_refs = [str(ref).strip() for ref in raw_refs if str(ref).strip()]
         if available_refs and (not proposed_refs or any(ref not in available_refs for ref in proposed_refs)):
             # Once evidence exists, every model-originated action must cite only real ledger ids.
+            if diagnostics is not None:
+                diagnostics["rejected_evidence_refs"] += 1
             continue
         valid_evidence_refs = proposed_refs if available_refs else []
 
@@ -247,4 +253,6 @@ def normalize_llm_steps(
         _apply_grounding(rendered_step)
         normalized.append(rendered_step)
         temp_pending.add(tool_name)
+    if diagnostics is not None:
+        diagnostics["normalized"] = len(normalized)
     return normalized

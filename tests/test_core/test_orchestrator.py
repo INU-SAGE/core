@@ -898,3 +898,10 @@ def test_context_only_run_skips_verification(monkeypatch, tmp_path):
 
     assert result["verification"]["verdict"] == "not_run"
     assert result["metrics"]["analysis_count"] == 1
+
+
+def test_quick_scan_schedules_browser_for_javascript_api_call():
+    from sage.core.planner import AdaptivePlannerSelfCorrection
+
+    observations = [{"type": "js_api_call", "value": "http://example.com/check", "confidence": 0.8}]
+    assert AdaptivePlannerSelfCorrection._should_schedule_browser(observations, "quick", set())

@@ -96,3 +96,21 @@ def test_passive_mode_does_not_schedule_browser_template_active_probes(monkeypat
         if step.get("params", {}).get("template_id") == "browser-private-get"
     }
     assert captured_tools == {"http_request"}
+def test_javascript_api_browser_visit_precedes_llm_followups(monkeypatch):
+    from sage.core.planner import AdaptivePlannerSelfCorrection
+
+    planner = AdaptivePlannerSelfCorrection()
+    llm_calls = []
+    monkeypatch.setattr(planner, "_llm_agent_next_steps", lambda **kwargs: llm_calls.append(kwargs) or [])
+    steps = planner.self_correct(
+        step={"tool": "http_request", "target": "http://example.com/", "params": {"method": "GET", "url": "http://example.com/"}},
+        result={"exit_code": 0},
+        observations=[
+            {"type": "endpoint", "value": "http://example.com/check", "confidence": 0.8},
+            {"type": "js_api_call", "value": "http://example.com/check", "source_url": "http://example.com/", "confidence": 0.8},
+        ],
+        profile="exploit", scan_mode="quick", instruction="find issues",
+    )
+    assert steps[0]["tool"] == "browser_visit"
+    assert steps[0]["params"]["url"] == "http://example.com/"
+    assert llm_calls == []

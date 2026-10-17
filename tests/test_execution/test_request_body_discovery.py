@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from sage.core.planner_payloads import injection_points
 from sage.core.planner_text import extract_endpoints
 from sage.execution.http_runner import HTTPRunner
@@ -48,3 +50,31 @@ def test_executed_json_fields_become_json_injection_points_without_values():
         and point["location"] == "json"
         for point in points
     )
+
+
+@pytest.mark.parametrize("status", [404, 405, 415])
+def test_rejected_request_shape_does_not_create_injection_point(status):
+    class RejectedResponse(_Response):
+        status_code = status
+
+    runner = HTTPRunner()
+    observations = runner._extract_observations(
+        "http://example.com/jobs",
+        {"method": "POST", "json": {"job_type": "private-value"}},
+        RejectedResponse(),
+    )
+    assert not any(item["type"] == "form" and item.get("source") == "executed_request"
+                   for item in observations)
+    assert runner.known_forms == {}
+
+
+def test_bad_request_can_still_reveal_accepted_json_field():
+    class ValidationResponse(_Response):
+        status_code = 400
+
+    observations = HTTPRunner()._extract_observations(
+        "http://example.com/jobs", {"method": "POST", "json": {"job_type": "x"}},
+        ValidationResponse(),
+    )
+    assert any(item["type"] == "form" and item.get("source") == "executed_request"
+               for item in observations)

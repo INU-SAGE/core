@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import json
 
-from sage.core.planner_payloads import injection_points, probe_compatible, probe_priority
+from sage.core.planner_payloads import (
+    form_payload_variants,
+    injection_points,
+    probe_compatible,
+    probe_priority,
+)
 from sage.core.planner_text import instruction_tags
 
 
@@ -72,6 +77,16 @@ def test_probe_routing_uses_parameter_shape_for_broad_scan():
     assert probe_compatible("misconfig_probe", "next", set()) is True
     assert probe_compatible("ssti_probe", "template_name", set()) is True
     assert probe_compatible("nosqli_probe", "username", set()) is True
+    assert probe_compatible("oob_probe", "service_name", set()) is True
+    assert probe_compatible("oob_probe", "exec_mode", set()) is True
+
+
+def test_command_oriented_form_fields_get_a_bounded_command_probe():
+    variants = form_payload_variants(
+        {"fields": ["service_name"]}, tags=set(), instruction=""
+    )
+    command_probes = [payload for reason, payload in variants if "command injection" in reason]
+    assert command_probes == [{"service_name": "127.0.0.1; id"}]
 
 
 def test_probe_priority_uses_baseline_shape_without_trusting_opaque_name():

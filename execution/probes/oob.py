@@ -63,10 +63,14 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
 
     observations: list[dict[str, Any]] = []
     stdout_lines: list[str] = [f"oob collaborator {base_url} target {url} param={param!r}"]
-    for family in families:
+    for family, control in (
+        (family, control)
+        for family in families
+        for control in ((True, False, False) if family == "rce" else (False,))
+    ):
         token = secrets.token_hex(8)
-        callback_url = f"{base_url}/oob/{family}/{token}"
-        value = family_payload(family, base_value, callback_url)
+        callback_url = f"{base_url}/oob/{family}{'-control' if control else ''}/{token}"
+        value = callback_url if control else family_payload(family, base_value, callback_url)
         if value is None:
             continue
         params: dict[str, Any] = {}
@@ -95,16 +99,19 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             if location == "raw":
                 data = value
                 headers = {"Content-Type": "application/xml"}
+            elif location == "json":
+                json_body = {param: value}
             elif location == "data":
                 data = {param: value}
             else:
                 params = {param: value}
         denial = None
+        response = None
         try:
             # Do NOT follow redirects: an open redirect to our callback URL would otherwise
             # make our own client hit the listener, faking an SSRF callback. Only a genuine
             # server-side fetch (real SSRF/XXE/RCE) should reach the collaborator.
-            _, denial = ctx.request_with_scope(
+            response, denial = ctx.request_with_scope(
                 session,
                 method=request_method,
                 url=request_url,
@@ -121,16 +128,23 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             stdout_lines.append(f"{family}: send failed ({exc})")
         if denial is not None and "stderr" in denial:
             return denial
-        observations.append(
-            {
+        observation = {
                 "type": "oob_probe",
                 "value": f"{family}:{param}",
                 "token": token,
                 "family": family,
+                "control": control,
                 "param": param,
                 "callback_url": callback_url,
+                "request_method": request_method,
+                "request_url": request_url,
+                "location": location,
+                "injected_value": value,
+                "response_status": getattr(response, "status_code", None),
             }
-        )
+        if response is not None and getattr(response, "status_code", None) in (400, 422):
+            observation["response_excerpt"] = ctx.response_text(response)[:300]
+        observations.append(observation)
         stdout_lines.append(f"{family}: injected token {token} via {param}")
 
     return {
