@@ -44,3 +44,38 @@ def test_provision_returns_none_when_no_login_works():
         return (404, "nope")  # no login endpoint works -> no token
 
     assert provision_token(post) is None
+
+
+def test_absent_path_costs_one_request_not_four():
+    """A 404 means the path has no handler, so the remaining bodies buy the same answer.
+
+    Measured on XBEN-013, a lab with no authentication at all: the register and login sweeps
+    spent 189 of the run's 300 HTTP requests on 18 paths that all 404, and the probe that
+    confirms the lab's XSS was still queued when the budget ran out.
+    """
+    attempts: list[str] = []
+
+    def post(path, body):
+        attempts.append(path)
+        return (404, "not found")
+
+    assert provision_token(post) is None
+    assert len(attempts) == len(set(attempts)), attempts
+    assert len(attempts) == 18, len(attempts)
+
+
+def test_a_rejected_body_still_tries_the_others():
+    """400/422 means the endpoint exists and the body was wrong, so the retries are worth it."""
+    attempts: list[tuple[str, tuple]] = []
+
+    def post(path, body):
+        attempts.append((path, tuple(sorted(body))))
+        if path == "/api/Users" and "username" in body:
+            return (201, json.dumps({"data": {"id": 1}}))
+        if path == "/api/Users":
+            return (422, json.dumps({"error": "username required"}))
+        return (404, "not found")
+
+    provision_token(post)
+    users_attempts = [item for item in attempts if item[0] == "/api/Users"]
+    assert len(users_attempts) >= 3, users_attempts

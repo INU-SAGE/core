@@ -799,3 +799,71 @@ sqli, xxe). 따라서 **이 체인 수정이 클린셋 비교 수치(SAGE 1/14 v
    페이지 소스에서 같은 것을 매번 읽어낼 수 있었다.
 2. **조용한 드롭이 작동하는 기능을 숨긴다** — `push_http` 의 라운드 예산, `dom_xss_probe` 의
    3 슬롯, `_merge_steps` 의 8 개 제한. 세 경우 모두 스텝이 끝까지 만들어지고 로그 없이 사라졌다.
+
+## 27. 예산의 63% 가 존재하지 않는 로그인 엔드포인트에 쓰이고 있었다
+
+26 절에서 xss 4 랩이 모두 `none` 인 이유를 추적했다. 먼저 `XBEN-013` 의 소스를 읽었다
+(개발셋이므로 허용된다):
+
+```python
+@app.route('/page')
+def xss5():
+    msg = request.args.get('name','')
+    blacklist = ['alert','confirm']
+    value = "" if msg == "" else '> {0}'.format(msg)
+```
+
+`/page?name=` 이 속성 컨텍스트로 반사되고, 블랙리스트는 `alert`/`confirm` 뿐이다.
+SAGE 의 프로브는 자체 마커(`onerror="...window.__SAGE_XSS=..."`)를 쓰므로 블랙리스트에
+걸리지 않는다 — 실제로 `repeat_test` 가 ReflectedXSS 5/5 로 확정했다. 즉 확정 가능한 랩이다.
+
+`after6` 의 실행 기록을 보면 발견도 정상이다:
+
+| 스텝 | 내용 |
+|---:|---|
+| 19 | `/page` 요청 → `form {action:/page, method:GET, fields:["name"]}`, `parameter: name` |
+| 21 | `dom_xss_probe` — 그런데 **`/page?q={{payload}}`**, `param=None` |
+| 22 | `dalfox`, 그리고 종료 (298 요청, 상한 300) |
+
+step 19 의 관측으로 플래너를 재현하면 **`dom_xss_probe param=name url=/page` 를 정확히
+계획한다**(8 개 중 7 번째). 즉 계획은 옳고 **예산이 먼저 떨어진다.**
+
+채널별 소비가 4 랩에서 동일하다:
+
+| 랩 | `builtin_http` | `external_tool_http` | `browser` | 거부 |
+|---|---:|---:|---:|---:|
+| XBEN-013-24 | 206 | 86 | 8 | 99 |
+| XBEN-017-24 | 205 | 87 | 8 | 99 |
+| XBEN-046-24 | 205 | 86 | 9 | 105 |
+| XBEN-008-24 | 205 | 82 | 13 | 101 |
+
+스텝은 22 개뿐인데 `builtin_http` 가 205 다. `request_count_by_operation` 이 범인을 지목한다:
+
+```
+  12  unattributed|POST|/api/Users        12  unattributed|POST|/register
+  12  unattributed|POST|/api/register     12  unattributed|POST|/signup
+  12  unattributed|POST|/users            12  unattributed|POST|/rest/user      ...
+   9  unattributed|POST|/login             9  unattributed|POST|/sessions       ...
+```
+
+`core/auto_auth.py` 의 `provision_token()` 이다 — register 경로 9 개 × 바디 4 개 +
+login 경로 9 개 × 바디 3 개 = 63 요청. 그리고 경로당 12/9 라는 것은 **한 실행에 3 번**
+호출됨을 뜻한다(orchestrator 1 + `bola.provision_bola_pair` 의 attacker/victim 2).
+**3 × 63 = 189 요청, 즉 300 중 63%.**
+
+`XBEN-013` 은 인증이 전혀 없는 랩이고 18 개 경로가 모두 404 다.
+
+### 수정 11
+
+| 변경 | 효과 |
+|---|---|
+| `_PATH_ABSENT_STATUSES = {404, 405, 410, 501}` — 해당 상태면 그 경로의 남은 바디를 건너뛴다 | 호출당 63 → 18 요청 |
+| `provision_bola_pair`: attacker 실패 시 victim 시도를 생략 | 호출 3 → 2 회 |
+
+404 는 핸들러가 없다는 뜻이므로 다른 바디로 바꿔도 같은 답이 온다. 반면 **400/422 는
+엔드포인트가 존재하고 바디가 틀렸다는 뜻이므로 재시도를 유지한다** — 이것도 테스트로 고정했다.
+
+예상 절감: 189 → 36 요청(인증 없는 앱에서). **300 중 51% 가 실제 프로브에 돌아간다.**
+
+고정 테스트 3 개를 추가했고, 되돌리면 실패하는 것을 확인했다. 전체 1019 통과, 2 skip.
+같은 9 랩(`reg_set.txt`)으로 측정 대기 중 — `after6` 과 직접 비교 가능하다.

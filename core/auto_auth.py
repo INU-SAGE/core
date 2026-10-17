@@ -27,6 +27,13 @@ _TOKEN_KEYS = ("token", "access_token", "accesstoken", "accessToken", "jwt", "id
 # Result of a POST: (status_code, response_text).
 PostFn = Callable[[str, dict[str, Any]], "tuple[int, str] | None"]
 
+# A path that answers with one of these does not exist as a handler, so the remaining bodies for
+# it would buy the same answer. Measured on XBEN-013, a lab with no authentication at all: the
+# register and login sweeps spent 189 of the run's 300 HTTP requests on 18 paths that all 404,
+# and the probe that confirms the lab's XSS was still queued when the budget ran out. A body
+# that is merely wrong answers 400/422 instead, and those keep their retries.
+_PATH_ABSENT_STATUSES = frozenset({404, 405, 410, 501})
+
 
 def _register_bodies(email: str, username: str, password: str) -> list[dict[str, Any]]:
     return [
@@ -86,12 +93,16 @@ def provision_token(post: PostFn, *, credential: dict[str, str] | None = None) -
                     registered = True
                     user_id = _extract_user_id(result[1])
                     break
+                if result and result[0] in _PATH_ABSENT_STATUSES:
+                    break
             if registered:
                 break
 
     for path in _LOGIN_PATHS:
         for body in _login_bodies(email, username, password):
             result = post(path, body)
+            if result and result[0] in _PATH_ABSENT_STATUSES:
+                break
             if not result or not 200 <= result[0] < 300:
                 continue
             token = extract_token(result[1])

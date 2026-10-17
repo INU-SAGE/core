@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 
-from sage.core.bola import _jwt_integer_claims, find_bola
+from sage.core.bola import _jwt_integer_claims, find_bola, provision_bola_pair
 
 
 def _fake_jwt(payload: dict) -> str:
@@ -208,3 +208,19 @@ def test_bola_confirmed_via_jwt_claim_when_object_id_space_is_offset_from_user_i
 def test_no_bola_when_offset_basket_id_space_is_scoped_too():
     post, get = _make_offset_basket_backend(vulnerable=False)
     assert find_bola(post, get) is None
+
+
+def test_failed_attacker_provisioning_skips_the_second_sweep():
+    """Both identities are required, so a failed first sweep makes the second pure waste.
+
+    Three provision_token calls per run (one from the orchestrator, two here) were what turned
+    the 18-path sweep into 189 requests on XBEN-013.
+    """
+    paths: list[str] = []
+
+    def post(path, body):
+        paths.append(path)
+        return (404, "not found")
+
+    assert provision_bola_pair(post) is None
+    assert len(paths) == 18, len(paths)

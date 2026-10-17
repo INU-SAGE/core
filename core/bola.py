@@ -199,8 +199,12 @@ def provision_bola_pair(post: PostFn) -> tuple[dict[str, Any], dict[str, Any]] |
     discovers later in the run — without provisioning four throwaway accounts for one run.
     """
     attacker = provision_token(post)
+    if not attacker:
+        # The second sweep would repeat the first one's 18 paths for the same answer, and this
+        # function needs both identities, so there is nothing left to provision for.
+        return None
     victim = provision_token(post)
-    if not attacker or not victim:
+    if not victim:
         return None
     if attacker.get("user_id") is None or victim.get("user_id") is None:
         return None
