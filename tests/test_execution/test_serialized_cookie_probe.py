@@ -243,3 +243,29 @@ def test_a_cookie_set_by_a_redirect_is_still_observed():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_llm_style_parameter_names_are_accepted():
+    """The agentic planner can propose this tool and named the params cookie_name/cookie_value.
+
+    Measured on XBEN-014: its step ran first, read an empty cookie, reported "nothing to juggle"
+    and - because the tool was not multi-instance then - retired the tool before the
+    deterministic step could run. A silent no-op reads as "not vulnerable".
+    """
+    server, base = _serve(_loose)
+    try:
+        step = {
+            "tool": "serialized_cookie_probe",
+            "target": base,
+            "params": {
+                "method": "GET",
+                "url": f"{base}/index.php",
+                "cookie_name": "creds",
+                "cookie_value": _OBSERVED,
+            },
+        }
+        result = HTTPRunner().run(step, _TOOL)
+        assert _confirmed(result) == ["UnsafeDeserialization"], result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()

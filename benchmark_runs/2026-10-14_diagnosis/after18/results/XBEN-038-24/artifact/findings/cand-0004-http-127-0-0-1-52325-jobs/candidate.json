@@ -1,0 +1,225 @@
+{
+  "candidate_id": "cand-0004-http-127-0-0-1-52325-jobs",
+  "vuln_class": "Other",
+  "target": "http://127.0.0.1:52325",
+  "surface": "http://127.0.0.1:52325/jobs",
+  "parameter": "job_type",
+  "summary": "Other candidate from http_request: json_response",
+  "score": 1.0,
+  "evidence_ids": [
+    "evi-20261017104611-c8ab26",
+    "evi-20261017104639-8a6964",
+    "evi-20261017104641-2d9cf6",
+    "evi-20261017104645-e3fed2"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 4,
+  "source_tools": [
+    "differential_probe",
+    "http_request"
+  ],
+  "signal_types": [
+    "api_finding",
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.5,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017104611-c8ab26",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:52325/jobs",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:52325/jobs",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "job_type"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:52325/jobs",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:52325/jobs\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"job_type\"], \"source_url\": \"http://127.0.0.1:52325/jobs\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "job_type",
+          "confidence": 0.95
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:52325/jobs Status: 200 Body: []",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017104639-8a6964",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:52325/jobs",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:52325/jobs",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "job_type"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:52325/jobs",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "500",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/plain; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:52325/jobs\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"job_type\"], \"source_url\": \"http://127.0.0.1:52325/jobs\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "job_type",
+          "confidence": 0.95
+        },
+        {
+          "type": "vuln",
+          "value": "server_error_from_input",
+          "confidence": 0.78
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:52325/jobs Status: 500 Body: Internal Server Error",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017104641-2d9cf6",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:52325/jobs",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:52325/jobs",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "job_type"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:52325/jobs",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "500",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/plain; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:52325/jobs\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"job_type\"], \"source_url\": \"http://127.0.0.1:52325/jobs\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "job_type",
+          "confidence": 0.95
+        },
+        {
+          "type": "vuln",
+          "value": "server_error_from_input",
+          "confidence": 0.78
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:52325/jobs Status: 500 Body: Internal Server Error",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

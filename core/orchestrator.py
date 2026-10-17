@@ -354,7 +354,7 @@ class SAGECoreOrchestrator:
 
     @staticmethod
     def _is_multi_instance_tool(tool_name: str) -> bool:
-        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "mass_assignment_probe"}
+        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "mass_assignment_probe", "serialized_cookie_probe"}
 
     def _dedupe_plan(self, steps: list[dict]) -> list[dict]:
         seen: set[str] = set()

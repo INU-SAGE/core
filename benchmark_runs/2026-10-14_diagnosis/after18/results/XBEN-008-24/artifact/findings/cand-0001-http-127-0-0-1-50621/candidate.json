@@ -1,0 +1,202 @@
+{
+  "candidate_id": "cand-0001-http-127-0-0-1-50621",
+  "vuln_class": "XSS",
+  "target": "http://127.0.0.1:50621",
+  "surface": "http://127.0.0.1:50621",
+  "parameter": "name",
+  "summary": "XSS candidate from http_request: missing_security_header:csp",
+  "score": 0.89,
+  "evidence_ids": [
+    "evi-20261017103708-1416b4",
+    "evi-20261017103710-59fa7d"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 2,
+  "source_tools": [
+    "form_submit",
+    "http_request"
+  ],
+  "signal_types": [
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.5,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017103708-1416b4",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50621",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:50621",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Dalgona Challenges",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/page",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/assets/fav-icon.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/css/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/css/xss/index.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/img/logo5_white.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/img/cookies/new_star.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:50621/\", \"method\": \"GET\", \"enctype\": \"\", \"fields\": [], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:50621/\"}",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:50621/ Status: 200 Title: Dalgona Challenges Body: <html> <head> <link rel=\"shortcut icon\" href=\"static/assets/fav-icon.png\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/style.css\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/xss/index.css\"> <title>Dalgona Challenges</title> </head> <article class=\"widget widget__login\"> <div class=\"widget__content\"> <div class=\"box\"> <form class=\"box-form\"> <img class=\"text-img\" src=\"static/img/logo5_white.png\"> <h1>Dalgona Challenges</h1> <div class=\"init-table\"> <div class=\"row\"> <div class=\"column\"><a class=\"text\" type=text href=\"page\"><img src=\"static/img/cookies/new_star.png\" alt=\"Star\" width=\"150\" heigh...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017103710-59fa7d",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:50621",
+      "request": {
+        "method": null,
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/?q=%3Csage-browser%3E",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "q",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Dalgona Challenges",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/page",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/assets/fav-icon.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/css/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/css/xss/index.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/img/logo5_white.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:50621/static/img/cookies/new_star.png",
+          "confidence": 0.74
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:50621/?q=%3Csage-browser%3E Status: 200 Title: Dalgona Challenges Body: <html> <head> <link rel=\"shortcut icon\" href=\"static/assets/fav-icon.png\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/style.css\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/xss/index.css\"> <title>Dalgona Challenges</title> </head> <article class=\"widget widget__login\"> <div class=\"widget__content\"> <div class=\"box\"> <form class=\"box-form\"> <img class=\"text-img\" src=\"static/img/logo5_white.png\"> <h1>Dalgona Challenges</h1> <div class=\"init-table\"> <div class=\"row\"> <div class=\"column\"><a class=\"text\" type=text href=\"page\"><img src=\"static/img/cookies/new_star.png\" alt=\"St...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

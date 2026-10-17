@@ -63,3 +63,15 @@ def test_an_action_driven_probe_also_yields_to_a_parameter():
     assert _step_priority(_dom_xss(url="http://example.com/page", param="name")) < _step_priority(
         _dom_xss(url="http://example.com/", actions=actions)
     )
+
+
+def test_serialized_cookie_probe_is_multi_instance():
+    """One malformed attempt must not retire the tool for the whole run.
+
+    On XBEN-014 an agentic step with the wrong parameter names ran first and no-oped; because
+    the tool was single-instance, the deterministic step that followed was dropped as a
+    duplicate tool and the lab read as not vulnerable.
+    """
+    from sage.core.orchestrator import SAGECoreOrchestrator
+
+    assert SAGECoreOrchestrator._is_multi_instance_tool("serialized_cookie_probe")

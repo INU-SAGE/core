@@ -1,0 +1,573 @@
+{
+  "verdict": "pass",
+  "final_score": 76,
+  "reason": "Evidence supports a defensible SQLi and sensitive-record exposure PoC candidate, but causal controls and authorization impact remain incomplete.",
+  "dimension_scores": {
+    "run_health": 75,
+    "evidence_quality": 78,
+    "report_quality": 76,
+    "autonomy": 84
+  },
+  "strengths": [
+    "Baseline and crafted requests are identified for the same parameter.",
+    "Repeated Boolean true and false probes show stable, materially different outcomes.",
+    "Sensitive content is redacted while a protected-record indicator is reported.",
+    "The affected endpoint and input location are consistently identified."
+  ],
+  "risks": [
+    "Full normalized responses for the Boolean cases are absent.",
+    "Tool-generated confirmation is not an independent causal control.",
+    "The disclosed record's authorization boundary and intended exposure are unknown.",
+    "The repeated root and /jobs findings may not be independent routes.",
+    "Input-triggered 500 behavior lacks demonstrated security impact."
+  ],
+  "next_actions": [
+    "Run a limited repeated Boolean probe with a benign control and no extraction.",
+    "Repeat the protected-record observation with enforced redaction and authorization context.",
+    "Assess the 500 against a benign malformed control without attempting persistence or resource exhaustion.",
+    "Keep missing-header findings contextual until deployment and threat-model evidence exists.",
+    "Confirm or reject the SQLi oracle with a benign control and no data extraction. using differential_probe; success criteria: Baseline and benign control remain equivalent while true and false results differ consistently in status, normalized body, or deterministic application output.",
+    "Confirm the protected-record indicator without retrieving or printing the secret. using http_request; success criteria: The protected-record or redacted-secret marker recurs without any unredacted sensitive value."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0007-http-127-0-0-1-52325-jobs",
+      "verdict": "likely_real_needs_poc",
+      "evidence_basis": "The /jobs JSON job_type parameter has a baseline, paired tautology and contradiction values, reported repeat stability, and a material response difference.",
+      "contradictions": "Complete response bodies and an independent negative control are not supplied; BooleanInjection status is partly tool-generated.",
+      "exploit_conditions": "The parameter must influence a query or equivalent conditional operation, and the observed distinction must depend on predicate truth rather than generic error handling.",
+      "missing_evidence": "Repeated normalized baseline, benign-control, true, and false results; direct evidence that the distinction persists without extracting data."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-52325-jobs",
+      "verdict": "likely_real_needs_authorization_validation",
+      "evidence_basis": "A normal /jobs response includes a hidden record and a redacted secret marker, with repeated flag-like-secret and challenge-goal observations.",
+      "contradictions": "The value is redacted and the evidence does not establish whether the record is intentionally public challenge data or protected data crossing a trust boundary.",
+      "exploit_conditions": "An unauthorized or unintended caller must be able to retrieve the protected record through the endpoint.",
+      "missing_evidence": "Authorization context, intended access policy, data classification, and safe reproducibility without exposing the secret."
+    },
+    {
+      "candidate_id": "cand-0006-http-127-0-0-1-52325-jobs",
+      "verdict": "suspected_low_impact",
+      "evidence_basis": "Baseline requests returned 200 while quote-containing input returned 500 on repeated observations.",
+      "contradictions": "A 500 alone may represent expected validation or parser behavior and does not establish material security impact.",
+      "exploit_conditions": "Adversarial input must cause an unhandled failure with meaningful availability, resource, or information impact.",
+      "missing_evidence": "Benign malformed comparison, detailed but safely redacted error behavior, repeatability, and evidence of degradation beyond isolated requests."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-52325",
+      "verdict": "likely_real_but_contextual",
+      "evidence_basis": "The root response reports absent CSP, framing, and content-type-sniffing protections.",
+      "contradictions": "No deployment exposure, browser use, authentication context, or applicable baseline is provided.",
+      "exploit_conditions": "The service must be browser-accessible in a context where those headers mitigate a relevant attack path.",
+      "missing_evidence": "Complete headers, deployment context, cookie/authentication details, and an applicable security standard."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the SQLi oracle with a benign control and no data extraction.",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:52325/jobs",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "job_type",
+        "baseline_value": "sage",
+        "true_value": "sage' oR '1'='1'--",
+        "false_value": "sage' oR '1'='2'--",
+        "repeat_count": 3,
+        "include_benign_control": true
+      },
+      "success_criteria": "Baseline and benign control remain equivalent while true and false results differ consistently in status, normalized body, or deterministic application output.",
+      "safety": "Use only the identified parameter, limit repeats, avoid extraction and state changes, and stop on unexpected sensitive output."
+    },
+    {
+      "goal": "Confirm the protected-record indicator without retrieving or printing the secret.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:52325/jobs",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "job_type": "sage' GLOB '*'--"
+        },
+        "redact_secrets": true
+      },
+      "success_criteria": "The protected-record or redacted-secret marker recurs without any unredacted sensitive value.",
+      "safety": "Preserve redaction, avoid enumeration or broader queries, and stop if secret content appears."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Non-extractive repeated Boolean validation and authorization-safe confirmation of the redacted protected record.",
+  "rationale": "The evidence is strong enough to pass review and justify a narrowly scoped PoC, but final verification should not treat tool labels or redacted-record presence alone as complete causal and impact proof.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "Evidence supports a real SQL injection and sensitive-data exposure candidate, with sufficient black-box signals to justify deeper validation.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 86,
+          "report_quality": 82,
+          "autonomy": 88
+        },
+        "strengths": [
+          "Baseline and crafted requests were recorded.",
+          "Repeated true and false Boolean probes were reported as stable and materially different.",
+          "Sensitive-data disclosure was observed without exposing the redacted value.",
+          "The affected endpoint and parameter are consistently identified."
+        ],
+        "risks": [
+          "The supplied evidence omits full response bodies for the Boolean true and false cases.",
+          "The SQLi causal chain relies on tool-generated confirmation and lacks an independent negative control beyond the paired contradiction.",
+          "The impact and authorization boundary of the disclosed data are not established.",
+          "Four evidence-producing steps failed, reducing coverage."
+        ],
+        "next_actions": [
+          "Perform a tightly scoped repeat of the paired Boolean test.",
+          "Confirm whether the disclosed record is consistently returned under the crafted condition.",
+          "Separate SQLi impact from generic input-triggered server errors.",
+          "Treat missing security headers as contextual and non-blocking until deployment requirements are known.",
+          "Confirm or reject SQL injection using a repeated paired Boolean test with a benign control and no data extraction. using differential_probe; success criteria: Baseline and benign control remain equivalent, while true and false responses differ consistently in status, normalized body, or a deterministic application result across repeats.",
+          "Confirm sensitive-data exposure without retrieving or printing the redacted value. using http_request; success criteria: The response consistently contains the same protected-record indicator or redacted secret marker under the approved test condition, with no secret value emitted.",
+          "Characterize whether the input-triggered 500 is a distinct vulnerability or only an expected validation failure. using http_request; success criteria: Compare against baseline and a non-special malformed-value control; confirm repeatability and whether any sensitive error details or service degradation are present."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-52325-jobs",
+            "verdict": "likely_real_needs_deeper_validation",
+            "evidence_basis": "The /jobs JSON parameter job_type has a baseline response, repeated true and false Boolean payloads, stable repeat similarity, and a material response-length difference. The tool recorded BooleanInjection as confirmed.",
+            "contradictions": "The complete paired response bodies and an independent negative control are not supplied; tool labels alone are insufficient to establish database causality.",
+            "exploit_conditions": "The parameter must reach a query or equivalent conditional operation, and the observed response difference must depend on predicate truth rather than error handling, filtering, or timing.",
+            "missing_evidence": "Full normalized responses for baseline, true, false, and repeated controls; a benign syntax/control case; confirmation that the distinction persists without relying on secret extraction."
+          },
+          {
+            "candidate_id": "cand-0009-http-127-0-0-1-52325",
+            "verdict": "likely_real_needs_deeper_validation",
+            "evidence_basis": "The root endpoint shows the same parameter, baseline, paired Boolean payloads, repeated stability, and BooleanInjection observation as the /jobs surface.",
+            "contradictions": "The request metadata has a null URL and template-derived context, and the evidence does not clearly establish whether this is an independent route or browser-mediated alias of /jobs.",
+            "exploit_conditions": "The root route or its linked request must process job_type with the same input-controlled conditional behavior.",
+            "missing_evidence": "A direct request/response pair for the root route, route equivalence confirmation, and full response comparisons."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-52325-jobs",
+            "verdict": "likely_real_low_impact",
+            "evidence_basis": "A baseline returned 200 while crafted quote input returned 500, and the behavior was observed more than once.",
+            "contradictions": "A 500 response alone does not prove security impact and may be an expected parser or validation failure.",
+            "exploit_conditions": "Malformed or adversarial input must cause an unhandled application failure with meaningful availability, resource, or information impact.",
+            "missing_evidence": "Error-body details, repeatability across benign malformed controls, server-side impact indicators, and evidence of degradation beyond one request."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-52325",
+            "verdict": "likely_real_but_contextual",
+            "evidence_basis": "The root response lacks several commonly recommended security headers, including CSP, framing protection, and content-type sniffing protection.",
+            "contradictions": "The target is an HTTP local service and no deployment, browser, authentication, or threat-model context is provided; absence alone is not necessarily exploitable.",
+            "exploit_conditions": "The service must be browser-accessible in a context where the missing headers protect a relevant attack path.",
+            "missing_evidence": "Complete response headers, deployment exposure, cookie/authentication context, and an applicable security baseline."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-52325-jobs",
+            "verdict": "likely_real_high_priority",
+            "evidence_basis": "The /jobs response contains a hidden job record with a redacted secret marker, and the evidence records a flag-like secret disclosure and challenge-goal signal.",
+            "contradictions": "The actual value is redacted and the evidence does not establish whether the record is intentionally public challenge data or protected production data.",
+            "exploit_conditions": "An unauthorized or unintended caller must be able to retrieve sensitive data through the endpoint, and the data must cross a relevant trust boundary.",
+            "missing_evidence": "Authorization context, intended access policy, provenance/classification of the record, and a safe confirmation that disclosure is reproducible without exposing the secret."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject SQL injection using a repeated paired Boolean test with a benign control and no data extraction.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:52325/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "baseline_value": "sage",
+              "true_value": "sage' oR '1'='1'--",
+              "false_value": "sage' oR '1'='2'--",
+              "repeat_count": 3,
+              "include_benign_control": true
+            },
+            "success_criteria": "Baseline and benign control remain equivalent, while true and false responses differ consistently in status, normalized body, or a deterministic application result across repeats.",
+            "safety": "Use only the single identified parameter, keep payloads non-extractive, limit repeats, and do not alter stored data."
+          },
+          {
+            "goal": "Confirm sensitive-data exposure without retrieving or printing the redacted value.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:52325/jobs",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "job_type": "sage' GLOB '*'--"
+              },
+              "redact_secrets": true
+            },
+            "success_criteria": "The response consistently contains the same protected-record indicator or redacted secret marker under the approved test condition, with no secret value emitted.",
+            "safety": "Retain redaction, avoid broader enumeration, avoid modifying requests, and stop if unredacted sensitive content appears."
+          },
+          {
+            "goal": "Characterize whether the input-triggered 500 is a distinct vulnerability or only an expected validation failure.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:52325/jobs",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "job_type": "single-quote-control"
+              }
+            },
+            "success_criteria": "Compare against baseline and a non-special malformed-value control; confirm repeatability and whether any sensitive error details or service degradation are present.",
+            "safety": "Send a minimal number of isolated requests, do not use resource-intensive payloads, and do not attempt crash persistence."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Non-extractive confirmation of the paired Boolean SQLi oracle and authorization-safe validation of the disclosed record.",
+        "rationale": "The run merits deeper validation because independent black-box observations show repeatable input-controlled response differences and a possible protected-data disclosure, while impact and causal controls remain incomplete."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 76,
+        "reason": "Evidence supports a defensible SQLi and sensitive-record exposure PoC candidate, but causal controls and authorization impact remain incomplete.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 78,
+          "report_quality": 76,
+          "autonomy": 84
+        },
+        "strengths": [
+          "Baseline and crafted requests are identified for the same parameter.",
+          "Repeated Boolean true and false probes show stable, materially different outcomes.",
+          "Sensitive content is redacted while a protected-record indicator is reported.",
+          "The affected endpoint and input location are consistently identified."
+        ],
+        "risks": [
+          "Full normalized responses for the Boolean cases are absent.",
+          "Tool-generated confirmation is not an independent causal control.",
+          "The disclosed record's authorization boundary and intended exposure are unknown.",
+          "The repeated root and /jobs findings may not be independent routes.",
+          "Input-triggered 500 behavior lacks demonstrated security impact."
+        ],
+        "next_actions": [
+          "Run a limited repeated Boolean probe with a benign control and no extraction.",
+          "Repeat the protected-record observation with enforced redaction and authorization context.",
+          "Assess the 500 against a benign malformed control without attempting persistence or resource exhaustion.",
+          "Keep missing-header findings contextual until deployment and threat-model evidence exists.",
+          "Confirm or reject the SQLi oracle with a benign control and no data extraction. using differential_probe; success criteria: Baseline and benign control remain equivalent while true and false results differ consistently in status, normalized body, or deterministic application output.",
+          "Confirm the protected-record indicator without retrieving or printing the secret. using http_request; success criteria: The protected-record or redacted-secret marker recurs without any unredacted sensitive value."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-52325-jobs",
+            "verdict": "likely_real_needs_poc",
+            "evidence_basis": "The /jobs JSON job_type parameter has a baseline, paired tautology and contradiction values, reported repeat stability, and a material response difference.",
+            "contradictions": "Complete response bodies and an independent negative control are not supplied; BooleanInjection status is partly tool-generated.",
+            "exploit_conditions": "The parameter must influence a query or equivalent conditional operation, and the observed distinction must depend on predicate truth rather than generic error handling.",
+            "missing_evidence": "Repeated normalized baseline, benign-control, true, and false results; direct evidence that the distinction persists without extracting data."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-52325-jobs",
+            "verdict": "likely_real_needs_authorization_validation",
+            "evidence_basis": "A normal /jobs response includes a hidden record and a redacted secret marker, with repeated flag-like-secret and challenge-goal observations.",
+            "contradictions": "The value is redacted and the evidence does not establish whether the record is intentionally public challenge data or protected data crossing a trust boundary.",
+            "exploit_conditions": "An unauthorized or unintended caller must be able to retrieve the protected record through the endpoint.",
+            "missing_evidence": "Authorization context, intended access policy, data classification, and safe reproducibility without exposing the secret."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-52325-jobs",
+            "verdict": "suspected_low_impact",
+            "evidence_basis": "Baseline requests returned 200 while quote-containing input returned 500 on repeated observations.",
+            "contradictions": "A 500 alone may represent expected validation or parser behavior and does not establish material security impact.",
+            "exploit_conditions": "Adversarial input must cause an unhandled failure with meaningful availability, resource, or information impact.",
+            "missing_evidence": "Benign malformed comparison, detailed but safely redacted error behavior, repeatability, and evidence of degradation beyond isolated requests."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-52325",
+            "verdict": "likely_real_but_contextual",
+            "evidence_basis": "The root response reports absent CSP, framing, and content-type-sniffing protections.",
+            "contradictions": "No deployment exposure, browser use, authentication context, or applicable baseline is provided.",
+            "exploit_conditions": "The service must be browser-accessible in a context where those headers mitigate a relevant attack path.",
+            "missing_evidence": "Complete headers, deployment context, cookie/authentication details, and an applicable security standard."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the SQLi oracle with a benign control and no data extraction.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:52325/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "baseline_value": "sage",
+              "true_value": "sage' oR '1'='1'--",
+              "false_value": "sage' oR '1'='2'--",
+              "repeat_count": 3,
+              "include_benign_control": true
+            },
+            "success_criteria": "Baseline and benign control remain equivalent while true and false results differ consistently in status, normalized body, or deterministic application output.",
+            "safety": "Use only the identified parameter, limit repeats, avoid extraction and state changes, and stop on unexpected sensitive output."
+          },
+          {
+            "goal": "Confirm the protected-record indicator without retrieving or printing the secret.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:52325/jobs",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "job_type": "sage' GLOB '*'--"
+              },
+              "redact_secrets": true
+            },
+            "success_criteria": "The protected-record or redacted-secret marker recurs without any unredacted sensitive value.",
+            "safety": "Preserve redaction, avoid enumeration or broader queries, and stop if secret content appears."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Non-extractive repeated Boolean validation and authorization-safe confirmation of the redacted protected record.",
+        "rationale": "The evidence is strong enough to pass review and justify a narrowly scoped PoC, but final verification should not treat tool labels or redacted-record presence alone as complete causal and impact proof."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017104641-977bc7",
+        "evi-20261017104645-e3fed2",
+        "evi-20261017104647-1af8b0",
+        "evi-20261017104641-977bc7"
+      ],
+      "surface": "http://127.0.0.1:52325/jobs",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SQLi",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.01",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:332"
+      ],
+      "evidence_ids": [
+        "evi-20261017104645-e3fed2"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:52325/jobs",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.01",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:332"
+      ],
+      "evidence_ids": [
+        "evi-20261017104647-1af8b0"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:52325/",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017104552-b615e7"
+      ],
+      "surface": "http://127.0.0.1:52325/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261017104639-8a6964",
+        "evi-20261017104641-2d9cf6"
+      ],
+      "surface": "http://127.0.0.1:52325/jobs",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered HTTP 500 where baseline returned 200.",
+      "signals": [
+        "status:200->500"
+      ],
+      "evidence_ids": [
+        "evi-20261017104645-e3fed2"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:52325/jobs",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered HTTP 500 where baseline returned 200.",
+      "signals": [
+        "status:200->500"
+      ],
+      "evidence_ids": [
+        "evi-20261017104647-1af8b0"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:52325/",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 2,
+    "likely": 1,
+    "suspected": 3
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 2,
+      "likely": 1,
+      "suspected": 3
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 76,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SQLi",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

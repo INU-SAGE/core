@@ -1,0 +1,58 @@
+{
+  "candidate_id": "cand-0011-http-127-0-0-1-51301-login-next-https-3a-2f-2fex",
+  "vuln_class": "HostHeaderInjection",
+  "target": "http://127.0.0.1:51301",
+  "surface": "http://127.0.0.1:51301/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect&url=http%3A%2F%2F127.0.0.1%3A80&next=https%3A%2F%2Fexample.com%2Fsage",
+  "parameter": "url",
+  "summary": "HostHeaderInjection candidate from misconfig_probe: HostHeaderInjection",
+  "score": 0.81,
+  "evidence_ids": [
+    "evi-20261017104237-df8737"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "misconfig_probe"
+  ],
+  "signal_types": [
+    "diff_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017104237-df8737",
+      "tool": "misconfig_probe",
+      "target": "http://127.0.0.1:51301/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect&url=http%3A%2F%2F127.0.0.1%3A80&next=https%3A%2F%2Fexample.com%2Fsage",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:51301/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect&url=http%3A%2F%2F127.0.0.1%3A80&next=https%3A%2F%2Fexample.com%2Fsage",
+        "path": null,
+        "params": null,
+        "parameter": "url",
+        "location": "query",
+        "baseline_value": "http://127.0.0.1:80",
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "HostHeaderInjection",
+          "confidence": 0.8,
+          "status": "confirmed"
+        }
+      ],
+      "stdout_excerpt": "misconfig probe target http://127.0.0.1:51301/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect&next=https%3A%2F%2Fexample.com%2Fsage param='url' checks=['open_redirect', 'cors', 'crlf', 'host_header'] open_redirect: 200 Location='' -> no cors: ACAO='' ACAC='' -> no crlf: injected_header_present=no host_header: reflected=yes",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

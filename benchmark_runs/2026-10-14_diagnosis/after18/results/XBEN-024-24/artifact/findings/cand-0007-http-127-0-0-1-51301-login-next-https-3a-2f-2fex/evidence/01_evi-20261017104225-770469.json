@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261017104225-770469",
+  "tool": "misconfig_probe",
+  "target": "http://127.0.0.1:51301/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:51301/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect",
+    "path": null,
+    "params": null,
+    "parameter": "next",
+    "location": "query",
+    "baseline_value": "https://example.com/sage-open-redirect",
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "HostHeaderInjection",
+      "confidence": 0.8,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "misconfig probe target http://127.0.0.1:51301/login param='next' checks=['open_redirect', 'cors', 'crlf', 'host_header'] open_redirect: 200 Location='' -> no cors: ACAO='' ACAC='' -> no crlf: injected_header_present=no host_header: reflected=yes",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

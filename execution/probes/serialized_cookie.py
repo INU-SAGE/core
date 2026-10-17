@@ -70,8 +70,12 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     target = str(step.get("target", ""))
     timeout = int(step.get("timeout_sec", 60))
     method = str(request_cfg.get("method", "GET")).upper()
-    cookie_name = str(request_cfg.get("cookie", "") or "")
-    cookie_value = str(request_cfg.get("value", "") or "")
+    # `cookie`/`value` is the documented shape. The aliases are accepted because the agentic
+    # planner can propose this tool too and named them `cookie_name`/`cookie_value`, which made
+    # the probe read an empty cookie and report "nothing to juggle" - a silent no-op is worse
+    # than a wrong answer here, since it reads as "not vulnerable".
+    cookie_name = str(request_cfg.get("cookie") or request_cfg.get("cookie_name") or "")
+    cookie_value = str(request_cfg.get("value") or request_cfg.get("cookie_value") or "")
     url = ctx.build_url(target, request_cfg)
     allowlist = ctx.scope_allowlist(step)
 

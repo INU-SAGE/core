@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261017103241-5a4d9d",
+  "tool": "dom_xss_probe",
+  "target": "http://127.0.0.1:50074/page?q=%3Cscript%3Ealert%28%27XSS%27%29%3C%2Fscript%3E",
+  "request": {
+    "method": null,
+    "url": "http://127.0.0.1:50074/page?q=%3Cscript%3Ealert%28%27XSS%27%29%3C%2Fscript%3E",
+    "path": null,
+    "params": null,
+    "parameter": "q",
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "ReflectedXSS",
+      "confidence": 0.95,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "dom_xss_probe http://127.0.0.1:50074/page?q=%3Cscript%3Ealert%28%27XSS%27%29%3C%2Fscript%3E param='q' marker=SAGEXSS59e8e86dca8e escalate: context=unknown +6 payloads EXECUTED via form_input#0",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

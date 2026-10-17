@@ -302,7 +302,7 @@ tools:
 
   serialized_cookie_probe:
     category: agent
-    summary: "Type-juggle a serialized session cookie: confirm a loose-comparison auth bypass without guessing any secret"
+    summary: "Type-juggle a serialized session cookie: confirm a loose-comparison auth bypass without guessing any secret. params: cookie (name), value (observed cookie value), url"
     install:
       method: system
       bin: "sh"

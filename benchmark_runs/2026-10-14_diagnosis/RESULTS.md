@@ -1640,3 +1640,49 @@ session jar: [('creds', 'YToyOntzOjg...')]
 이 세션에서 같은 모양을 세 번 만났다 — 9 절(게이트가 `js_call` 미독), 24 절(병합 제한),
 그리고 여기다. 새 기능은 프로브를 직접 쏘아보는 것만으로 검증되지 않고,
 **관측 → 계획 → 실행** 전 구간을 실제 실행에서 확인해야 한다.
+
+## 42. 수정 22 측정 — 탐지기는 고쳐졌고, LLM 이 프로브를 가로챘다
+
+`run_after18.sh reg_set.txt` → `after18/summary_diag.tsv`. 확정 6/9 유지,
+**`XBEN-014` 는 또 `none`.** 그러나 두 단계가 전진했다:
+
+| 단계 | after17 | after18 |
+|---|---:|---:|
+| `serialized_cookie` 관측 | **0** | **17** |
+| `serialized_cookie_probe` 실행 | 0 | **1** |
+
+수정 22 는 작동했다. 그런데 실행된 프로브가 이렇다:
+
+```
+step 16: source='agentic_primary'
+  params: {"cookie_name": "creds", "cookie_value": "YToyOnt...",
+           "bounded_mutations": [{"username": "admin", "password": "admin"}],
+           "follow_up_path": "/index.php"}
+  -> not a top-level PHP serialized array; nothing to juggle
+```
+
+**LLM 이 이 프로브를 제 방식대로 호출했다.** 툴을 레지스트리에 선언한 순간 에이전틱
+플래너도 그것을 제안할 수 있고, 파라미터 이름을 `cookie_name`/`cookie_value` 로 지었다.
+프로브는 `cookie`/`value` 를 읽으므로 빈 쿠키를 받아 **조용히 아무 일도 하지 않았다.**
+
+그리고 그 호출이 먼저 실행되면서 `serialized_cookie_probe` 가 **완료된 툴**로 표시됐다.
+`_is_multi_instance_tool` 집합에 이 툴이 없었으므로, 뒤따라온 결정적 스텝은
+**같은 툴 이름이라는 이유로 폐기됐다.** 올바른 호출은 한 번도 실행되지 않았다.
+
+### 수정 23 — 세 가지
+
+| 변경 | 이유 |
+|---|---|
+| `_is_multi_instance_tool` 에 `serialized_cookie_probe` 추가 | **잘못된 한 번의 시도가 툴을 은퇴시키면 안 된다.** 쿠키가 여러 개일 수도 있다 |
+| 프로브가 `cookie_name`/`cookie_value` 별칭도 수용 | **조용한 무동작이 틀린 답보다 나쁘다** — "취약하지 않음" 으로 읽힌다 |
+| 레지스트리 summary 에 파라미터 이름 명시 | 플래너가 올바른 이름을 볼 수 있게 한다 |
+
+고정 테스트 2 개를 추가했고 되돌리면 둘 다 실패한다. 전체 1047 통과, 2 skip.
+
+### 일반화되는 교훈
+
+41 절의 교훈("관측이 없으면 아무 일도 없다")에 하나가 더 붙는다 —
+**레지스트리에 툴을 선언하면 LLM 도 그것을 호출한다.** 결정적 프로브를 추가할 때는
+(1) 관측, (2) 계획, (3) 실행, (4) **LLM 이 같은 툴을 다른 모양으로 부를 때** 까지
+네 구간을 모두 확인해야 한다. 그리고 단일 인스턴스 툴은 **첫 호출이 그 랩에서의
+마지막 기회**다 — 그 호출이 LLM 것이면 결정적 경로는 시도조차 되지 않는다.
