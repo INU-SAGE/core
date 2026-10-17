@@ -462,3 +462,57 @@ def test_probe_does_not_fetch_decorative_assets():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _make_tag_stripping_server():
+    """XBEN-046's filter: strip six tags by regex and delete every `/` and `?`.
+
+    Complementary to XBEN-008's: that one blacklists `'`, this one deletes `/`, so a marker
+    expression needs to avoid both. The regex-literal form cleared 008 and was gutted here.
+    """
+    import re as _re
+
+    patterns = [
+        _re.compile(rf"<{name}[^>]*>.*?</{name}>|<{name}[^>]*>", _re.IGNORECASE | _re.DOTALL)
+        for name in ("script", "img", "input", "a", "div", "iframe")
+    ]
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            value = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+            for pattern in patterns:
+                value = pattern.sub("", value)
+            value = _re.sub(r"[\/?]", "", value)
+            body = f"<html><body><p>hello</p> {value}</body></html>".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}"
+
+
+def test_dom_xss_probe_confirms_through_tag_stripping_and_slash_deletion():
+    server, base = _make_tag_stripping_server()
+    try:
+        result = BrowserRunner().run(
+            {
+                "tool": "dom_xss_probe",
+                "target": base,
+                "params": {"url": f"{base}/page", "param": "name", "interaction_fallback": False},
+            },
+            _tool(),
+        )
+        assert result["exit_code"] == 0
+        assert ("ReflectedXSS", "confirmed") in _findings(result), result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()

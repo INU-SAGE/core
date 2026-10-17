@@ -888,12 +888,15 @@ class BrowserRunner:
             if re.fullmatch(r"[A-Za-z0-9_-]{6,128}", requested_marker)
             else f"SAGEXSS{secrets.token_hex(6)}"
         )
-        # Quote-free on purpose: a filter that strips `'` - XBEN-008 blacklists it outright -
-        # would otherwise neutralise every payload at once, however the tag and handler vary.
-        # A regex literal's `.source` reproduces the marker string without any quote character.
-        set_marker = f"window.__SAGE_XSS=/{marker}/.source;console.log(window.__SAGE_XSS)"
+        # A template literal carries the marker without a quote or a slash, because the two
+        # labs that filter at this level filter complementary characters: XBEN-008 blacklists
+        # `'`, and XBEN-046 deletes every `/` and `?`. The regex-literal form used before
+        # cleared 008 and was silently gutted by 046 - its `/` delimiters were stripped, so
+        # every payload became inert while still looking well-formed in the request.
+        set_marker = f"window.__SAGE_XSS=`{marker}`;console.log(window.__SAGE_XSS)"
         # Token diversity matters as much as context: XBEN-008 blacklists script, svg, onload,
-        # onerror, onmouseover, onclick and onbegin, which covered every payload here.
+        # onerror, onmouseover, onclick and onbegin, and XBEN-046 strips the script, img, input,
+        # a, div and iframe tags outright - `details` survives both.
         # `details`/`ontoggle` auto-fires on parse and shares no token with that set, and it
         # substitutes for `svg`/`onload` rather than extending the list - both are plain tag
         # injections for the same context, and the count is what each probe costs in page

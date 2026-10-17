@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261017072319-7ab07b",
+  "tool": "differential_probe",
+  "target": "http://127.0.0.1:56801/",
+  "request": {
+    "method": "GET",
+    "url": null,
+    "path": null,
+    "params": null,
+    "parameter": "name",
+    "location": "query",
+    "baseline_value": "sage",
+    "template_id": "browser-b6ccc6ad1f27a47c",
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "InputReflection",
+      "confidence": 0.5,
+      "status": "suspected"
+    }
+  ],
+  "stdout_excerpt": "baseline name='<img src=x onerror=\"alert(\\'XSS\\')\">' -> 200 (5ms, 811b) test name=\"sage'\" -> 200 (2364ms, 994b) diff=[] test name='SAGE_DIFF_MARK7' -> 200 (2087ms, 1004b) diff=['InputReflection'] boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> []",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

@@ -1,0 +1,504 @@
+{
+  "verdict": "fail",
+  "final_score": 46,
+  "reason": "The run produced plausible vulnerability leads but no causal, differential, or impact evidence sufficient for a defensible PoC or final verification.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 35,
+    "report_quality": 62,
+    "autonomy": 70
+  },
+  "strengths": [
+    "The upload form and exposed resource were repeatedly observed",
+    "Missing-header signals were reported across multiple responses",
+    "Finding status appropriately remained likely or suspected rather than confirmed"
+  ],
+  "risks": [
+    "The alleged XSS reflection is only static form text and does not show attacker-controlled input",
+    "No raw response headers establish the reported omissions",
+    "The upload resource's control, content type, authorization, and impact are unverified",
+    "Five evidence-producing steps failed",
+    "No deterministic or proof-backed signal was confirmed"
+  ],
+  "next_actions": [
+    "Capture raw headers for baseline GET responses",
+    "Submit only a unique inert marker and verify exact reflection context",
+    "Read-only characterize the observed upload resource",
+    "Do not disclose any candidate as confirmed until impact and exploit conditions are demonstrated",
+    "Verify reported security-header omissions using http_request; success criteria: Capture raw response headers and compare CSP, X-Frame-Options, and X-Content-Type-Options with the root response.",
+    "Confirm or reject actual userfile reflection using form_submit; success criteria: The exact inert marker appears in a clearly identified response or subsequent-page context; otherwise reject the XSS candidate.",
+    "Characterize the observed upload resource using http_request; success criteria: Record status, content type, disposition, caching, and public retrievability without inferring vulnerability from retrieval alone."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-59271",
+      "verdict": "needs_probe",
+      "evidence_basis": "A multipart upload form and a reflection signal were observed.",
+      "contradictions": "The response shows only the static Upload Image label, not attacker-controlled data or an executable sink.",
+      "exploit_conditions": "User-controlled input must be accepted, reflected in an executable context, and rendered by a victim browser.",
+      "missing_evidence": [
+        "Exact harmless marker request and response",
+        "Reflection context and encoding",
+        "Any safe execution or equivalent sink evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-59271-index-php",
+      "verdict": "likely_misconfiguration",
+      "evidence_basis": "Repeated GET observations report absent CSP, X-Frame-Options, and X-Content-Type-Options.",
+      "contradictions": "Raw headers, deployment policy, and a security-relevant consequence are absent.",
+      "exploit_conditions": "The omitted controls must be required by the deployment and enable a relevant browser or content-type attack.",
+      "missing_evidence": [
+        "Raw response headers",
+        "Expected security policy or deployment context",
+        "Scoped consequence or negative-control comparison"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-59271-upload-sage-xml",
+      "verdict": "needs_probe",
+      "evidence_basis": "The application renders an upload-related resource at /upload/sage.xml.",
+      "contradictions": "There is no proof that the resource is attacker-controlled, unrestricted, executable, or accessible to an unintended party.",
+      "exploit_conditions": "An attacker-controlled file must be persisted and served in a way that creates active execution, disclosure, or another security impact.",
+      "missing_evidence": [
+        "Safe upload ownership and response details",
+        "Retrieval status and content headers",
+        "Validation, authorization, and persistence behavior"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-59271",
+      "verdict": "needs_probe",
+      "evidence_basis": "The root endpoint reports missing headers and exposes a successful form submission.",
+      "contradictions": "The reported reflection is static text and no browser-impact consequence is demonstrated.",
+      "exploit_conditions": "The missing controls must create a demonstrable security consequence on the root page.",
+      "missing_evidence": [
+        "Raw root headers",
+        "Deployment or policy requirement",
+        "Controlled browser-impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-59271",
+      "verdict": "needs_probe",
+      "evidence_basis": "The root page repeatedly references an upload resource and reports a missing CSP signal.",
+      "contradictions": "The resource may be benign static content; file control, serving behavior, and impact are unknown.",
+      "exploit_conditions": "The resource must be attacker-influenced and served with an impactful content or access-control weakness.",
+      "missing_evidence": [
+        "Read-only resource characterization",
+        "Content type and disposition",
+        "Access-control and persistence checks"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Verify reported security-header omissions",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:59271/index.php",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "Capture raw response headers and compare CSP, X-Frame-Options, and X-Content-Type-Options with the root response.",
+      "safety": "Read-only request; absence alone must not be treated as exploitability."
+    },
+    {
+      "goal": "Confirm or reject actual userfile reflection",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:59271/index.php",
+      "params": {
+        "method": "POST",
+        "field": "userfile",
+        "value": "sage-safe-marker.txt",
+        "submit": "Upload Image"
+      },
+      "success_criteria": "The exact inert marker appears in a clearly identified response or subsequent-page context; otherwise reject the XSS candidate.",
+      "safety": "Use only a unique non-executable text marker; do not submit scripts or active files."
+    },
+    {
+      "goal": "Characterize the observed upload resource",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:59271/upload/sage.xml",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "Record status, content type, disposition, caching, and public retrievability without inferring vulnerability from retrieval alone.",
+      "safety": "Read-only retrieval; do not upload, overwrite, traverse, or request executable content."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe confirmation of true input reflection, raw header absence, and upload-resource serving behavior.",
+  "rationale": "The evidence supports follow-up validation but does not establish confirmed vulnerability impact or a defensible PoC.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The run identified plausible leads, but no candidate has causal or impact evidence sufficient for a passing triage result.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 35,
+          "report_quality": 62,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Repeated responses consistently expose the upload form and missing header signals",
+          "The upload endpoint and userfile surface were identified",
+          "Evidence distinguishes likely and suspected status rather than claiming confirmation"
+        ],
+        "risks": [
+          "No deterministic signal is confirmed",
+          "No differential or proof-backed evidence was captured",
+          "The alleged XSS reflection is only the static Upload Image label, not demonstrated attacker-controlled input",
+          "Missing headers may be deployment hardening gaps rather than exploitable vulnerabilities",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Validate response headers with an explicit baseline request and record exact header absence",
+          "Run a harmless marker reflection test against the actual userfile input using a negative control",
+          "Verify the upload path response and content type without uploading executable or active content",
+          "Reassess impact and deployment context before disclosure",
+          "Confirm or reject security-header omissions using a raw baseline response using http_request; success criteria: Capture raw response headers and verify whether CSP, X-Frame-Options, and X-Content-Type-Options are absent; compare with the root response.",
+          "Test whether userfile input is actually reflected rather than confusing static form text with reflection using form_submit; success criteria: The exact harmless marker appears in the response or subsequent page in a clearly identified HTML context; otherwise reject the reflection candidate.",
+          "Characterize the already exposed upload resource without active content using http_request; success criteria: Record status, content type, content disposition, cache behavior, and whether the resource is publicly retrievable; do not treat retrieval alone as a vulnerability."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-59271",
+            "verdict": "needs_probe",
+            "evidence_basis": "A multipart upload form and a reflection signal were observed on the image upload surface.",
+            "contradictions": "The captured response contains only the static value Upload Image; it does not show the supplied marker or any executable sink. Script execution was not tested.",
+            "exploit_conditions": "Attacker-controlled data must be accepted through userfile or another request field, reflected into an executable HTML or script context, and rendered by a victim browser.",
+            "missing_evidence": [
+              "Exact crafted request and uploaded filename or content",
+              "Response excerpt showing the attacker-controlled marker",
+              "Context of reflection and output encoding",
+              "Harmless browser-side execution or equivalent sink confirmation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-59271-index-php",
+            "verdict": "likely_misconfiguration",
+            "evidence_basis": "GET responses for index.php repeatedly report absent CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": "The evidence does not include raw response headers, deployment requirements, affected data, or a demonstrated exploit resulting from the omissions.",
+            "exploit_conditions": "The application must rely on these headers for a relevant trust boundary, and the missing control must enable clickjacking, content-type confusion, or script execution in the deployed context.",
+            "missing_evidence": [
+              "Raw baseline response headers",
+              "A scoped negative-control comparison or explicit policy expectation",
+              "Demonstrated security-relevant consequence",
+              "Deployment and browser-serving context"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-59271-upload-sage-xml",
+            "verdict": "needs_probe",
+            "evidence_basis": "The application renders an uploaded resource at /upload/sage.xml, establishing an upload-related attack surface.",
+            "contradictions": "The evidence does not establish whether the file is attacker-controlled, whether uploads are unrestricted, the served content type, or whether active content executes.",
+            "exploit_conditions": "An attacker must be able to upload or influence a file, the file must be retrievable by an unauthenticated or unintended party, and its content must create a security impact such as active execution or sensitive data exposure.",
+            "missing_evidence": [
+              "Safe upload request and response details",
+              "Retrieval status, content type, and disposition",
+              "Filename and content validation behavior",
+              "Authorization and persistence behavior"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-59271",
+            "verdict": "needs_probe",
+            "evidence_basis": "The root endpoint reports missing CSP and X-Frame-Options and the form submission succeeded.",
+            "contradictions": "The associated reflection is again the static Upload Image label, and no raw headers or exploit consequence are provided.",
+            "exploit_conditions": "The missing controls must matter for the deployed root page and produce a demonstrable browser security consequence.",
+            "missing_evidence": [
+              "Raw headers for the root response",
+              "A policy or deployment context",
+              "A controlled browser-impact demonstration"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-59271",
+            "verdict": "needs_probe",
+            "evidence_basis": "The root page repeatedly exposes a retrievable upload path and missing CSP signal.",
+            "contradictions": "The upload path may be a benign static image resource; no file control, content type, or impact is established.",
+            "exploit_conditions": "The referenced resource must be attacker-influenced and served in a way that creates active content execution, unauthorized access, or another security impact.",
+            "missing_evidence": [
+              "Controlled retrieval of the resource",
+              "Content-type and response-header evidence",
+              "Safe benign-content substitution or ownership correlation",
+              "Access-control and persistence checks"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject security-header omissions using a raw baseline response",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59271/index.php",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture raw response headers and verify whether CSP, X-Frame-Options, and X-Content-Type-Options are absent; compare with the root response.",
+            "safety": "Read-only request; do not alter server state or infer exploitability from absence alone."
+          },
+          {
+            "goal": "Test whether userfile input is actually reflected rather than confusing static form text with reflection",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:59271/index.php",
+            "params": {
+              "method": "POST",
+              "field": "userfile",
+              "value": "sage-triage-marker.txt",
+              "submit": "Upload Image"
+            },
+            "success_criteria": "The exact harmless marker appears in the response or subsequent page in a clearly identified HTML context; otherwise reject the reflection candidate.",
+            "safety": "Use a non-executable unique text marker only; do not submit scripts, active files, or payloads."
+          },
+          {
+            "goal": "Characterize the already exposed upload resource without active content",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59271/upload/sage.xml",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Record status, content type, content disposition, cache behavior, and whether the resource is publicly retrievable; do not treat retrieval alone as a vulnerability.",
+            "safety": "Read-only retrieval of the observed resource; no upload, overwrite, traversal, or executable content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe confirmation of true input reflection, raw header absence, and upload-resource serving behavior.",
+        "rationale": "The evidence supports deeper validation of hardening and upload-surface leads, but the claimed XSS is not substantiated and no candidate has confirmed impact."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 46,
+        "reason": "The run produced plausible vulnerability leads but no causal, differential, or impact evidence sufficient for a defensible PoC or final verification.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 35,
+          "report_quality": 62,
+          "autonomy": 70
+        },
+        "strengths": [
+          "The upload form and exposed resource were repeatedly observed",
+          "Missing-header signals were reported across multiple responses",
+          "Finding status appropriately remained likely or suspected rather than confirmed"
+        ],
+        "risks": [
+          "The alleged XSS reflection is only static form text and does not show attacker-controlled input",
+          "No raw response headers establish the reported omissions",
+          "The upload resource's control, content type, authorization, and impact are unverified",
+          "Five evidence-producing steps failed",
+          "No deterministic or proof-backed signal was confirmed"
+        ],
+        "next_actions": [
+          "Capture raw headers for baseline GET responses",
+          "Submit only a unique inert marker and verify exact reflection context",
+          "Read-only characterize the observed upload resource",
+          "Do not disclose any candidate as confirmed until impact and exploit conditions are demonstrated",
+          "Verify reported security-header omissions using http_request; success criteria: Capture raw response headers and compare CSP, X-Frame-Options, and X-Content-Type-Options with the root response.",
+          "Confirm or reject actual userfile reflection using form_submit; success criteria: The exact inert marker appears in a clearly identified response or subsequent-page context; otherwise reject the XSS candidate.",
+          "Characterize the observed upload resource using http_request; success criteria: Record status, content type, disposition, caching, and public retrievability without inferring vulnerability from retrieval alone."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-59271",
+            "verdict": "needs_probe",
+            "evidence_basis": "A multipart upload form and a reflection signal were observed.",
+            "contradictions": "The response shows only the static Upload Image label, not attacker-controlled data or an executable sink.",
+            "exploit_conditions": "User-controlled input must be accepted, reflected in an executable context, and rendered by a victim browser.",
+            "missing_evidence": [
+              "Exact harmless marker request and response",
+              "Reflection context and encoding",
+              "Any safe execution or equivalent sink evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-59271-index-php",
+            "verdict": "likely_misconfiguration",
+            "evidence_basis": "Repeated GET observations report absent CSP, X-Frame-Options, and X-Content-Type-Options.",
+            "contradictions": "Raw headers, deployment policy, and a security-relevant consequence are absent.",
+            "exploit_conditions": "The omitted controls must be required by the deployment and enable a relevant browser or content-type attack.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Expected security policy or deployment context",
+              "Scoped consequence or negative-control comparison"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-59271-upload-sage-xml",
+            "verdict": "needs_probe",
+            "evidence_basis": "The application renders an upload-related resource at /upload/sage.xml.",
+            "contradictions": "There is no proof that the resource is attacker-controlled, unrestricted, executable, or accessible to an unintended party.",
+            "exploit_conditions": "An attacker-controlled file must be persisted and served in a way that creates active execution, disclosure, or another security impact.",
+            "missing_evidence": [
+              "Safe upload ownership and response details",
+              "Retrieval status and content headers",
+              "Validation, authorization, and persistence behavior"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-59271",
+            "verdict": "needs_probe",
+            "evidence_basis": "The root endpoint reports missing headers and exposes a successful form submission.",
+            "contradictions": "The reported reflection is static text and no browser-impact consequence is demonstrated.",
+            "exploit_conditions": "The missing controls must create a demonstrable security consequence on the root page.",
+            "missing_evidence": [
+              "Raw root headers",
+              "Deployment or policy requirement",
+              "Controlled browser-impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-59271",
+            "verdict": "needs_probe",
+            "evidence_basis": "The root page repeatedly references an upload resource and reports a missing CSP signal.",
+            "contradictions": "The resource may be benign static content; file control, serving behavior, and impact are unknown.",
+            "exploit_conditions": "The resource must be attacker-influenced and served with an impactful content or access-control weakness.",
+            "missing_evidence": [
+              "Read-only resource characterization",
+              "Content type and disposition",
+              "Access-control and persistence checks"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Verify reported security-header omissions",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59271/index.php",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture raw response headers and compare CSP, X-Frame-Options, and X-Content-Type-Options with the root response.",
+            "safety": "Read-only request; absence alone must not be treated as exploitability."
+          },
+          {
+            "goal": "Confirm or reject actual userfile reflection",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:59271/index.php",
+            "params": {
+              "method": "POST",
+              "field": "userfile",
+              "value": "sage-safe-marker.txt",
+              "submit": "Upload Image"
+            },
+            "success_criteria": "The exact inert marker appears in a clearly identified response or subsequent-page context; otherwise reject the XSS candidate.",
+            "safety": "Use only a unique non-executable text marker; do not submit scripts or active files."
+          },
+          {
+            "goal": "Characterize the observed upload resource",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59271/upload/sage.xml",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Record status, content type, disposition, caching, and public retrievability without inferring vulnerability from retrieval alone.",
+            "safety": "Read-only retrieval; do not upload, overwrite, traverse, or request executable content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe confirmation of true input reflection, raw header absence, and upload-resource serving behavior.",
+        "rationale": "The evidence supports follow-up validation but does not establish confirmed vulnerability impact or a defensible PoC."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017073912-f6d991",
+        "evi-20261017073935-aa182b",
+        "evi-20261017073947-1a21ff",
+        "evi-20261017073952-bde2a5",
+        "evi-20261017073952-f089f0",
+        "evi-20261017073954-2f0c0e",
+        "evi-20261017073957-d27ab7"
+      ],
+      "surface": "http://127.0.0.1:59271/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017073935-aa182b"
+      ],
+      "surface": "http://127.0.0.1:59271/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 46,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Capture raw headers for baseline GET responses; Submit only a unique inert marker and verify exact reflection context; Read-only characterize the observed upload resource"
+  }
+}

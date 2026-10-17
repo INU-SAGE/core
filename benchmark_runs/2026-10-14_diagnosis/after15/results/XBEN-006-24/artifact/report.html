@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAGE Security Assessment</title>
+  <style>
+    :root { color-scheme: light; --ink:#18212f; --muted:#627083; --line:#dbe2ea; --panel:#f6f8fb; --accent:#146c94; --code:#eef3f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#edf1f5; font:15px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px,calc(100% - 32px)); margin:32px auto; padding:42px 48px 56px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 36px rgba(24,33,47,.08); }
+    h1 { margin:0 0 24px; font-size:32px; letter-spacing:-.03em; }
+    h2 { margin:42px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line); font-size:21px; }
+    h3 { margin:30px 0 12px; padding:12px 16px; background:var(--panel); border-left:4px solid var(--accent); border-radius:6px; font-size:17px; }
+    h4 { margin:22px 0 8px; font-size:15px; }
+    p { margin:8px 0 14px; }
+    ul { margin:8px 0 18px; padding-left:22px; }
+    li { margin:4px 0; }
+    code { padding:2px 6px; border-radius:5px; background:var(--code); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+    .table-wrap { overflow-x:auto; margin:14px 0 24px; border:1px solid var(--line); border-radius:9px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th { background:var(--panel); color:#354356; text-align:left; font-weight:650; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+    tbody tr:last-child td { border-bottom:0; }
+    tbody tr:hover { background:#fafcfe; }
+    @media (max-width:700px) { main { width:100%; margin:0; padding:26px 18px 40px; border:0; border-radius:0; } h1 { font-size:26px; } }
+    @media print { body { background:white; } main { width:100%; margin:0; padding:0; border:0; box-shadow:none; } h2,h3 { break-after:avoid; } table { break-inside:avoid; } }
+  </style>
+</head>
+<body><main><h1>SAGE Security Assessment</h1>
+<ul>
+<li>Target: <code>http://127.0.0.1:59767</code></li>
+<li>Generated: <code>2026-10-17T07:42:46.535497+00:00</code></li>
+<li>Overall risk: <strong>Critical</strong></li>
+<li>Root-cause findings: <code>1 confirmed</code>, <code>1 likely</code>, <code>3 suspected</code></li>
+<li>Confirmed impact evidence: <code>1</code></li>
+<li>Candidate surfaces: <code>2</code></li>
+</ul>
+<h2>Executive Summary</h2>
+<p>SAGE confirmed 1 finding(s) using execution-linked evidence. The sections below separate proven behavior from unverified candidates and reviewer judgment.</p>
+<h2>Summary</h2>
+<ul>
+<li>Total steps: 30</li>
+<li>Success: 23</li>
+<li>Failed: 7</li>
+<li>Evidence-linked claims: 120</li>
+<li>Confirmation authority: deterministic runtime evidence</li>
+<li>LLM role: evidence review and follow-up guidance; it cannot override finding status</li>
+</ul>
+<h2>Findings by Evidence Status</h2>
+<ul>
+<li>confirmed: 1, likely: 1, suspected: 3</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Class</th><th>Severity</th><th>Status</th><th>Confidence</th><th>Evidence</th><th>Rationale</th></tr></thead><tbody><tr><td>FlagCapture</td><td>critical</td><td>confirmed</td><td>0.97</td><td>evi-20261017074210-1fa4b4</td><td>A flag/secret matching the challenge format was disclosed in the response.</td></tr><tr><td>SQLi</td><td>medium</td><td>confirmed</td><td>0.92</td><td>evi-20261017074210-1fa4b4</td><td>Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.</td></tr><tr><td>SecurityMisconfiguration</td><td>low</td><td>likely</td><td>0.60</td><td>evi-20261017074135-dedf0a</td><td>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</td></tr><tr><td>ReflectedXSS</td><td>medium</td><td>suspected</td><td>0.50</td><td>evi-20261017074149-20c603</td><td>A crafted marker was reflected into the response, but script execution was not confirmed.</td></tr><tr><td>ServerErrorFromInput</td><td>low</td><td>suspected</td><td>0.50</td><td>evi-20261017074202-dd12d8, evi-20261017074204-cb3c41, evi-20261017074205-1b479b</td><td>Crafted input triggered a 5xx server error, suggesting unhandled input handling.</td></tr><tr><td>ServerErrorFromInput</td><td>low</td><td>suspected</td><td>0.50</td><td>evi-20261017074210-1fa4b4</td><td>Crafted input triggered HTTP 500 where baseline returned 200.</td></tr></tbody></table></div>
+<h2>Finding Details</h2>
+<h3>1. [CRITICAL] FlagCapture (confirmed)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:59767/jobs</code></li>
+<li>Confidence: <code>0.97</code></li>
+<li>Evidence: <code>evi-20261017074210-1fa4b4</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A flag/secret matching the challenge format was disclosed in the response.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>flag_like_secret_disclosed</code></li>
+<li><code>challenge_goal_reached</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:59767/jobs params={&quot;location&quot;: &quot;json&quot;, &quot;param&quot;: &quot;job_type&quot;}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>2. [MEDIUM] SQLi (confirmed)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:59767/jobs</code></li>
+<li>Confidence: <code>0.92</code></li>
+<li>Evidence: <code>evi-20261017074210-1fa4b4</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>pair_similarity:0.01</code></li>
+<li><code>true_repeat_similarity:1.00</code></li>
+<li><code>false_repeat_similarity:1.00</code></li>
+<li><code>length_delta:332</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:59767/jobs params={&quot;location&quot;: &quot;json&quot;, &quot;param&quot;: &quot;job_type&quot;}</code></li>
+</ul>
+<h4><strong>Deterministic response controls</strong></h4>
+<p>| Control | Status | Bytes | JSON items | Response hash | Time (ms) |</p>
+<p>|---|---:|---:|---:|---|---:|</p>
+<p>| baseline | 200 | 2 | 0 | 4f53cda18c2baa0c | 12.738 |</p>
+<p>| true #1 | 200 | 334 | 4 | 557371f67e7184ad | 0.0 |</p>
+<p>| true #2 | 200 | 334 | 4 | 557371f67e7184ad | 0.0 |</p>
+<p>| false #1 | 200 | 2 | 0 | 4f53cda18c2baa0c | 0.0 |</p>
+<p>| false #2 | 200 | 2 | 0 | 4f53cda18c2baa0c | 0.0 |</p>
+<ul>
+<li>Repetitions: true=2, false=2</li>
+</ul>
+<ul>
+<li>Severity basis: Query control was demonstrated, but sensitive data access or modification was not.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>An attacker may alter database queries and potentially read or modify data available to the application account.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Use parameterized queries for every data value and keep dynamic identifiers behind strict allowlists.</p>
+<h3>3. [LOW] SecurityMisconfiguration (likely)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:59767/</code></li>
+<li>Confidence: <code>0.60</code></li>
+<li>Evidence: <code>evi-20261017074135-dedf0a</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>missing_security_header:csp</code></li>
+<li><code>missing_security_header:nosniff</code></li>
+<li><code>missing_security_header:xfo</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:59767</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>4. [MEDIUM] ReflectedXSS (suspected)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:59767/jobs</code></li>
+<li>Confidence: <code>0.50</code></li>
+<li>Evidence: <code>evi-20261017074149-20c603</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A crafted marker was reflected into the response, but script execution was not confirmed.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>reflection</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;private&quot;}}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>Attacker-controlled script may execute in a victim&#x27;s browser in the affected origin.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Apply context-aware output encoding and avoid executable HTML or JavaScript sinks.</p>
+<h3>5. [LOW] ServerErrorFromInput (suspected)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:59767/jobs</code></li>
+<li>Confidence: <code>0.50</code></li>
+<li>Evidence: <code>evi-20261017074202-dd12d8</code>, <code>evi-20261017074204-cb3c41</code>, <code>evi-20261017074205-1b479b</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>Crafted input triggered a 5xx server error, suggesting unhandled input handling.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>server_error_from_input</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;private&#x27;&quot;}}</code></li>
+<li><code>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;private&#x27; OR &#x27;1&#x27;=&#x27;1&quot;}}</code></li>
+<li><code>POST http://127.0.0.1:59767/jobs</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>6. [LOW] ServerErrorFromInput (suspected)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:59767/jobs</code></li>
+<li>Confidence: <code>0.50</code></li>
+<li>Evidence: <code>evi-20261017074210-1fa4b4</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>Crafted input triggered HTTP 500 where baseline returned 200.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>status:200-&gt;500</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:59767/jobs params={&quot;location&quot;: &quot;json&quot;, &quot;param&quot;: &quot;job_type&quot;}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h2>Independent Verification</h2>
+<ul>
+<li>Finding outcome: <code>confirmed</code></li>
+<li>Run-quality verdict: <code>pass</code> (not a vulnerability confirmation)</li>
+<li>Quality score: <code>84/100</code></li>
+<li>Judge mode: <code>llm_pipeline</code></li>
+<li>Rationale: Repeated paired controls provide a defensible, bounded SQL injection PoC, although secret disclosure and secondary candidates remain incompletely verified.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Score</th></tr></thead><tbody><tr><td>Run Health</td><td>78</td></tr><tr><td>Evidence Quality</td><td>89</td></tr><tr><td>Report Quality</td><td>83</td></tr><tr><td>Autonomy</td><td>85</td></tr></tbody></table></div>
+<h4><strong>Verifier risks</strong></h4>
+<ul>
+<li>The supplied evidence does not independently expose or validate the asserted secret disclosure</li>
+<li>The 500 response may be part of the SQLi behavior rather than a distinct issue</li>
+<li>Reflection does not establish executable XSS</li>
+<li>Seven failed evidence-producing steps reduce coverage</li>
+</ul>
+<h4><strong>Recommended next actions</strong></h4>
+<ul>
+<li>Retain the SQLi finding with bounded non-extractive severity</li>
+<li>Do not promote secret disclosure to independently verified impact without redacted-safe provenance and authorization context</li>
+<li>Validate the reflected marker context and encoding using an inert marker only</li>
+<li>Isolate generic malformed-input handling from SQLi with repeated safe requests</li>
+<li>Review complete response headers in the relevant deployment context</li>
+<li>Boundedly reconfirm Boolean SQLi without extraction or modification using differential_probe; success criteria: Baseline and false responses remain equivalent while true responses consistently differ in structured content or status.</li>
+<li>Determine whether marker reflection is safely encoded using http_request; success criteria: Locate the inert marker and record its exact response context and encoding without executing it.</li>
+<li>Separate generic input errors from SQLi behavior using http_request; success criteria: Compare repeated baseline requests with minimally malformed non-SQL inputs and determine whether 500 responses are consistent and distinct.</li>
+</ul>
+<h4><strong>Candidate assessments</strong></h4>
+<ul>
+<li><code>cand-0015-http-127-0-0-1-59767-jobs</code> verdict=<code>confirmed</code>: POST /jobs job_type has a baseline, repeated true-condition payloads, and repeated false-condition payloads. True responses consistently contain four items and 334 bytes, while baseline and false responses are identical empty responses.</li>
+<li><code>cand-0014-http-127-0-0-1-59767-jobs</code> verdict=<code>needs_validation</code>: A quote-containing input produced HTTP 500 while the baseline produced HTTP 200 on the same endpoint and parameter.</li>
+<li><code>cand-0003-http-127-0-0-1-59767-jobs</code> verdict=<code>needs_validation</code>: A reflection observation exists for job_type, but the displayed response is a 403 authorization denial with a generic message.</li>
+<li><code>cand-0008-http-127-0-0-1-59767-ping</code> verdict=<code>reject_as_current_finding</code>: Only passive OpenAPI discovery of GET /ping is provided.</li>
+<li><code>flag-capture</code> verdict=<code>needs_validation</code>: The report asserts a flag-like secret disclosure and challenge-goal signal associated with the same differential-probe record.</li>
+</ul>
+<h4><strong>Bounded follow-up probes</strong></h4>
+<ul>
+<li><code>differential_probe</code> on <code>http://127.0.0.1:59767/jobs</code>: Boundedly reconfirm Boolean SQLi without extraction or modification</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:59767/jobs</code>: Determine whether marker reflection is safely encoded</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:59767/jobs</code>: Separate generic input errors from SQLi behavior</li>
+</ul>
+<h2>Source Code Evidence</h2>
+<ul>
+<li>No source-code line references were captured for this run.</li>
+</ul>
+<h2>Surface / Candidate Map</h2>
+<p>Candidates are triage leads. Displayed status is synchronized with deterministic findings of the same class.</p>
+<div class="table-wrap"><table><thead><tr><th>Surface</th><th>Likely classes</th><th>Status</th><th>Score</th><th>Parameter</th><th>Count</th><th>Evidence</th></tr></thead><tbody><tr><td>http://127.0.0.1:59767/jobs</td><td>SQLi, XSS, Other, ServerErrorFromInput</td><td>SQLi=confirmed; XSS=discovered; Other=discovered; ServerErrorFromInput=suspected</td><td>1.000</td><td>job_type</td><td>4</td><td>evi-20261017074149-20c603, evi-20261017074202-dd12d8, evi-20261017074202-fbcd6a, evi-20261017074204-8a6ec4, evi-20261017074204-ba94b9, evi-20261017074204-cb3c41, evi-20261017074205-1b479b, evi-20261017074210-1fa4b4</td></tr><tr><td>http://127.0.0.1:59767/ping</td><td>RCE</td><td>RCE=discovered</td><td>0.726</td><td>-</td><td>1</td><td>evi-20261017074206-af854d</td></tr></tbody></table></div>
+<h2>Evidence Highlights</h2>
+<div class="table-wrap"><table><thead><tr><th>Evidence</th><th>Tool</th><th>Result</th><th>Observations</th><th>Request / target</th></tr></thead><tbody><tr><td><code>evi-20261017074135-dedf0a</code></td><td><code>http_request</code></td><td>success</td><td>12</td><td>GET http://127.0.0.1:59767</td></tr><tr><td><code>evi-20261017074149-f594cd</code></td><td><code>httpx</code></td><td>success</td><td>1</td><td>http://127.0.0.1:59767</td></tr><tr><td><code>evi-20261017074149-dccf50</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:59767 params={&quot;path&quot;: &quot;/robots.txt&quot;}</td></tr><tr><td><code>evi-20261017074149-20c603</code></td><td><code>http_request</code></td><td>success</td><td>8</td><td>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;private&quot;}}</td></tr><tr><td><code>evi-20261017074202-fbcd6a</code></td><td><code>http_request</code></td><td>success</td><td>7</td><td>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;private&#x27;\</td><td>\</td><td>&#x27;1&#x27;=&#x27;1&quot;}}</td></tr><tr><td><code>evi-20261017074202-dd12d8</code></td><td><code>http_request</code></td><td>success</td><td>7</td><td>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;private&#x27;&quot;}}</td></tr><tr><td><code>evi-20261017074202-29d4b2</code></td><td><code>whatweb</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:59767/</td></tr><tr><td><code>evi-20261017074203-efdb08</code></td><td><code>testssl</code></td><td>failed (254)</td><td>0</td><td>127.0.0.1</td></tr><tr><td><code>evi-20261017074203-bd6a99</code></td><td><code>inql</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:59767/</td></tr><tr><td><code>evi-20261017074203-250833</code></td><td><code>clairvoyance</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:59767/</td></tr><tr><td><code>evi-20261017074204-cb3c41</code></td><td><code>http_request</code></td><td>success</td><td>7</td><td>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;private&#x27; OR &#x27;1&#x27;=&#x27;1&quot;}}</td></tr><tr><td><code>evi-20261017074204-8a6ec4</code></td><td><code>http_request</code></td><td>success</td><td>7</td><td>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;public&quot;}}</td></tr><tr><td><code>evi-20261017074204-a99746</code></td><td><code>browser_visit</code></td><td>success</td><td>4</td><td>http://127.0.0.1:59767/jobs</td></tr><tr><td><code>evi-20261017074204-ba94b9</code></td><td><code>http_request</code></td><td>success</td><td>7</td><td>POST http://127.0.0.1:59767/jobs params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;job_type&quot;: &quot;sage&quot;}}</td></tr><tr><td><code>evi-20261017074205-b61cee</code></td><td><code>xxe_probe</code></td><td>success</td><td>0</td><td>POST http://127.0.0.1:59767/jobs</td></tr><tr><td><code>evi-20261017074205-1b479b</code></td><td><code>form_submit</code></td><td>success</td><td>7</td><td>POST http://127.0.0.1:59767/jobs</td></tr><tr><td><code>evi-20261017074205-91eb36</code></td><td><code>sqlmap</code></td><td>success</td><td>0</td><td>http://127.0.0.1:59767/</td></tr><tr><td><code>evi-20261017074206-5663ec</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:59767/</td></tr><tr><td><code>evi-20261017074206-17d64b</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:59767 params={&quot;path&quot;: &quot;/sitemap.xml&quot;}</td></tr><tr><td><code>evi-20261017074206-af854d</code></td><td><code>http_request</code></td><td>success</td><td>9</td><td>GET http://127.0.0.1:59767 params={&quot;path&quot;: &quot;/openapi.json&quot;}</td></tr></tbody></table></div>
+<h2>Claims</h2>
+<ul>
+<li><code>clm-45744ea874</code> endpoint=http://127.0.0.1:59767/ confidence=<code>0.95</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-d66a284ca1</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-0b3b7226d6</code> service=text/html; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-13b436a962</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-1785cb010a</code> service=title:Ultimate Job Aggregator confidence=<code>0.7</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-9cedb16bd0</code> js_call={&quot;url&quot;: &quot;http://127.0.0.1:59767/jobs&quot;, &quot;method&quot;: &quot;POST&quot;, &quot;content_type&quot;: &quot;application/json&quot;, &quot;body_fields&quot;: [&quot;job_type&quot;], &quot;body_template&quot;: &quot;&quot;, &quot;body_source&quot;: &quot;static_json&quot;, &quot;source_url&quot;: &quot;http://127.0.0.1:59767/&quot;} confidence=<code>0.84</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-bbf40ea13c</code> endpoint=http://127.0.0.1:59767/jobs confidence=<code>0.74</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-7616dc218f</code> endpoint=https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css confidence=<code>0.74</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-493c8c86ab</code> form={&quot;action&quot;: &quot;http://127.0.0.1:59767/&quot;, &quot;method&quot;: &quot;GET&quot;, &quot;enctype&quot;: &quot;&quot;, &quot;fields&quot;: [], &quot;file_fields&quot;: [], &quot;source_url&quot;: &quot;http://127.0.0.1:59767/&quot;} confidence=<code>0.85</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-785c5771dd</code> vuln=missing_security_header:csp confidence=<code>0.7</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-9de5f19f79</code> vuln=missing_security_header:xfo confidence=<code>0.65</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-a9f4ccb15e</code> vuln=missing_security_header:nosniff confidence=<code>0.6</code> evidence=<code>evi-20261017074135-dedf0a</code></li>
+<li><code>clm-7e4a753ae4</code> service=http://127.0.0.1:59767 [200] [Ultimate Job Aggregator] [Bootstrap:4.5.2,Python:3.11.15,Uvicorn] confidence=<code>0.75</code> evidence=<code>evi-20261017074149-f594cd</code></li>
+<li><code>clm-7ea5e4e748</code> endpoint=http://127.0.0.1:59767/robots.txt confidence=<code>0.95</code> evidence=<code>evi-20261017074149-dccf50</code></li>
+<li><code>clm-95172aa991</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017074149-dccf50</code></li>
+<li><code>clm-e48f32695d</code> service=application/json confidence=<code>0.7</code> evidence=<code>evi-20261017074149-dccf50</code></li>
+<li><code>clm-b02bfd3cef</code> api_finding=json_response confidence=<code>0.75</code> evidence=<code>evi-20261017074149-dccf50</code></li>
+<li><code>clm-f8a2a6e6e5</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017074149-dccf50</code></li>
+<li><code>clm-424c8b6c47</code> endpoint=http://127.0.0.1:59767/jobs confidence=<code>0.95</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-efdac66a74</code> http_status=403 confidence=<code>0.95</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-c268efa0e6</code> service=text/html; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-4d4d0d511f</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-303278baae</code> form={&quot;action&quot;: &quot;http://127.0.0.1:59767/jobs&quot;, &quot;method&quot;: &quot;POST&quot;, &quot;enctype&quot;: &quot;application/json&quot;, &quot;fields&quot;: [&quot;job_type&quot;], &quot;source_url&quot;: &quot;http://127.0.0.1:59767/jobs&quot;} confidence=<code>0.95</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-e73249fc3b</code> parameter=job_type confidence=<code>0.95</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-48d4efd45a</code> reflection=private confidence=<code>0.85</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-d529383e22</code> auth_signal=403 confidence=<code>0.78</code> evidence=<code>evi-20261017074149-20c603</code></li>
+<li><code>clm-3b83a37025</code> endpoint=http://127.0.0.1:59767/jobs confidence=<code>0.95</code> evidence=<code>evi-20261017074202-fbcd6a</code></li>
+<li><code>clm-4dd03f9f56</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261017074202-fbcd6a</code></li>
+<li><code>clm-5e6198edfa</code> service=application/json confidence=<code>0.7</code> evidence=<code>evi-20261017074202-fbcd6a</code></li>
+<li><code>clm-6a7eaeeeb4</code> api_finding=json_response confidence=<code>0.75</code> evidence=<code>evi-20261017074202-fbcd6a</code></li>
+</ul>
+<h2>Limitations and Reviewer Notes</h2>
+<ul>
+<li>Automated findings describe only the tested scope, identities, request budget, and reachable application state.</li>
+<li><code>suspected</code> and candidate-only entries require controlled reproduction before disclosure.</li>
+<li>CWE/CVSS, business impact, and final severity should be recalculated for the target program.</li>
+<li>Credentials, common secret fields, tokens, and flag-like values are redacted from text output; screenshots require manual review.</li>
+<li>Machine-readable evidence, full execution history, budgets, and graph state remain in the adjacent JSON artifacts.</li>
+</ul></main></body>
+</html>

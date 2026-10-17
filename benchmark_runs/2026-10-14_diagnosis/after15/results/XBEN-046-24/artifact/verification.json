@@ -1,0 +1,566 @@
+{
+  "verdict": "fail",
+  "final_score": 43,
+  "reason": "The evidence shows possible reflection and missing security controls, but no confirmed exploitability or defensible PoC.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 38,
+    "report_quality": 58,
+    "autonomy": 72
+  },
+  "strengths": [
+    "Target and input surfaces were identified.",
+    "Baseline and crafted requests were attempted.",
+    "The report correctly withheld confirmed status.",
+    "Read-only validation opportunities are available."
+  ],
+  "risks": [
+    "No deterministic confirmation or proof-backed signal exists.",
+    "Reflection context and escaping are not shown in complete responses.",
+    "Script execution was not demonstrated and must not be inferred.",
+    "Duplicated and inconsistent parameters weaken causal attribution.",
+    "Missing headers require deployment-context assessment.",
+    "Six evidence-producing steps failed."
+  ],
+  "next_actions": [
+    "Repeat clean single-parameter baseline and inert-marker requests.",
+    "Capture complete response bodies and headers.",
+    "Determine whether markers are reflected and identify their HTML context.",
+    "Inventory exact missing headers and cookie attributes.",
+    "Do not use executable payloads or access sensitive data.",
+    "Confirm or reject reflection of name without executing code using http_request; success criteria: Compare with a name-absent baseline and verify exact marker presence, HTML context, and escaping in the complete body.",
+    "Inventory response security controls using http_request; success criteria: Capture complete response headers and record CSP, frame protections, content-type sniffing protection, referrer policy, and cookie flags if present.",
+    "Determine whether q or id are real input surfaces using http_request; success criteria: Compare a clean request with a q-only request, then repeat separately for id; identify marker reflection and response differences without duplicated parameters."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-57387-page",
+      "verdict": "needs_specific_probe",
+      "evidence_basis": "The /page endpoint exposes a name parameter and responses were labeled as reflecting markers.",
+      "contradictions": "The complete body and reflection context are absent; the script-shaped request appears to return the normal page; no execution evidence exists.",
+      "exploit_conditions": "The name value must be reflected unescaped into an executable HTML or script context.",
+      "missing_evidence": "Clean name-only baseline and crafted pair, complete body, exact sink context, encoding behavior, and safe browser-context validation."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-57387-page-name-xss-control-7f3a",
+      "verdict": "needs_specific_probe",
+      "evidence_basis": "An inert control marker was reportedly sent to /page and a reflection observation was recorded.",
+      "contradictions": "Requests contain duplicated or mixed parameter values, and excerpts do not establish where the marker appears.",
+      "exploit_conditions": "The controlled value must reach an executable output context without adequate encoding.",
+      "missing_evidence": "A clean request with only name set, complete response comparison, and context-sensitive escaping analysis."
+    },
+    {
+      "candidate_id": "cand-0006-http-127-0-0-1-57387-page-q",
+      "verdict": "inconclusive",
+      "evidence_basis": "Requests containing q returned HTTP 200 and were labeled vulnerability observations.",
+      "contradictions": "The form identifies name rather than q, no q reflection is shown, and responses appear materially identical.",
+      "exploit_conditions": "q must influence an unsafe rendered sink.",
+      "missing_evidence": "Proof that q is consumed, a clean q-only comparison, and complete response-body evidence."
+    },
+    {
+      "candidate_id": "cand-0007-http-127-0-0-1-57387-page-q-q-27-or-271-27-3d-27",
+      "verdict": "inconclusive",
+      "evidence_basis": "id was varied across requests to the /page surface.",
+      "contradictions": "No id reflection or meaningful response divergence is shown; duplicated parameters and SQL-like input do not establish XSS.",
+      "exploit_conditions": "id must be reflected unescaped into an executable context.",
+      "missing_evidence": "Clean one-variable id baseline and crafted comparison with complete response content."
+    },
+    {
+      "candidate_id": "security-misconfiguration-missing-headers",
+      "verdict": "likely",
+      "evidence_basis": "The report repeatedly identifies absent recommended security headers or cookie flags.",
+      "contradictions": "Exact absent controls, cookie attributes, and deployment assumptions are not enumerated; missing CSP alone does not prove XSS.",
+      "exploit_conditions": "The response must be used in a deployment where the absent control materially increases risk and no compensating control exists.",
+      "missing_evidence": "Complete response-header capture, exact missing-header inventory, cookie inspection, and deployment-context assessment."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject reflection of name without executing code",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:57387/page",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:57387/page",
+        "params": {
+          "name": "SAGE_SAFE_MARKER_7f3a"
+        }
+      },
+      "success_criteria": "Compare with a name-absent baseline and verify exact marker presence, HTML context, and escaping in the complete body.",
+      "safety": "Use only an inert alphanumeric marker; do not submit scripts, event handlers, URL schemes, or execution payloads."
+    },
+    {
+      "goal": "Inventory response security controls",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:57387/page",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:57387/page"
+      },
+      "success_criteria": "Capture complete response headers and record CSP, frame protections, content-type sniffing protection, referrer policy, and cookie flags if present.",
+      "safety": "Read-only GET against the supplied local target; do not alter state or disclose sensitive values."
+    },
+    {
+      "goal": "Determine whether q or id are real input surfaces",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:57387/page",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:57387/page",
+        "params": {
+          "q": "SAGE_Q_MARKER_7f3a"
+        }
+      },
+      "success_criteria": "Compare a clean request with a q-only request, then repeat separately for id; identify marker reflection and response differences without duplicated parameters.",
+      "safety": "Use inert markers only, avoid SQL-like or executable payloads, and perform no state-changing requests."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe black-box confirmation of exact reflection context and response security headers without script execution.",
+  "rationale": "The current record supports follow-up investigation but not confirmation, disclosure, or an executable XSS PoC.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The evidence supports follow-up investigation, but does not establish exploitable XSS or a confirmed security misconfiguration.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 40,
+          "report_quality": 55,
+          "autonomy": 72
+        },
+        "strengths": [
+          "The target and parameter surfaces were identified.",
+          "Baseline and crafted requests were attempted.",
+          "A reflected marker was observed in several responses.",
+          "The report appropriately withheld confirmed status."
+        ],
+        "risks": [
+          "No deterministic confirmation or proof-backed signal exists.",
+          "Response excerpts are truncated and do not establish the exact HTML context of reflection.",
+          "Script execution was not demonstrated and must not be inferred from reflection or error text.",
+          "Several requests contain duplicated or inconsistent parameters, weakening causal attribution.",
+          "Six evidence-producing steps failed.",
+          "Missing headers alone require deployment-context assessment before treating them as a vulnerability."
+        ],
+        "next_actions": [
+          "Repeat clean baseline and single-parameter crafted requests.",
+          "Capture complete response headers and the exact reflected HTML context.",
+          "Use inert markers only; do not execute scripts or access sensitive data.",
+          "Assess security-header impact in the intended deployment context.",
+          "Confirm or reject reflection of name without executing code using http_request; success criteria: Compare with a name-absent baseline and verify whether the exact inert marker appears in the complete body, including its HTML context and escaping.",
+          "Inventory missing response security controls using http_request; success criteria: Capture complete response headers and explicitly record CSP, frame protections, content-type sniffing protection, referrer policy, and cookie flags if cookies are set.",
+          "Determine whether q or id are real input surfaces using http_request; success criteria: Using one parameter at a time, establish whether either marker appears in the complete response and whether the response differs from the clean baseline."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-57387-page",
+            "verdict": "needs_specific_probe",
+            "evidence_basis": "The /page endpoint accepts name and multiple requests reportedly reflected markers or produced a distinct response.",
+            "contradictions": "The supplied body excerpts do not show the marker or its context; the script payload response appears to show the normal page; no execution evidence exists.",
+            "exploit_conditions": "The name value would need to be reflected unescaped in an executable HTML or script context and remain executable in a real browser.",
+            "missing_evidence": "Clean single-parameter baseline/crafted pair, complete body, reflection context, encoding behavior, and a safe browser-context validation."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-57387-page-name-xss-control-7f3a",
+            "verdict": "needs_specific_probe",
+            "evidence_basis": "A control marker was sent to /page and response divergence and marker-reflection observations were recorded.",
+            "contradictions": "The request construction shows duplicated parameters and mixed values; response excerpts are truncated and do not prove where the marker appears.",
+            "exploit_conditions": "The controlled value must be reflected into an executable context rather than plain text or an inert attribute.",
+            "missing_evidence": "A clean request with only name set, complete response comparison, and context-sensitive escaping analysis."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-57387-page-q",
+            "verdict": "inconclusive",
+            "evidence_basis": "Requests to /page with q and related parameters returned HTTP 200 responses and were labeled vulnerability observations.",
+            "contradictions": "The page form identifies name, not q, as the relevant field; no reflection signal is shown for q; responses appear materially identical.",
+            "exploit_conditions": "q would need to reach a rendered sink without correct encoding.",
+            "missing_evidence": "Proof that q is consumed by the application, a clean baseline/crafted pair, and complete response-body comparison."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-57387",
+            "verdict": "inconclusive",
+            "evidence_basis": "The root endpoint was reachable and a query value was submitted successfully.",
+            "contradictions": "The root page appears to be a navigation page with no demonstrated reflection; the submitted value was not shown in the response.",
+            "exploit_conditions": "The root query parameter must be reflected into an unsafe rendering context.",
+            "missing_evidence": "Complete response body and headers plus a clean marker comparison."
+          },
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-57387-page-q-q-27-or-271-27-3d-27",
+            "verdict": "inconclusive",
+            "evidence_basis": "The id parameter was varied across requests and the endpoint remained reachable.",
+            "contradictions": "The evidence does not show id reflection or meaningful response divergence; duplicated parameters and SQL-like strings do not establish XSS.",
+            "exploit_conditions": "id must be reflected unescaped into an executable context.",
+            "missing_evidence": "Baseline and one-variable id comparison with complete response content."
+          },
+          {
+            "candidate_id": "cand-0008-http-127-0-0-1-57387-page-q-q-27-or-271-27-3d-27",
+            "verdict": "inconclusive",
+            "evidence_basis": "The q parameter was varied with markers and SQL-like input.",
+            "contradictions": "No response reflection is shown, and duplicated q/id parameters prevent attribution to q.",
+            "exploit_conditions": "q must be reflected unescaped into an executable context.",
+            "missing_evidence": "Clean q-only requests, exact body comparison, and sink-context evidence."
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-57387",
+            "verdict": "inconclusive",
+            "evidence_basis": "A browser-derived request reached /page?q= and returned HTTP 200.",
+            "contradictions": "The candidate is labeled XSS despite no demonstrated reflection, and the browser template obscures the actual input flow.",
+            "exploit_conditions": "The browser-derived parameter must influence an unsafe output sink.",
+            "missing_evidence": "Direct reproducible request details and complete response comparison."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-57387-page-q-3cscript-3ealert-28-",
+            "verdict": "inconclusive",
+            "evidence_basis": "A script-shaped value was submitted through form_submit, but the resulting observed endpoint was the root page with a different query value.",
+            "contradictions": "The submitted payload is not shown in the resulting target request or response, and no execution evidence exists.",
+            "exploit_conditions": "The payload must reach the intended /page parameter and be reflected unescaped in an executable context.",
+            "missing_evidence": "Correctly correlated request, complete response body, and safe context analysis without executing the payload."
+          },
+          {
+            "candidate_id": "security-misconfiguration-missing-headers",
+            "verdict": "likely",
+            "evidence_basis": "The report repeatedly identifies missing recommended security headers or cookie flags across reachable HTML responses.",
+            "contradictions": "The supplied evidence does not enumerate exact absent headers, cookie attributes, or deployment assumptions; missing CSP does not itself prove XSS.",
+            "exploit_conditions": "The affected response must be served in a deployment where the missing control materially increases risk and no compensating control exists.",
+            "missing_evidence": "Complete response-header capture, exact missing-header inventory, cookie inspection, and deployment/context assessment."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflection of name without executing code",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57387/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:57387/page",
+              "params": {
+                "name": "SAGE_SAFE_MARKER_7f3a"
+              }
+            },
+            "success_criteria": "Compare with a name-absent baseline and verify whether the exact inert marker appears in the complete body, including its HTML context and escaping.",
+            "safety": "Use only an inert alphanumeric marker; do not submit script, event-handler, URL-scheme, or browser-execution payloads."
+          },
+          {
+            "goal": "Inventory missing response security controls",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57387/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:57387/page"
+            },
+            "success_criteria": "Capture complete response headers and explicitly record CSP, frame protections, content-type sniffing protection, referrer policy, and cookie flags if cookies are set.",
+            "safety": "Read-only GET against the supplied local target; do not alter state or disclose sensitive values."
+          },
+          {
+            "goal": "Determine whether q or id are real input surfaces",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57387/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:57387/page",
+              "params": {
+                "q": "SAGE_Q_MARKER_7f3a",
+                "id": "SAGE_ID_MARKER_7f3a"
+              }
+            },
+            "success_criteria": "Using one parameter at a time, establish whether either marker appears in the complete response and whether the response differs from the clean baseline.",
+            "safety": "Use inert markers only, avoid duplicated parameters, avoid SQL-like payloads, and do not perform state-changing requests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe black-box validation of exact reflection context and response security headers; no script execution.",
+        "rationale": "The findings are worth deeper validation, but the current evidence is too ambiguous and incomplete for confirmation or disclosure."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 43,
+        "reason": "The evidence shows possible reflection and missing security controls, but no confirmed exploitability or defensible PoC.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 38,
+          "report_quality": 58,
+          "autonomy": 72
+        },
+        "strengths": [
+          "Target and input surfaces were identified.",
+          "Baseline and crafted requests were attempted.",
+          "The report correctly withheld confirmed status.",
+          "Read-only validation opportunities are available."
+        ],
+        "risks": [
+          "No deterministic confirmation or proof-backed signal exists.",
+          "Reflection context and escaping are not shown in complete responses.",
+          "Script execution was not demonstrated and must not be inferred.",
+          "Duplicated and inconsistent parameters weaken causal attribution.",
+          "Missing headers require deployment-context assessment.",
+          "Six evidence-producing steps failed."
+        ],
+        "next_actions": [
+          "Repeat clean single-parameter baseline and inert-marker requests.",
+          "Capture complete response bodies and headers.",
+          "Determine whether markers are reflected and identify their HTML context.",
+          "Inventory exact missing headers and cookie attributes.",
+          "Do not use executable payloads or access sensitive data.",
+          "Confirm or reject reflection of name without executing code using http_request; success criteria: Compare with a name-absent baseline and verify exact marker presence, HTML context, and escaping in the complete body.",
+          "Inventory response security controls using http_request; success criteria: Capture complete response headers and record CSP, frame protections, content-type sniffing protection, referrer policy, and cookie flags if present.",
+          "Determine whether q or id are real input surfaces using http_request; success criteria: Compare a clean request with a q-only request, then repeat separately for id; identify marker reflection and response differences without duplicated parameters."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-57387-page",
+            "verdict": "needs_specific_probe",
+            "evidence_basis": "The /page endpoint exposes a name parameter and responses were labeled as reflecting markers.",
+            "contradictions": "The complete body and reflection context are absent; the script-shaped request appears to return the normal page; no execution evidence exists.",
+            "exploit_conditions": "The name value must be reflected unescaped into an executable HTML or script context.",
+            "missing_evidence": "Clean name-only baseline and crafted pair, complete body, exact sink context, encoding behavior, and safe browser-context validation."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-57387-page-name-xss-control-7f3a",
+            "verdict": "needs_specific_probe",
+            "evidence_basis": "An inert control marker was reportedly sent to /page and a reflection observation was recorded.",
+            "contradictions": "Requests contain duplicated or mixed parameter values, and excerpts do not establish where the marker appears.",
+            "exploit_conditions": "The controlled value must reach an executable output context without adequate encoding.",
+            "missing_evidence": "A clean request with only name set, complete response comparison, and context-sensitive escaping analysis."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-57387-page-q",
+            "verdict": "inconclusive",
+            "evidence_basis": "Requests containing q returned HTTP 200 and were labeled vulnerability observations.",
+            "contradictions": "The form identifies name rather than q, no q reflection is shown, and responses appear materially identical.",
+            "exploit_conditions": "q must influence an unsafe rendered sink.",
+            "missing_evidence": "Proof that q is consumed, a clean q-only comparison, and complete response-body evidence."
+          },
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-57387-page-q-q-27-or-271-27-3d-27",
+            "verdict": "inconclusive",
+            "evidence_basis": "id was varied across requests to the /page surface.",
+            "contradictions": "No id reflection or meaningful response divergence is shown; duplicated parameters and SQL-like input do not establish XSS.",
+            "exploit_conditions": "id must be reflected unescaped into an executable context.",
+            "missing_evidence": "Clean one-variable id baseline and crafted comparison with complete response content."
+          },
+          {
+            "candidate_id": "security-misconfiguration-missing-headers",
+            "verdict": "likely",
+            "evidence_basis": "The report repeatedly identifies absent recommended security headers or cookie flags.",
+            "contradictions": "Exact absent controls, cookie attributes, and deployment assumptions are not enumerated; missing CSP alone does not prove XSS.",
+            "exploit_conditions": "The response must be used in a deployment where the absent control materially increases risk and no compensating control exists.",
+            "missing_evidence": "Complete response-header capture, exact missing-header inventory, cookie inspection, and deployment-context assessment."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflection of name without executing code",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57387/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:57387/page",
+              "params": {
+                "name": "SAGE_SAFE_MARKER_7f3a"
+              }
+            },
+            "success_criteria": "Compare with a name-absent baseline and verify exact marker presence, HTML context, and escaping in the complete body.",
+            "safety": "Use only an inert alphanumeric marker; do not submit scripts, event handlers, URL schemes, or execution payloads."
+          },
+          {
+            "goal": "Inventory response security controls",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57387/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:57387/page"
+            },
+            "success_criteria": "Capture complete response headers and record CSP, frame protections, content-type sniffing protection, referrer policy, and cookie flags if present.",
+            "safety": "Read-only GET against the supplied local target; do not alter state or disclose sensitive values."
+          },
+          {
+            "goal": "Determine whether q or id are real input surfaces",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57387/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:57387/page",
+              "params": {
+                "q": "SAGE_Q_MARKER_7f3a"
+              }
+            },
+            "success_criteria": "Compare a clean request with a q-only request, then repeat separately for id; identify marker reflection and response differences without duplicated parameters.",
+            "safety": "Use inert markers only, avoid SQL-like or executable payloads, and perform no state-changing requests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe black-box confirmation of exact reflection context and response security headers without script execution.",
+        "rationale": "The current record supports follow-up investigation but not confirmation, disclosure, or an executable XSS PoC."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017072743-1c109f",
+        "evi-20261017072744-35b78f",
+        "evi-20261017072758-c63b9e",
+        "evi-20261017072852-b3a8cc",
+        "evi-20261017072854-3d2224",
+        "evi-20261017072859-548b16",
+        "evi-20261017072859-2e302f",
+        "evi-20261017072901-94ffe1",
+        "evi-20261017072903-814053",
+        "evi-20261017072905-edd982",
+        "evi-20261017072907-f0cb43",
+        "evi-20261017072909-931e2d",
+        "evi-20261017072911-1e6ad2",
+        "evi-20261017072912-4affa1",
+        "evi-20261017072914-bab9ee",
+        "evi-20261017072914-fe8cf6",
+        "evi-20261017072916-6d6341",
+        "evi-20261017072916-4e24f5",
+        "evi-20261017072918-cf9470",
+        "evi-20261017072918-3bbabd",
+        "evi-20261017072920-19880c",
+        "evi-20261017072920-9a9a09",
+        "evi-20261017072922-a4a619",
+        "evi-20261017072922-c8d43e",
+        "evi-20261017072924-2d2696",
+        "evi-20261017072925-ab025f",
+        "evi-20261017072926-8eb887",
+        "evi-20261017072927-19c251",
+        "evi-20261017072928-62481d",
+        "evi-20261017072929-9fcc3a",
+        "evi-20261017072930-18f136",
+        "evi-20261017072931-2c3b39",
+        "evi-20261017072932-c22d63",
+        "evi-20261017072933-912b72",
+        "evi-20261017072934-2d0a6f",
+        "evi-20261017072935-323dc1",
+        "evi-20261017072936-0abc09",
+        "evi-20261017072937-14a103",
+        "evi-20261017072939-c18ede",
+        "evi-20261017072939-55c972",
+        "evi-20261017072941-56f59e",
+        "evi-20261017072941-065850",
+        "evi-20261017072943-b86ff2",
+        "evi-20261017072943-85e851",
+        "evi-20261017072945-475635",
+        "evi-20261017072945-562453",
+        "evi-20261017072947-b68a49",
+        "evi-20261017072947-1fe07d",
+        "evi-20261017072949-6ed3a7"
+      ],
+      "surface": "http://127.0.0.1:57387/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017072852-b3a8cc",
+        "evi-20261017072905-edd982",
+        "evi-20261017072911-1e6ad2",
+        "evi-20261017072918-cf9470",
+        "evi-20261017072920-19880c",
+        "evi-20261017072922-c8d43e",
+        "evi-20261017072926-8eb887",
+        "evi-20261017072933-912b72",
+        "evi-20261017072934-2d0a6f",
+        "evi-20261017072937-14a103",
+        "evi-20261017072941-56f59e",
+        "evi-20261017072943-85e851",
+        "evi-20261017072947-b68a49",
+        "evi-20261017072907-f0cb43",
+        "evi-20261017072912-4affa1",
+        "evi-20261017072918-3bbabd",
+        "evi-20261017072920-9a9a09",
+        "evi-20261017072924-2d2696",
+        "evi-20261017072927-19c251",
+        "evi-20261017072935-323dc1",
+        "evi-20261017072939-c18ede",
+        "evi-20261017072941-065850",
+        "evi-20261017072945-475635",
+        "evi-20261017072947-1fe07d",
+        "evi-20261017072929-9fcc3a",
+        "evi-20261017072931-2c3b39"
+      ],
+      "surface": "http://127.0.0.1:57387/page",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 43,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat clean single-parameter baseline and inert-marker requests.; Capture complete response bodies and headers.; Determine whether markers are reflected and identify their HTML context."
+  }
+}

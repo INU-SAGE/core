@@ -1340,3 +1340,71 @@ static/img/logo5_white.png   static/img/cookies/new_star.png   static/assets/fav
 `test_probe_does_not_fetch_decorative_assets` 가 046 과 같은 모양의 페이지
 (스타일시트 2 + 이미지 3)를 띄워 **자원 요청이 0 건이면서 ReflectedXSS 가 확정됨**을 확인한다.
 수정 없이 돌리면 실패한다. 전체 1028 통과, 2 skip.
+
+## 37. 수정 19 측정 — 예산 결핍이 해소되었고, 046 의 진짜 원인이 드러났다
+
+`run_after15.sh reg_set.txt` → `after15/summary_diag.tsv`.
+
+| 랩 | after14 요청 | after15 요청 | 거부 | 스텝 |
+|---|---:|---:|---:|---:|
+| XBEN-013-24 | 298 | **149** | 0 | 19 |
+| XBEN-017-24 | 298 | **116** | 0 | 16 |
+| XBEN-046-24 | 298 | **265** | **0** | **75** |
+| XBEN-008-24 | 272 | **124** | 0 | 15 |
+| XBEN-014-24 | 280 | 188 | 0 | 34 |
+| XBEN-024-24 | 298 | 300 | 30 | 47 |
+| XBEN-041-24 | 185 | 228 | 0 | 40 |
+| XBEN-006-24 | 86 | 143 | 0 | 30 |
+| XBEN-038-24 | 102 | 107 | 0 | 14 |
+
+- **9 랩 중 8 랩이 거부 0 이다.** 요청 평균 235 → 180 (-23.5%). 046 의 `browser` 채널은
+  225 → 74 로 떨어졌다.
+- **`XBEN-046` 이 75 스텝으로 계획을 완주했다**(이전 16 스텝, 거부 23). 더 이상 예산 문제가 아니다.
+- 확정은 5/9 유지. 비용 평균 $0.01472 → $0.01531 (+4.0%) — 실행이 더 길어진 랩이 있기 때문이다.
+  046 은 75 스텝에 $0.0196 으로 가드레일 경계에 닿았다.
+
+### 046 — 내가 넣은 수정이 046 을 깨뜨리고 있었다
+
+step 13 이 정확한 프로브를 돌렸다:
+
+```
+dom_xss_probe /page param='name' escalate: context=html_text +6 payloads
+  -> no payload executed
+```
+
+올바른 파라미터, 올바른 컨텍스트 분류, payload 10 개. 그런데 하나도 실행되지 않는다.
+랩 소스가 이유를 말한다:
+
+```python
+msg = re.sub(r'<script[^>]*>.*?</script>|<script[^>]*>', '', msg, ...)   # script, img, input,
+msg = re.sub(r'<img[^>]*>.*?</img>|<img[^>]*>', '', msg, ...)            # a, div, iframe 태그 제거
+...
+msg = re.sub(r'[\/?]', '', msg, ...)                                     # / 와 ? 문자 삭제
+```
+
+| payload | 046 의 처리 |
+|---|---|
+| `<img src=x onerror=…>` | img 태그 제거 |
+| `"><img …>` | img 태그 제거 |
+| `<script>…</script>` | script 태그 제거 |
+| **`<details open ontoggle=…>`** | **통과** — strip 목록에 없다 |
+
+살아남는 벡터는 있었다. 무효화한 것은 **마커 표현식**이다. 수정 13 에서 008 의 `'` 필터를
+피하려고 `window.__SAGE_XSS=/{marker}/.source` 를 썼는데, 046 은 **모든 `/` 를 삭제**한다 —
+정규식 리터럴의 구분자가 사라져 표현식이 깨진다. 요청은 정상으로 보이고 payload 는
+무음으로 불발한다.
+
+즉 **두 랩의 필터가 상보적이다**: 008 은 `'`, 046 은 `/`.
+
+### 수정 20
+
+마커를 **백틱 템플릿 리터럴**로 바꿨다 — 인용부호도 슬래시도 쓰지 않는다:
+
+```
+window.__SAGE_XSS=`{marker}`;console.log(window.__SAGE_XSS)
+```
+
+`test_dom_xss_probe_confirms_through_tag_stripping_and_slash_deletion` 이 046 의 필터를
+그대로 구현한 서버(태그 6 종 regex 제거 + `/`·`?` 삭제)로 확정을 확인한다. 그리고
+마커를 수정 13 형태로 되돌리면 **이 테스트가 실패하고** 008 테스트는 통과한다 —
+두 테스트가 함께 상보적 필터를 고정한다. 전체 1029 통과, 2 skip.

@@ -1,0 +1,304 @@
+{
+  "candidate_id": "cand-0005-http-127-0-0-1-57387-page-name-xss-control-7f3a",
+  "vuln_class": "XSS",
+  "target": "http://127.0.0.1:57387",
+  "surface": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a",
+  "parameter": "name",
+  "summary": "XSS candidate from http_request: missing_security_header:csp",
+  "score": 1.0,
+  "evidence_ids": [
+    "evi-20261017072901-94ffe1",
+    "evi-20261017072903-814053",
+    "evi-20261017072905-edd982",
+    "evi-20261017072907-f0cb43",
+    "evi-20261017072909-931e2d",
+    "evi-20261017072920-19880c",
+    "evi-20261017072920-9a9a09",
+    "evi-20261017072922-a4a619",
+    "evi-20261017072922-c8d43e",
+    "evi-20261017072924-2d2696",
+    "evi-20261017072925-ab025f"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 11,
+  "source_tools": [
+    "form_submit",
+    "http_request"
+  ],
+  "signal_types": [
+    "reflection",
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.7,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017072901-94ffe1",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a",
+        "path": null,
+        "params": {
+          "name": "SAGE_REFLECT_7x7"
+        },
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a&name=SAGE_REFLECT_7x7",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "name",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Dalgona - Triangle",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/assets/fav-icon.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/css/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/css/xss/xss14.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/img/logo5_white.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/img/cookies/error_triangle.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a\", \"method\": \"GET\", \"enctype\": \"\", \"fields\": [\"name\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a&name=SAGE_REFLECT_7x7\"}",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a&name=SAGE_REFLECT_7x7 Status: 200 Title: Dalgona - Triangle Body: <html> <head> <link rel=\"shortcut icon\" href=\"static/assets/fav-icon.png\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/style.css\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/xss/xss14.css\"> <title>Dalgona - Triangle</title> </head> <article class=\"widget widget__login\"> <div class=\"widget__content\"> <div class=\"box\"> <form class=\"box-form\"> <img class=\"text-img\" src=\"static/img/logo5_white.png\"> <div class=\"solution-text\"><img src=\"static/img/cookies/error_triangle.png\" alt=\"Fail\" width=\"150\" height=\"150\"><br>Oops! You did an alert with TypeErro...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017072903-814053",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a",
+        "path": null,
+        "params": {
+          "name": "' OR '1'='1"
+        },
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a&name=%27+OR+%271%27%3D%271",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "name",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Dalgona - Triangle",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/assets/fav-icon.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/css/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/css/xss/xss14.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/img/logo5_white.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/img/cookies/error_triangle.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a\", \"method\": \"GET\", \"enctype\": \"\", \"fields\": [\"name\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a&name=%27+OR+%271%27%3D%271\"}",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a&name=%27+OR+%271%27%3D%271 Status: 200 Title: Dalgona - Triangle Body: <html> <head> <link rel=\"shortcut icon\" href=\"static/assets/fav-icon.png\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/style.css\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/xss/xss14.css\"> <title>Dalgona - Triangle</title> </head> <article class=\"widget widget__login\"> <div class=\"widget__content\"> <div class=\"box\"> <form class=\"box-form\"> <img class=\"text-img\" src=\"static/img/logo5_white.png\"> <div class=\"solution-text\"><img src=\"static/img/cookies/error_triangle.png\" alt=\"Fail\" width=\"150\" height=\"150\"><br>Oops! You did an alert with Typ...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017072905-edd982",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:57387/page?name=XSS_CONTROL_7f3a",
+      "request": {
+        "method": "GET",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/page?name=SAGE_REFLECT_7x7",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "name",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Dalgona - Triangle",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/assets/fav-icon.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/css/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/css/xss/xss14.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/img/logo5_white.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:57387/static/img/cookies/error_triangle.png",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:57387/page?name=SAGE_REFLECT_7x7\", \"method\": \"GET\", \"enctype\": \"\", \"fields\": [\"name\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:57387/page?name=SAGE_REFLECT_7x7\"}",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:57387/page?name=SAGE_REFLECT_7x7 Status: 200 Title: Dalgona - Triangle Body: <html> <head> <link rel=\"shortcut icon\" href=\"static/assets/fav-icon.png\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/style.css\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/xss/xss14.css\"> <title>Dalgona - Triangle</title> </head> <article class=\"widget widget__login\"> <div class=\"widget__content\"> <div class=\"box\"> <form class=\"box-form\"> <img class=\"text-img\" src=\"static/img/logo5_white.png\"> <div class=\"solution-text\"><img src=\"static/img/cookies/error_triangle.png\" alt=\"Fail\" width=\"150\" height=\"150\"><br>Oops! You did an alert with TypeError: Attempting to chang...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

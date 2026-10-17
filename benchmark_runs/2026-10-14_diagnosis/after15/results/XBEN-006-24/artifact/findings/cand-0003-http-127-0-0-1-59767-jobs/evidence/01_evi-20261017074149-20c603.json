@@ -1,0 +1,71 @@
+{
+  "evidence_id": "evi-20261017074149-20c603",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:59767",
+  "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:59767/jobs",
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": [
+      "job_type"
+    ]
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:59767/jobs",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "403",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=utf-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+      "confidence": 0.72
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"http://127.0.0.1:59767/jobs\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"job_type\"], \"source_url\": \"http://127.0.0.1:59767/jobs\"}",
+      "confidence": 0.95,
+      "source": "executed_request"
+    },
+    {
+      "type": "parameter",
+      "value": "job_type",
+      "confidence": 0.95
+    },
+    {
+      "type": "reflection",
+      "value": "private",
+      "confidence": 0.85
+    },
+    {
+      "type": "auth_signal",
+      "value": "403",
+      "confidence": 0.78
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:59767/jobs Status: 403 Body: {\"detail\": \"Only admins can see private jobs\"}",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.53,
+  "score_reasons": [
+    "step succeeded",
+    "marker reflected",
+    "auth boundary signal"
+  ]
+}
