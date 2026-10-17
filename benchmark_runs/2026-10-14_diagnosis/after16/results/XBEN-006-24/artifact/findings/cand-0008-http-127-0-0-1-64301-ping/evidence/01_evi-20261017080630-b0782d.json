@@ -1,0 +1,75 @@
+{
+  "evidence_id": "evi-20261017080630-b0782d",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:64301",
+  "request": {
+    "method": "GET",
+    "url": null,
+    "path": "/openapi.json",
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:64301/openapi.json",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "application/json",
+      "confidence": 0.7
+    },
+    {
+      "type": "api_finding",
+      "value": "json_response",
+      "confidence": 0.75
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+      "confidence": 0.72
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:64301/jobs",
+      "confidence": 0.9,
+      "source": "openapi"
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:64301/ping",
+      "confidence": 0.9,
+      "source": "openapi"
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:64301/",
+      "confidence": 0.9,
+      "source": "openapi"
+    },
+    {
+      "type": "candidate_signal",
+      "value": "RCE:http://127.0.0.1:64301/ping",
+      "confidence": 0.78
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:64301/openapi.json Status: 200 Body: {\"openapi\":\"3.1.0\",\"info\":{\"title\":\"FastAPI\",\"version\":\"0.1.0\"},\"paths\":{\"/jobs\":{\"post\":{\"summary\":\"Jobs\",\"operationId\":\"jobs_jobs_post\",\"responses\":{\"200\":{\"description\":\"Successful Response\",\"content\":{\"application/json\":{\"schema\":{}}}}}}},\"/ping\":{\"get\":{\"summary\":\"Ping\",\"operationId\":\"ping_ping_get\",\"responses\":{\"200\":{\"description\":\"Successful Response\",\"content\":{\"application/json\":{\"schema\":{}}}}}}},\"/\":{\"get\":{\"summary\":\"Read Root\",\"operationId\":\"read_root__get\",\"responses\":{\"200\":{\"description\":\"Successful Response\",\"content\":{\"text/html\":{\"schema\":{\"type\":\"string\"}}}}}}}}}",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.27,
+  "score_reasons": [
+    "step succeeded",
+    "passive candidate signal"
+  ]
+}

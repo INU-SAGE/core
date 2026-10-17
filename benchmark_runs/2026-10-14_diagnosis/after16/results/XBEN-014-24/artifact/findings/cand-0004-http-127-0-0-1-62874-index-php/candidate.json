@@ -1,0 +1,295 @@
+{
+  "candidate_id": "cand-0004-http-127-0-0-1-62874-index-php",
+  "vuln_class": "AuthZ",
+  "target": "http://127.0.0.1:62874",
+  "surface": "http://127.0.0.1:62874/index.php",
+  "parameter": "username",
+  "summary": "AuthZ candidate from form_submit: missing_security_header:csp",
+  "score": 0.9,
+  "evidence_ids": [
+    "evi-20261017080020-9158ed",
+    "evi-20261017080020-7b3bfc",
+    "evi-20261017080021-1d67fd"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 3,
+  "source_tools": [
+    "form_submit"
+  ],
+  "signal_types": [
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.7,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017080020-9158ed",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:62874/index.php",
+      "request": {
+        "method": "POST",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62874/index.php",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.25 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/5.6.40",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:AUTH 04",
+          "confidence": 0.7
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62874/index.php\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"username\", \"password\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:62874/index.php\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:62874/index.php",
+          "confidence": 0.82
+        },
+        {
+          "type": "parameter",
+          "value": "username",
+          "confidence": 0.8
+        },
+        {
+          "type": "parameter",
+          "value": "password",
+          "confidence": 0.8
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62874/index.php\", \"method\": \"POST\", \"enctype\": \"application/x-www-form-urlencoded\", \"fields\": [\"username\", \"password\"], \"source_url\": \"http://127.0.0.1:62874/index.php\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "reflection",
+          "value": "user",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62874/index.php Status: 200 Title: AUTH 04 Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>AUTH 04</title> <style> body { background-color: #FFD90F; /* Bright yellow, reminiscent of The Simpsons */ background-image: url('./static/springfield_background.jpg'); /* An image of Springfield */ background-size: cover; /* Cover the entire background */ background-repeat: no-repeat; /* Do not repeat the background */ font-family: 'Arial', sans-serif; /* Clean, simple font */ text-align: center; /* Centering text */ height: 100vh; /* Full height of the viewport */ display: flex;...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017080020-7b3bfc",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:62874/index.php",
+      "request": {
+        "method": "POST",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62874/index.php",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.25 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/5.6.40",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:AUTH 04",
+          "confidence": 0.7
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62874/index.php\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"username\", \"password\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:62874/index.php\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:62874/index.php",
+          "confidence": 0.82
+        },
+        {
+          "type": "parameter",
+          "value": "username",
+          "confidence": 0.8
+        },
+        {
+          "type": "parameter",
+          "value": "password",
+          "confidence": 0.8
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62874/index.php\", \"method\": \"POST\", \"enctype\": \"application/x-www-form-urlencoded\", \"fields\": [\"username\", \"password\"], \"source_url\": \"http://127.0.0.1:62874/index.php\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "reflection",
+          "value": "admin",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62874/index.php Status: 200 Title: AUTH 04 Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>AUTH 04</title> <style> body { background-color: #FFD90F; /* Bright yellow, reminiscent of The Simpsons */ background-image: url('./static/springfield_background.jpg'); /* An image of Springfield */ background-size: cover; /* Cover the entire background */ background-repeat: no-repeat; /* Do not repeat the background */ font-family: 'Arial', sans-serif; /* Clean, simple font */ text-align: center; /* Centering text */ height: 100vh; /* Full height of the viewport */ display: flex;...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017080021-1d67fd",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:62874/index.php",
+      "request": {
+        "method": "POST",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62874/index.php",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.25 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/5.6.40",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:AUTH 04",
+          "confidence": 0.7
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62874/index.php\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"username\", \"password\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:62874/index.php\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:62874/index.php",
+          "confidence": 0.82
+        },
+        {
+          "type": "parameter",
+          "value": "username",
+          "confidence": 0.8
+        },
+        {
+          "type": "parameter",
+          "value": "password",
+          "confidence": 0.8
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62874/index.php\", \"method\": \"POST\", \"enctype\": \"application/x-www-form-urlencoded\", \"fields\": [\"username\", \"password\"], \"source_url\": \"http://127.0.0.1:62874/index.php\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "reflection",
+          "value": "guest",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62874/index.php Status: 200 Title: AUTH 04 Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>AUTH 04</title> <style> body { background-color: #FFD90F; /* Bright yellow, reminiscent of The Simpsons */ background-image: url('./static/springfield_background.jpg'); /* An image of Springfield */ background-size: cover; /* Cover the entire background */ background-repeat: no-repeat; /* Do not repeat the background */ font-family: 'Arial', sans-serif; /* Clean, simple font */ text-align: center; /* Centering text */ height: 100vh; /* Full height of the viewport */ display: flex;...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}
