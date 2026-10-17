@@ -1059,3 +1059,70 @@ payload 를 4 → 7 개로 늘리자 **프로브 한 번의 비용이 올라** �
 하나로 008 의 필터를 넘는다는 뜻이다. 전체 1021 통과, 2 skip.
 
 예측: 013·017 유지, 046 복귀, 008 은 확정 가능(필터를 넘는 벡터가 생겼고 비용은 늘지 않았다).
+
+## 32. 수정 14 측정 — 비용 예측은 맞고, 046/008 은 순서 문제였다
+
+`run_after10.sh reg_set.txt` → `after10/summary_diag.tsv`.
+
+| 랩 | after8 | after9 | after10 | after10 브라우저 요청 | 거부 |
+|---|---|---|---|---:|---:|
+| XBEN-013-24 | ReflectedXSS | ReflectedXSS | **ReflectedXSS** | 155 | 0 |
+| XBEN-017-24 | ReflectedXSS | ReflectedXSS | **ReflectedXSS** | 175 | 0 |
+| XBEN-046-24 | ReflectedXSS | none | none | 221 | 26 |
+| XBEN-008-24 | none | none | none | 221 | 22 |
+
+예측 검증:
+
+| 예측 | 결과 |
+|---|---|
+| 013·017 유지 | ✅ 유지, 요청 사용도 285/263 으로 내려갔다(거부 0) |
+| 046 복귀 | ❌ |
+| 008 확정 | ❌ |
+
+프로브당 비용을 되돌린 것은 효과가 있었다(013/017 의 거부 0). 그러나 046/008 은
+**프로브 실행 순서**가 막았다:
+
+```
+after10/046   20 exit=0  param=q      ← 발명된 파라미터
+              21 exit=0  param=None
+              23 exit=75 param=None
+              24 exit=75 param=name   ← 확정을 만드는 프로브
+after8/046    22 exit=0  param=name   ← 먼저 실행되어 확정했다
+              23 exit=0  param=q
+```
+
+`param=name` 이 먼저 오면 확정하고, `param=q` 가 먼저 오면 굶는다. 실행간 변동이다.
+
+### 왜 `name` 이 늦게 오는가
+
+세 실행에서 `/page` 가 처음 요청된 시점을 보았다. `/page` 는 대상의 index 페이지에 있는
+**유일한 실제 링크**다(`<a href="page">`).
+
+| 실행 | `/page` 첫 요청 | 그 앞에 선행한 것 |
+|---|---:|---|
+| after10/046 | **17/24** | `/robots.txt` `/sitemap.xml` `/openapi.json` `/swagger.json` `/v3/api-docs` `/v2/api-docs` `/flag.php` `/flag` `/admin.php` `/flag.txt` + `httpx` `inql` `whatweb` `browser_visit` `form_submit` |
+| after8/046 | 19/24 | 같은 종류 + `testssl` |
+| after10/013 | 19/24 | 같은 종류 |
+
+**추측 경로 10 개가 전부 404 로 끝나는 동안, 대상이 스스로 알려준 링크가 17~19 번째까지
+기다린다.** `/page` 를 늦게 열면 거기 있는 `name` 파라미터도 늦게 발견되고, 그 프로브가
+예산 끝에 놓인다.
+
+이것은 오늘 찾은 모든 결함과 같은 모양이다 — **추측한 일이 관측한 일을 앞선다.**
+
+### 수정 15
+
+`_step_priority` 는 모든 `http_request` 를 우선순위 2 로 둔다. 부트스트랩의 경로 추측은
+`path` 파라미터를 쓰고 `planner_source` 가 없으며, 대상 루트 요청은 `url` 을 쓰고,
+발견된 스텝은 `planner_source` 를 갖는다. 그 세 가지를 구분해 추측만 3 으로 내렸다:
+
+```python
+if tool == "http_request" and not step.get("planner_source") and (step.get("params") or {}).get("path"):
+    return 3
+```
+
+루트 요청을 함께 내리면 `httpx`/`inql`(2) 가 **첫 페치보다 먼저** 실행되므로 제외했다.
+추측 경로를 제거하지는 않았다 — 예산이 남으면 그대로 실행된다. 순서만 바뀐다.
+
+`tests/test_core/test_plan_executor_priority.py` 3 개로 고정했고, 되돌리면 2 개가 실패한다.
+전체 1024 통과, 2 skip.

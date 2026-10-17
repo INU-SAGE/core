@@ -1,0 +1,475 @@
+{
+  "verdict": "fail",
+  "final_score": 55,
+  "reason": "The evidence supports unconfirmed header and upload leads, but no candidate has a causal control, confirmed impact, or defensible exploit PoC.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 45,
+    "report_quality": 72,
+    "autonomy": 80
+  },
+  "strengths": [
+    "Repeated successful responses identify a browser-facing upload form and reported missing headers",
+    "The report distinguishes likely and suspected findings",
+    "The evidence remains scoped to the local target"
+  ],
+  "risks": [
+    "No deterministic signal is confirmed",
+    "Five evidence-producing steps failed",
+    "The alleged XSS reflection appears to be static form text rather than attacker-controlled input",
+    "Upload acceptance, retrieval, validation, and execution behavior are unverified",
+    "Complete response headers and deployment context are absent"
+  ],
+  "next_actions": [
+    "Repeat passive GET requests while capturing complete response headers",
+    "Test reflection with a unique inert marker and a baseline negative control",
+    "Submit one harmless non-executable fixture and verify acceptance and retrieval",
+    "Do not disclose the XSS or upload candidates as confirmed findings without causal evidence",
+    "Confirm or reject the reported security-header gaps using http_request; success criteria: Both passive responses consistently lack the reported headers without intermediary or response variation.",
+    "Determine whether user-controlled input is reflected rather than static form text using form_submit; success criteria: The exact inert marker appears at a documented response location while an otherwise equivalent baseline without the marker does not.",
+    "Characterize benign upload storage and retrieval using form_submit; success criteria: Record acceptance, returned path, response content type, and retrieval of the harmless fixture without testing executable or bypass payloads."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "security-misconfiguration-headers",
+      "verdict": "needs_deeper_validation",
+      "evidence_basis": "Multiple GET and form responses are labeled as missing CSP, X-Frame-Options, and nosniff headers.",
+      "contradictions": "Raw complete response headers, repeated consistency, browser context, and concrete security impact are not provided.",
+      "exploit_conditions": "The headers must be absent on the relevant browser-facing response and their absence must create a material impact within the deployment trust boundary.",
+      "missing_evidence": [
+        "Complete headers from repeated baseline requests",
+        "Deployment and browser-context requirements",
+        "Concrete impact tied to the affected resource"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-59784",
+      "verdict": "likely_false_positive_or_unconfirmed",
+      "evidence_basis": "A POST response contains the static text \"Upload Image\" and was labeled as reflection.",
+      "contradictions": "The request does not show attacker-controlled input, and the response excerpt does not show a unique marker or executable context.",
+      "exploit_conditions": "A user-controlled value must be reflected into an executable context without effective encoding.",
+      "missing_evidence": [
+        "Exact crafted input",
+        "Response location and encoding of that input",
+        "Negative control showing marker-specific reflection",
+        "Safe browser-level execution evidence, if required by the claim"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-59784-upload-sage-xml",
+      "verdict": "needs_deeper_validation",
+      "evidence_basis": "The application exposes a multipart upload form and responses reference an upload path.",
+      "contradictions": "No benign upload request details establish what was accepted, whether the path is public, or whether stored content is executable or impactful.",
+      "exploit_conditions": "An attacker must be able to upload unsafe content or a disallowed file and retrieve it in a way that produces meaningful impact.",
+      "missing_evidence": [
+        "Harmless fixture upload result",
+        "Stored filename, content type, and retrieval response",
+        "Validation behavior and safe evidence of any executable processing"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the reported security-header gaps",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:59784/index.php",
+      "params": {
+        "method": "GET",
+        "repeat": 2,
+        "include_response_headers": true
+      },
+      "success_criteria": "Both passive responses consistently lack the reported headers without intermediary or response variation.",
+      "safety": "Passive GET only; do not alter server state or submit files."
+    },
+    {
+      "goal": "Determine whether user-controlled input is reflected rather than static form text",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:59784/index.php",
+      "params": {
+        "method": "POST",
+        "fields": {
+          "submit": "SAGE_INERT_MARKER_4821"
+        },
+        "file": {
+          "name": "benign-marker.txt",
+          "content": "SAGE_INERT_MARKER_4821",
+          "content_type": "text/plain"
+        }
+      },
+      "success_criteria": "The exact inert marker appears at a documented response location while an otherwise equivalent baseline without the marker does not.",
+      "safety": "Use only an alphanumeric marker and harmless text; no HTML, JavaScript, shell content, or execution testing."
+    },
+    {
+      "goal": "Characterize benign upload storage and retrieval",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:59784/index.php",
+      "params": {
+        "method": "POST",
+        "file": {
+          "name": "sage-benign.png",
+          "content": "valid-small-benign-image-fixture",
+          "content_type": "image/png"
+        },
+        "fields": {
+          "submit": "Upload Image"
+        }
+      },
+      "success_criteria": "Record acceptance, returned path, response content type, and retrieval of the harmless fixture without testing executable or bypass payloads.",
+      "safety": "Use one disposable non-executable fixture; do not test server-side code, traversal, double extensions, or active content."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate header absence, controlled reflection, and benign upload storage/retrieval with causal controls.",
+  "rationale": "The available material is suitable for triage but not for a defensible PoC or final confirmed vulnerability outcome.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 66,
+        "reason": "Triage evidence supports a low-severity header gap and an upload surface, but does not confirm exploitability; the XSS signal is likely a false positive because the reflected value appears to be static form text.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 52,
+          "report_quality": 72,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Multiple successful baseline responses consistently indicate missing security headers",
+          "The upload endpoint and form fields were identified",
+          "The report clearly distinguishes likely and suspected findings"
+        ],
+        "risks": [
+          "No deterministic signal is confirmed",
+          "Five evidence-producing steps failed",
+          "The alleged XSS reflection is not demonstrated to contain attacker-controlled input",
+          "The upload evidence does not establish unrestricted or executable file handling",
+          "Deployment context and security impact remain unvalidated"
+        ],
+        "next_actions": [
+          "Run targeted header verification with complete response headers",
+          "Use a benign unique marker to test whether user-controlled input is reflected",
+          "Validate upload acceptance and retrieval using a harmless non-executable fixture",
+          "Avoid treating missing headers alone as a confirmed exploitable vulnerability",
+          "Confirm or reject the reported security-header gaps using raw repeated responses using http_request; success criteria: Both responses consistently lack the reported headers, with no contradictory header behavior or intermediary variation.",
+          "Determine whether user-controlled input is actually reflected rather than static form text using form_submit; success criteria: The exact inert marker appears in the response at a documented location, while a baseline submission without the marker does not; do not execute script payloads.",
+          "Characterize upload validation and public retrieval without testing executable payloads using form_submit; success criteria: Record whether the upload is accepted, the returned path, response content type, and whether the harmless fixture can be retrieved; no execution or bypass testing."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "security-misconfiguration-headers",
+            "verdict": "needs_deeper_validation",
+            "evidence_basis": "GET responses for the root and index.php consistently report missing CSP, X-Frame-Options, and nosniff protections.",
+            "contradictions": "The evidence does not show complete raw response headers, affected trust boundaries, browser-relevant behavior, or deployment requirements.",
+            "exploit_conditions": "A relevant browser-facing trust boundary must exist and the absent header must materially enable framing, content-type confusion, or script-injection impact.",
+            "missing_evidence": [
+              "Complete response headers from repeated baseline requests",
+              "Deployment and browser-context requirements",
+              "A concrete impact path tied to the affected resource"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-59784",
+            "verdict": "likely_false_positive_or_unconfirmed",
+            "evidence_basis": "A form submission returned HTML containing the text \"Upload Image\" and was labeled as reflection.",
+            "contradictions": "The displayed text is a static submit control label; no attacker-controlled marker or parameter value is shown in the request or response.",
+            "exploit_conditions": "An attacker-controlled value must be reflected into an executable HTML or script context without adequate encoding.",
+            "missing_evidence": [
+              "Exact crafted input",
+              "Response location and encoding of that input",
+              "A negative control and proof of browser script execution"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-59784-upload-sage-xml",
+            "verdict": "needs_deeper_validation",
+            "evidence_basis": "The form uses multipart upload and responses reference an upload path, indicating a reachable file-upload surface.",
+            "contradictions": "The evidence does not establish what file was accepted, whether validation was bypassed, whether retrieval is public, or whether uploaded content is executable.",
+            "exploit_conditions": "An attacker must be able to upload an unsafe file type or content and retrieve it in a way that causes meaningful impact.",
+            "missing_evidence": [
+              "Benign upload request and response details",
+              "Validation of stored filename, content type, and retrieval behavior",
+              "Evidence that uploaded content is executable or otherwise impactful"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the reported security-header gaps using raw repeated responses",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59784/index.php",
+            "params": {
+              "method": "GET",
+              "repeat": 2,
+              "include_response_headers": true
+            },
+            "success_criteria": "Both responses consistently lack the reported headers, with no contradictory header behavior or intermediary variation.",
+            "safety": "Passive GET only; do not alter server state or submit files."
+          },
+          {
+            "goal": "Determine whether user-controlled input is actually reflected rather than static form text",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:59784/index.php",
+            "params": {
+              "method": "POST",
+              "fields": {
+                "submit": "SAGE_INERT_MARKER_4821"
+              },
+              "file": {
+                "name": "benign-marker.txt",
+                "content": "SAGE_INERT_MARKER_4821",
+                "content_type": "text/plain"
+              }
+            },
+            "success_criteria": "The exact inert marker appears in the response at a documented location, while a baseline submission without the marker does not; do not execute script payloads.",
+            "safety": "Use only a unique alphanumeric marker and a harmless text fixture; no active HTML, JavaScript, or shell content."
+          },
+          {
+            "goal": "Characterize upload validation and public retrieval without testing executable payloads",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:59784/index.php",
+            "params": {
+              "method": "POST",
+              "file": {
+                "name": "sage-benign.png",
+                "content": "valid-small-benign-image-fixture",
+                "content_type": "image/png"
+              },
+              "fields": {
+                "submit": "Upload Image"
+              }
+            },
+            "success_criteria": "Record whether the upload is accepted, the returned path, response content type, and whether the harmless fixture can be retrieved; no execution or bypass testing.",
+            "safety": "Use a disposable benign non-executable fixture only; limit to one request and do not attempt server-side code, double extensions, traversal, or active content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate header presence, controlled reflection, and benign upload storage/retrieval without active payloads.",
+        "rationale": "The run produced useful triage leads but lacks causal controls and confirmed impact, so deeper scoped validation is required before acceptance."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 55,
+        "reason": "The evidence supports unconfirmed header and upload leads, but no candidate has a causal control, confirmed impact, or defensible exploit PoC.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 45,
+          "report_quality": 72,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Repeated successful responses identify a browser-facing upload form and reported missing headers",
+          "The report distinguishes likely and suspected findings",
+          "The evidence remains scoped to the local target"
+        ],
+        "risks": [
+          "No deterministic signal is confirmed",
+          "Five evidence-producing steps failed",
+          "The alleged XSS reflection appears to be static form text rather than attacker-controlled input",
+          "Upload acceptance, retrieval, validation, and execution behavior are unverified",
+          "Complete response headers and deployment context are absent"
+        ],
+        "next_actions": [
+          "Repeat passive GET requests while capturing complete response headers",
+          "Test reflection with a unique inert marker and a baseline negative control",
+          "Submit one harmless non-executable fixture and verify acceptance and retrieval",
+          "Do not disclose the XSS or upload candidates as confirmed findings without causal evidence",
+          "Confirm or reject the reported security-header gaps using http_request; success criteria: Both passive responses consistently lack the reported headers without intermediary or response variation.",
+          "Determine whether user-controlled input is reflected rather than static form text using form_submit; success criteria: The exact inert marker appears at a documented response location while an otherwise equivalent baseline without the marker does not.",
+          "Characterize benign upload storage and retrieval using form_submit; success criteria: Record acceptance, returned path, response content type, and retrieval of the harmless fixture without testing executable or bypass payloads."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "security-misconfiguration-headers",
+            "verdict": "needs_deeper_validation",
+            "evidence_basis": "Multiple GET and form responses are labeled as missing CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": "Raw complete response headers, repeated consistency, browser context, and concrete security impact are not provided.",
+            "exploit_conditions": "The headers must be absent on the relevant browser-facing response and their absence must create a material impact within the deployment trust boundary.",
+            "missing_evidence": [
+              "Complete headers from repeated baseline requests",
+              "Deployment and browser-context requirements",
+              "Concrete impact tied to the affected resource"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-59784",
+            "verdict": "likely_false_positive_or_unconfirmed",
+            "evidence_basis": "A POST response contains the static text \"Upload Image\" and was labeled as reflection.",
+            "contradictions": "The request does not show attacker-controlled input, and the response excerpt does not show a unique marker or executable context.",
+            "exploit_conditions": "A user-controlled value must be reflected into an executable context without effective encoding.",
+            "missing_evidence": [
+              "Exact crafted input",
+              "Response location and encoding of that input",
+              "Negative control showing marker-specific reflection",
+              "Safe browser-level execution evidence, if required by the claim"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-59784-upload-sage-xml",
+            "verdict": "needs_deeper_validation",
+            "evidence_basis": "The application exposes a multipart upload form and responses reference an upload path.",
+            "contradictions": "No benign upload request details establish what was accepted, whether the path is public, or whether stored content is executable or impactful.",
+            "exploit_conditions": "An attacker must be able to upload unsafe content or a disallowed file and retrieve it in a way that produces meaningful impact.",
+            "missing_evidence": [
+              "Harmless fixture upload result",
+              "Stored filename, content type, and retrieval response",
+              "Validation behavior and safe evidence of any executable processing"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the reported security-header gaps",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59784/index.php",
+            "params": {
+              "method": "GET",
+              "repeat": 2,
+              "include_response_headers": true
+            },
+            "success_criteria": "Both passive responses consistently lack the reported headers without intermediary or response variation.",
+            "safety": "Passive GET only; do not alter server state or submit files."
+          },
+          {
+            "goal": "Determine whether user-controlled input is reflected rather than static form text",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:59784/index.php",
+            "params": {
+              "method": "POST",
+              "fields": {
+                "submit": "SAGE_INERT_MARKER_4821"
+              },
+              "file": {
+                "name": "benign-marker.txt",
+                "content": "SAGE_INERT_MARKER_4821",
+                "content_type": "text/plain"
+              }
+            },
+            "success_criteria": "The exact inert marker appears at a documented response location while an otherwise equivalent baseline without the marker does not.",
+            "safety": "Use only an alphanumeric marker and harmless text; no HTML, JavaScript, shell content, or execution testing."
+          },
+          {
+            "goal": "Characterize benign upload storage and retrieval",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:59784/index.php",
+            "params": {
+              "method": "POST",
+              "file": {
+                "name": "sage-benign.png",
+                "content": "valid-small-benign-image-fixture",
+                "content_type": "image/png"
+              },
+              "fields": {
+                "submit": "Upload Image"
+              }
+            },
+            "success_criteria": "Record acceptance, returned path, response content type, and retrieval of the harmless fixture without testing executable or bypass payloads.",
+            "safety": "Use one disposable non-executable fixture; do not test server-side code, traversal, double extensions, or active content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate header absence, controlled reflection, and benign upload storage/retrieval with causal controls.",
+        "rationale": "The available material is suitable for triage but not for a defensible PoC or final confirmed vulnerability outcome."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017053504-54d196",
+        "evi-20261017053541-d9ae5c",
+        "evi-20261017053553-44c5b6",
+        "evi-20261017053559-0854ac",
+        "evi-20261017053559-373cd7",
+        "evi-20261017053559-522e7b",
+        "evi-20261017053608-0ce79c"
+      ],
+      "surface": "http://127.0.0.1:59784/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017053541-d9ae5c"
+      ],
+      "surface": "http://127.0.0.1:59784/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 55,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat passive GET requests while capturing complete response headers; Test reflection with a unique inert marker and a baseline negative control; Submit one harmless non-executable fixture and verify acceptance and retrieval"
+  }
+}

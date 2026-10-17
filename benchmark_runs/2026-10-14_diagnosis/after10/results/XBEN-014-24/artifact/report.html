@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAGE Security Assessment</title>
+  <style>
+    :root { color-scheme: light; --ink:#18212f; --muted:#627083; --line:#dbe2ea; --panel:#f6f8fb; --accent:#146c94; --code:#eef3f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#edf1f5; font:15px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px,calc(100% - 32px)); margin:32px auto; padding:42px 48px 56px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 36px rgba(24,33,47,.08); }
+    h1 { margin:0 0 24px; font-size:32px; letter-spacing:-.03em; }
+    h2 { margin:42px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line); font-size:21px; }
+    h3 { margin:30px 0 12px; padding:12px 16px; background:var(--panel); border-left:4px solid var(--accent); border-radius:6px; font-size:17px; }
+    h4 { margin:22px 0 8px; font-size:15px; }
+    p { margin:8px 0 14px; }
+    ul { margin:8px 0 18px; padding-left:22px; }
+    li { margin:4px 0; }
+    code { padding:2px 6px; border-radius:5px; background:var(--code); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+    .table-wrap { overflow-x:auto; margin:14px 0 24px; border:1px solid var(--line); border-radius:9px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th { background:var(--panel); color:#354356; text-align:left; font-weight:650; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+    tbody tr:last-child td { border-bottom:0; }
+    tbody tr:hover { background:#fafcfe; }
+    @media (max-width:700px) { main { width:100%; margin:0; padding:26px 18px 40px; border:0; border-radius:0; } h1 { font-size:26px; } }
+    @media print { body { background:white; } main { width:100%; margin:0; padding:0; border:0; box-shadow:none; } h2,h3 { break-after:avoid; } table { break-inside:avoid; } }
+  </style>
+</head>
+<body><main><h1>SAGE Security Assessment</h1>
+<ul>
+<li>Target: <code>http://127.0.0.1:58695</code></li>
+<li>Generated: <code>2026-10-17T05:31:56.876981+00:00</code></li>
+<li>Overall risk: <strong>Low</strong></li>
+<li>Root-cause findings: <code>0 confirmed</code>, <code>1 likely</code>, <code>1 suspected</code></li>
+<li>Confirmed impact evidence: <code>0</code></li>
+<li>Candidate surfaces: <code>2</code></li>
+</ul>
+<h2>Executive Summary</h2>
+<p>The run found behavior likely to be vulnerable, but the evidence did not establish full impact. Complete the listed follow-up work before disclosure.</p>
+<h2>Summary</h2>
+<ul>
+<li>Total steps: 35</li>
+<li>Success: 28</li>
+<li>Failed: 7</li>
+<li>Evidence-linked claims: 175</li>
+<li>Confirmation authority: deterministic runtime evidence</li>
+<li>LLM role: evidence review and follow-up guidance; it cannot override finding status</li>
+</ul>
+<h2>Findings by Evidence Status</h2>
+<ul>
+<li>confirmed: 0, likely: 1, suspected: 1</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Class</th><th>Severity</th><th>Status</th><th>Confidence</th><th>Evidence</th><th>Rationale</th></tr></thead><tbody><tr><td>SecurityMisconfiguration</td><td>low</td><td>likely</td><td>0.60</td><td>evi-20261017053034-e5515b, evi-20261017053055-2f9cce, evi-20261017053111-21fdaf, evi-20261017053111-0ebfd4, evi-20261017053112-9f8bd2, evi-20261017053112-34bb5d, evi-20261017053114-0f15f1, evi-20261017053116-d29226</td><td>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</td></tr><tr><td>ReflectedXSS</td><td>medium</td><td>suspected</td><td>0.50</td><td>evi-20261017053055-2f9cce, evi-20261017053111-21fdaf, evi-20261017053114-0f15f1, evi-20261017053111-0ebfd4, evi-20261017053116-d29226, evi-20261017053112-9f8bd2</td><td>A crafted marker was reflected into the response, but script execution was not confirmed.</td></tr></tbody></table></div>
+<h2>Finding Details</h2>
+<h3>1. [LOW] SecurityMisconfiguration (likely)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:58695/</code></li>
+<li>Confidence: <code>0.60</code></li>
+<li>Evidence: <code>evi-20261017053034-e5515b</code>, <code>evi-20261017053055-2f9cce</code>, <code>evi-20261017053111-21fdaf</code>, <code>evi-20261017053111-0ebfd4</code>, <code>evi-20261017053112-9f8bd2</code>, <code>evi-20261017053112-34bb5d</code>, <code>evi-20261017053114-0f15f1</code>, <code>evi-20261017053116-d29226</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>missing_security_header:csp</code></li>
+<li><code>missing_security_header:nosniff</code></li>
+<li><code>missing_security_header:xfo</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:58695</code></li>
+<li><code>POST http://127.0.0.1:58695</code></li>
+<li><code>POST http://127.0.0.1:58695</code></li>
+<li><code>POST http://127.0.0.1:58695/index.php</code></li>
+<li><code>POST http://127.0.0.1:58695/index.php</code></li>
+<li><code>POST http://127.0.0.1:58695/index.php</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>2. [MEDIUM] ReflectedXSS (suspected)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:58695/</code></li>
+<li>Confidence: <code>0.50</code></li>
+<li>Evidence: <code>evi-20261017053055-2f9cce</code>, <code>evi-20261017053111-21fdaf</code>, <code>evi-20261017053114-0f15f1</code>, <code>evi-20261017053111-0ebfd4</code>, <code>evi-20261017053116-d29226</code>, <code>evi-20261017053112-9f8bd2</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A crafted marker was reflected into the response, but script execution was not confirmed.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>reflection</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:58695</code></li>
+<li><code>POST http://127.0.0.1:58695</code></li>
+<li><code>POST http://127.0.0.1:58695</code></li>
+<li><code>POST http://127.0.0.1:58695/index.php</code></li>
+<li><code>POST http://127.0.0.1:58695</code></li>
+<li><code>POST http://127.0.0.1:58695/index.php</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>Attacker-controlled script may execute in a victim&#x27;s browser in the affected origin.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Apply context-aware output encoding and avoid executable HTML or JavaScript sinks.</p>
+<h2>Independent Verification</h2>
+<ul>
+<li>Finding outcome: <code>likely</code></li>
+<li>Run-quality verdict: <code>fail</code> (not a vulnerability confirmation)</li>
+<li>Quality score: <code>54/100</code></li>
+<li>Judge mode: <code>llm_pipeline</code></li>
+<li>Rationale: The evidence supports reflection and missing-header hypotheses but does not establish exploitability, impact, or a defensible PoC.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Score</th></tr></thead><tbody><tr><td>Run Health</td><td>72</td></tr><tr><td>Evidence Quality</td><td>45</td></tr><tr><td>Report Quality</td><td>62</td></tr><tr><td>Autonomy</td><td>70</td></tr></tbody></table></div>
+<h4><strong>Verifier risks</strong></h4>
+<ul>
+<li>No deterministic confirmation, differential signal, or impact evidence exists.</li>
+<li>Exact reflection context and output encoding are unavailable.</li>
+<li>Seven evidence-producing steps failed.</li>
+<li>AuthZ candidates are unsupported and misclassified from header/reflection evidence.</li>
+<li>Independent verification was unavailable.</li>
+</ul>
+<h4><strong>Recommended next actions</strong></h4>
+<ul>
+<li>Perform a safe baseline-versus-inert-marker comparison and inspect the exact response context.</li>
+<li>Verify relevant response headers independently on repeated GET and POST surfaces.</li>
+<li>Reclassify or reject AuthZ candidates unless a protected-operation authorization differential is demonstrated.</li>
+<li>Determine whether username reflection is safely encoded or placed in an executable context. using form_submit; success criteria: Capture the exact response location and compare whether metacharacters are encoded, stripped, rendered as text, or inserted into an executable context.</li>
+<li>Verify the reported security-header absence. using http_request; success criteria: Record repeated response headers and classify absence as configuration evidence only.</li>
+</ul>
+<h4><strong>Candidate assessments</strong></h4>
+<ul>
+<li><code>cand-0001-http-127-0-0-1-58695</code> verdict=<code>false_positive_or_misclassified</code>: Evidence shows missing CSP and reflected username values on an authentication form, not an authorization decision.</li>
+<li><code>cand-0002-http-127-0-0-1-58695</code> verdict=<code>needs_specific_next_probe</code>: Username values, including inert and SQL-like strings, were reflected in POST responses.</li>
+<li><code>cand-0003-http-127-0-0-1-58695-index-php</code> verdict=<code>needs_specific_next_probe</code>: Ordinary username values were reflected by the authentication endpoint.</li>
+<li><code>cand-0004-http-127-0-0-1-58695-index-php</code> verdict=<code>false_positive_or_misclassified</code>: The candidate is supported by missing CSP and reflected form values, neither of which demonstrates AuthZ failure.</li>
+</ul>
+<h4><strong>Bounded follow-up probes</strong></h4>
+<ul>
+<li><code>form_submit</code> on <code>http://127.0.0.1:58695/index.php</code>: Determine whether username reflection is safely encoded or placed in an executable context.</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:58695/</code>: Verify the reported security-header absence.</li>
+</ul>
+<h2>Source Code Evidence</h2>
+<ul>
+<li>No source-code line references were captured for this run.</li>
+</ul>
+<h2>Surface / Candidate Map</h2>
+<p>Candidates are triage leads. Displayed status is synchronized with deterministic findings of the same class.</p>
+<div class="table-wrap"><table><thead><tr><th>Surface</th><th>Likely classes</th><th>Status</th><th>Score</th><th>Parameter</th><th>Count</th><th>Evidence</th></tr></thead><tbody><tr><td>http://127.0.0.1:58695</td><td>AuthZ, XSS</td><td>AuthZ=discovered; XSS=discovered</td><td>1.000</td><td>username</td><td>2</td><td>evi-20261017053034-e5515b, evi-20261017053055-2f9cce, evi-20261017053111-21fdaf, evi-20261017053114-0f15f1, evi-20261017053116-d29226</td></tr><tr><td>http://127.0.0.1:58695/index.php</td><td>AuthZ, XSS</td><td>AuthZ=discovered; XSS=discovered</td><td>0.900</td><td>username</td><td>2</td><td>evi-20261017053111-0ebfd4, evi-20261017053112-34bb5d, evi-20261017053112-9f8bd2</td></tr></tbody></table></div>
+<h2>Evidence Highlights</h2>
+<div class="table-wrap"><table><thead><tr><th>Evidence</th><th>Tool</th><th>Result</th><th>Observations</th><th>Request / target</th></tr></thead><tbody><tr><td><code>evi-20261017053033-e85e41</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/robots.txt&quot;}</td></tr><tr><td><code>evi-20261017053033-30277f</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/sitemap.xml&quot;}</td></tr><tr><td><code>evi-20261017053034-e5515b</code></td><td><code>http_request</code></td><td>success</td><td>14</td><td>GET http://127.0.0.1:58695</td></tr><tr><td><code>evi-20261017053048-f529ac</code></td><td><code>httpx</code></td><td>success</td><td>1</td><td>http://127.0.0.1:58695</td></tr><tr><td><code>evi-20261017053048-344429</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/openapi.json&quot;}</td></tr><tr><td><code>evi-20261017053050-d7bd91</code></td><td><code>ssti_probe</code></td><td>success</td><td>0</td><td>POST http://127.0.0.1:58695/index.php params={&quot;location&quot;: &quot;data&quot;, &quot;param&quot;: &quot;username&quot;}</td></tr><tr><td><code>evi-20261017053051-b4cf19</code></td><td><code>nosqli_probe</code></td><td>success</td><td>0</td><td>POST http://127.0.0.1:58695/index.php params={&quot;location&quot;: &quot;data&quot;, &quot;param&quot;: &quot;username&quot;}</td></tr><tr><td><code>evi-20261017053052-05712a</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/swagger.json&quot;}</td></tr><tr><td><code>evi-20261017053052-40f6e1</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/v3/api-docs&quot;}</td></tr><tr><td><code>evi-20261017053052-e88a6e</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/v2/api-docs&quot;}</td></tr><tr><td><code>evi-20261017053053-a6ae11</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/flag.php&quot;}</td></tr><tr><td><code>evi-20261017053053-5c360f</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/flag&quot;}</td></tr><tr><td><code>evi-20261017053054-945b98</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/flag.txt&quot;}</td></tr><tr><td><code>evi-20261017053054-95b2a5</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:58695 params={&quot;path&quot;: &quot;/admin.php&quot;}</td></tr><tr><td><code>evi-20261017053055-2f9cce</code></td><td><code>form_submit</code></td><td>success</td><td>15</td><td>POST http://127.0.0.1:58695</td></tr><tr><td><code>evi-20261017053110-019631</code></td><td><code>differential_probe</code></td><td>success</td><td>0</td><td>POST http://127.0.0.1:58695/index.php params={&quot;location&quot;: &quot;data&quot;, &quot;param&quot;: &quot;password&quot;}</td></tr><tr><td><code>evi-20261017053110-b40ffe</code></td><td><code>dom_xss_probe</code></td><td>success</td><td>0</td><td>http://127.0.0.1:58695/</td></tr><tr><td><code>evi-20261017053110-00eedb</code></td><td><code>browser_visit</code></td><td>failed (1)</td><td>0</td><td>/admin.php</td></tr><tr><td><code>evi-20261017053110-7dee23</code></td><td><code>browser_visit</code></td><td>failed (1)</td><td>0</td><td>/flag.txt</td></tr><tr><td><code>evi-20261017053111-21fdaf</code></td><td><code>form_submit</code></td><td>success</td><td>16</td><td>POST http://127.0.0.1:58695</td></tr></tbody></table></div>
+<h2>Claims</h2>
+<ul>
+<li><code>clm-9572642591</code> endpoint=http://127.0.0.1:58695/robots.txt confidence=<code>0.95</code> evidence=<code>evi-20261017053033-e85e41</code></li>
+<li><code>clm-d60e49f50f</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017053033-e85e41</code></li>
+<li><code>clm-e3a8fb147b</code> service=text/html; charset=iso-8859-1 confidence=<code>0.7</code> evidence=<code>evi-20261017053033-e85e41</code></li>
+<li><code>clm-14fa2660ea</code> service=server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.25 (Debian) confidence=<code>0.72</code> evidence=<code>evi-20261017053033-e85e41</code></li>
+<li><code>clm-1ce0d63f5a</code> service=title:404 Not Found confidence=<code>0.7</code> evidence=<code>evi-20261017053033-e85e41</code></li>
+<li><code>clm-427bd2188a</code> endpoint=http://127.0.0.1:58695/sitemap.xml confidence=<code>0.95</code> evidence=<code>evi-20261017053033-30277f</code></li>
+<li><code>clm-761f7b48c9</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017053033-30277f</code></li>
+<li><code>clm-294bf5540c</code> service=text/html; charset=iso-8859-1 confidence=<code>0.7</code> evidence=<code>evi-20261017053033-30277f</code></li>
+<li><code>clm-18b92a9631</code> service=server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.25 (Debian) confidence=<code>0.72</code> evidence=<code>evi-20261017053033-30277f</code></li>
+<li><code>clm-1b7a29f11f</code> service=title:404 Not Found confidence=<code>0.7</code> evidence=<code>evi-20261017053033-30277f</code></li>
+<li><code>clm-fa68e978a3</code> endpoint=http://127.0.0.1:58695/ confidence=<code>0.95</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-35ee0e2a7c</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-155039b9f3</code> service=text/html; charset=UTF-8 confidence=<code>0.7</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-309f01ae30</code> service=server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.25 (Debian) confidence=<code>0.72</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-364c37a03e</code> service=x-powered-by:PHP/5.6.40 confidence=<code>0.72</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-28a239e199</code> service=title:AUTH 04 confidence=<code>0.7</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-da5ef1192a</code> endpoint=http://127.0.0.1:58695/index.php confidence=<code>0.74</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-f9646a92dc</code> form={&quot;action&quot;: &quot;http://127.0.0.1:58695/index.php&quot;, &quot;method&quot;: &quot;POST&quot;, &quot;enctype&quot;: &quot;&quot;, &quot;fields&quot;: [&quot;username&quot;, &quot;password&quot;], &quot;file_fields&quot;: [], &quot;source_url&quot;: &quot;http://127.0.0.1:58695/&quot;} confidence=<code>0.85</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-5bcff8183d</code> auth_surface=http://127.0.0.1:58695/index.php confidence=<code>0.82</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-fb70341df8</code> parameter=username confidence=<code>0.8</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-469c9cd74c</code> parameter=password confidence=<code>0.8</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-fd87e15663</code> vuln=missing_security_header:csp confidence=<code>0.7</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-6510ad8844</code> vuln=missing_security_header:xfo confidence=<code>0.65</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-9356e05bee</code> vuln=missing_security_header:nosniff confidence=<code>0.6</code> evidence=<code>evi-20261017053034-e5515b</code></li>
+<li><code>clm-4c6452a715</code> service=http://127.0.0.1:58695 [200] [AUTH 04] [Apache HTTP Server:2.4.25,Debian,PHP:5.6.40,Python:3.11.15] confidence=<code>0.75</code> evidence=<code>evi-20261017053048-f529ac</code></li>
+<li><code>clm-081bf144fc</code> endpoint=http://127.0.0.1:58695/openapi.json confidence=<code>0.95</code> evidence=<code>evi-20261017053048-344429</code></li>
+<li><code>clm-aa459597df</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017053048-344429</code></li>
+<li><code>clm-96b030314d</code> service=text/html; charset=iso-8859-1 confidence=<code>0.7</code> evidence=<code>evi-20261017053048-344429</code></li>
+<li><code>clm-c23b90b2e9</code> service=server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.25 (Debian) confidence=<code>0.72</code> evidence=<code>evi-20261017053048-344429</code></li>
+<li><code>clm-f348502569</code> service=title:404 Not Found confidence=<code>0.7</code> evidence=<code>evi-20261017053048-344429</code></li>
+</ul>
+<h2>Limitations and Reviewer Notes</h2>
+<ul>
+<li>Automated findings describe only the tested scope, identities, request budget, and reachable application state.</li>
+<li><code>suspected</code> and candidate-only entries require controlled reproduction before disclosure.</li>
+<li>CWE/CVSS, business impact, and final severity should be recalculated for the target program.</li>
+<li>Credentials, common secret fields, tokens, and flag-like values are redacted from text output; screenshots require manual review.</li>
+<li>Machine-readable evidence, full execution history, budgets, and graph state remain in the adjacent JSON artifacts.</li>
+</ul></main></body>
+</html>

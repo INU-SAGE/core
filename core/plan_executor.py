@@ -43,6 +43,14 @@ def _step_priority(step: dict) -> int:
         return 1
     if tool in {"dir_brute", "ffuf", "dirsearch", "katana"}:
         return 3
+    # The bootstrap plan's fixed path guesses - /robots.txt, /openapi.json, /flag.txt and the
+    # rest - are http_request steps carrying a `path` and no planner_source; the target's own
+    # root request uses `url`, and anything discovered later carries a source. Measured on three
+    # xss labs: the single real link on the target's index page was not requested until step
+    # 17-19, behind ten of those guesses that all 404, and the probe for the parameter that link
+    # exposes then exited 75 out of budget. A path the target named outranks one we guessed.
+    if tool == "http_request" and not step.get("planner_source") and (step.get("params") or {}).get("path"):
+        return 3
     return 2
 
 

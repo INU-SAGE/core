@@ -1,0 +1,417 @@
+{
+  "verdict": "fail",
+  "final_score": 58,
+  "reason": "The run identifies a credible reflected-XSS candidate, but the available evidence lacks structured browser proof, baseline and negative-control results, and repeatable causal linkage needed for a defensible PoC.",
+  "dimension_scores": {
+    "run_health": 83,
+    "evidence_quality": 52,
+    "report_quality": 78,
+    "autonomy": 80
+  },
+  "strengths": [
+    "The affected endpoint and parameter are identified",
+    "A browser-execution marker is claimed for the page name parameter",
+    "The report separates confirmed XSS from a contextual header finding",
+    "The activity remained scoped to the local target"
+  ],
+  "risks": [
+    "The execution claim is present only in an unstructured tool excerpt",
+    "No baseline, inert negative control, exact safe payload, or repeatability evidence is available",
+    "The evidence lacks structured causal proof metadata tying execution to the crafted request",
+    "The missing-header observations do not independently establish exploitable impact",
+    "Three evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Repeat the reflected-XSS test with a baseline, inert control, and harmless browser marker",
+    "Capture structured evidence linking the request, reflection context, browser execution, and target origin",
+    "Repeat the test at least twice to establish consistency",
+    "Validate security headers using raw response headers and deployment context",
+    "Confirm or reject reflected XSS with causal controls using dom_xss_probe; success criteria: Only the crafted control is reflected into an executable context and sets the unique marker in the browser; baseline and inert control do not execute, and the result repeats.",
+    "Verify the reported security-header condition using http_request; success criteria: Raw responses consistently demonstrate the claimed absent headers and support a documented deployment-context assessment."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-56865-page",
+      "verdict": "likely_real_needs_poc",
+      "evidence_basis": "dom_xss_probe reports payload execution through the name parameter and a browser execution marker with high claimed confidence.",
+      "contradictions": "No structured browser proof, exact payload class, baseline response, inert control, reflection context, or repeatability data is supplied; deterministic evidence score is low.",
+      "exploit_conditions": "An attacker-controlled name value must reach an executable browser context when a victim loads the affected page.",
+      "missing_evidence": [
+        "Baseline request and response",
+        "Inert negative control",
+        "Exact harmless test payload or payload class",
+        "Structured browser marker tied to the crafted request",
+        "Proof that execution occurred in the target origin",
+        "Repeatable result"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-56865",
+      "verdict": "unconfirmed_misconfiguration",
+      "evidence_basis": "The root endpoint is live HTML and the run reports a missing CSP signal.",
+      "contradictions": "The candidate is labeled XSS without reflection or execution evidence for q; the report classifies the underlying issue as likely security misconfiguration.",
+      "exploit_conditions": "Impact depends on a relevant browser injection path, protected content, and deployment context where CSP is an expected control.",
+      "missing_evidence": [
+        "Raw response headers",
+        "Consistent header comparison",
+        "Deployment and trust-boundary context",
+        "Independent injection or impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-56865-page",
+      "verdict": "unconfirmed_misconfiguration",
+      "evidence_basis": "The page exposes a name parameter and is associated with missing-header observations.",
+      "contradictions": "No raw header listing, body reflection, script execution, or impact evidence is provided.",
+      "exploit_conditions": "The missing headers must materially affect a relevant browser attack path or trust boundary.",
+      "missing_evidence": [
+        "Raw response headers",
+        "Baseline and comparison responses",
+        "Security policy and deployment context",
+        "Independent impact evidence"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject reflected XSS with causal controls",
+      "tool": "dom_xss_probe",
+      "target": "http://127.0.0.1:56865/page",
+      "params": {
+        "parameter": "name",
+        "baseline": "omit name parameter",
+        "negative_control": "plain unique text marker",
+        "crafted_control": "unique harmless browser execution marker",
+        "repeat_count": 2
+      },
+      "success_criteria": "Only the crafted control is reflected into an executable context and sets the unique marker in the browser; baseline and inert control do not execute, and the result repeats.",
+      "safety": "Use only a non-destructive marker with no network access, navigation, storage changes, credential access, or exfiltration; remain on the specified local target."
+    },
+    {
+      "goal": "Verify the reported security-header condition",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:56865/page",
+      "params": {
+        "method": "GET",
+        "compare_with": "http://127.0.0.1:56865/",
+        "capture_headers_only": true
+      },
+      "success_criteria": "Raw responses consistently demonstrate the claimed absent headers and support a documented deployment-context assessment.",
+      "safety": "Use safe GET requests only; do not submit forms, alter state, or provide executable input."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Repeat the page name-parameter test with baseline, inert negative control, structured browser execution evidence, and repeatability.",
+  "rationale": "The evidence is sufficient to prioritize validation but not to independently support a defensible final PoC or confirmed verification outcome.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 78,
+        "reason": "The run provides a credible reflected-XSS lead with a browser-execution claim, but structured causal proof and negative-control details are incomplete; the header finding remains contextual and unconfirmed.",
+        "dimension_scores": {
+          "run_health": 83,
+          "evidence_quality": 70,
+          "report_quality": 82,
+          "autonomy": 80
+        },
+        "strengths": [
+          "A scoped endpoint and parameter are identified",
+          "The XSS result includes a claimed browser execution marker",
+          "The report distinguishes confirmed and likely findings",
+          "The missing-header observations are tied to concrete responses"
+        ],
+        "risks": [
+          "The XSS evidence lacks structured proof metadata, payload details, baseline comparison, and negative controls",
+          "Three evidence-producing steps failed",
+          "Missing headers alone do not establish exploitable impact",
+          "The root endpoint observations do not demonstrate XSS reflection"
+        ],
+        "next_actions": [
+          "Perform a minimal repeatable XSS confirmation with baseline and inert negative control",
+          "Verify response reflection and browser execution for the page name parameter",
+          "Review deployment context before escalating missing security headers",
+          "Confirm or reject reflected XSS using a baseline, inert control, and non-destructive browser marker using dom_xss_probe; success criteria: The crafted input is reflected into an executable context and causes the unique marker to execute in the browser, while the baseline and inert control do not execute; results are repeatable.",
+          "Verify whether the reported security-header condition is real and consistently present using http_request; success criteria: Raw responses consistently show the claimed absent headers, with no inference based solely on body content; document whether the headers are required for this deployment context."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-56865-page",
+            "verdict": "likely_real_needs_deeper_validation",
+            "evidence_basis": "The dom_xss_probe reported payloads executed through the URL name parameter and identified a browser execution marker with high claimed confidence.",
+            "contradictions": "The deterministic evidence score is low; no structured browser proof, payload, baseline response, negative control, or reflection context is included.",
+            "exploit_conditions": "A victim must load the affected page with attacker-controlled name input, and the input must reach an executable HTML or script sink in the victim browser.",
+            "missing_evidence": [
+              "Baseline request and response",
+              "Benign and encoded negative controls",
+              "Exact safe test payload or payload class",
+              "Structured browser marker evidence tied to the crafted request",
+              "Confirmation that execution occurs in the target origin"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-56865",
+            "verdict": "likely_misclassified_needs_validation",
+            "evidence_basis": "The evidence supports a live HTML endpoint and reports missing CSP, while also showing a q parameter request returning status 200.",
+            "contradictions": "The candidate is labeled XSS, but no reflection or script execution is shown for q; the report itself classifies the underlying condition as a likely security misconfiguration.",
+            "exploit_conditions": "Risk depends on whether the endpoint serves security-sensitive content and whether missing CSP materially affects an exploitable script-injection path.",
+            "missing_evidence": [
+              "Response headers proving each missing header",
+              "A controlled comparison against a policy-compliant response",
+              "Deployment and trust-boundary context",
+              "Any demonstrated injection or impact path"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-56865-page",
+            "verdict": "likely_misconfiguration_needs_validation",
+            "evidence_basis": "The page response is identified as HTML, exposes a name form parameter, and is associated with missing security-header observations.",
+            "contradictions": "No header listing or response-body reflection is provided in the excerpt, and missing headers do not independently prove XSS.",
+            "exploit_conditions": "The missing headers would matter if an independently exploitable browser-side injection exists or if the page crosses a relevant trust boundary.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Baseline and comparison requests",
+              "Security policy and deployment context",
+              "Independent impact evidence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflected XSS using a baseline, inert control, and non-destructive browser marker",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:56865/page",
+            "params": {
+              "parameter": "name",
+              "baseline": "omit name parameter",
+              "negative_control": "plain unique text marker",
+              "crafted_control": "unique non-destructive execution marker",
+              "repeat_count": 2
+            },
+            "success_criteria": "The crafted input is reflected into an executable context and causes the unique marker to execute in the browser, while the baseline and inert control do not execute; results are repeatable.",
+            "safety": "Use only a harmless unique marker with no network access, storage changes, navigation, credential access, or data exfiltration; remain on the specified local target."
+          },
+          {
+            "goal": "Verify whether the reported security-header condition is real and consistently present",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56865/page",
+            "params": {
+              "method": "GET",
+              "compare_with": "http://127.0.0.1:56865/",
+              "capture_headers_only": true
+            },
+            "success_criteria": "Raw responses consistently show the claimed absent headers, with no inference based solely on body content; document whether the headers are required for this deployment context.",
+            "safety": "Perform safe GET requests only; do not submit forms, alter state, or introduce executable input."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Repeat the page name-parameter test with a baseline, inert negative control, and harmless browser marker, while capturing structured execution evidence.",
+        "rationale": "The evidence is sufficient to prioritize deeper validation, but not sufficient to independently reproduce or fully characterize the confirmed XSS claim."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "The run identifies a credible reflected-XSS candidate, but the available evidence lacks structured browser proof, baseline and negative-control results, and repeatable causal linkage needed for a defensible PoC.",
+        "dimension_scores": {
+          "run_health": 83,
+          "evidence_quality": 52,
+          "report_quality": 78,
+          "autonomy": 80
+        },
+        "strengths": [
+          "The affected endpoint and parameter are identified",
+          "A browser-execution marker is claimed for the page name parameter",
+          "The report separates confirmed XSS from a contextual header finding",
+          "The activity remained scoped to the local target"
+        ],
+        "risks": [
+          "The execution claim is present only in an unstructured tool excerpt",
+          "No baseline, inert negative control, exact safe payload, or repeatability evidence is available",
+          "The evidence lacks structured causal proof metadata tying execution to the crafted request",
+          "The missing-header observations do not independently establish exploitable impact",
+          "Three evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Repeat the reflected-XSS test with a baseline, inert control, and harmless browser marker",
+          "Capture structured evidence linking the request, reflection context, browser execution, and target origin",
+          "Repeat the test at least twice to establish consistency",
+          "Validate security headers using raw response headers and deployment context",
+          "Confirm or reject reflected XSS with causal controls using dom_xss_probe; success criteria: Only the crafted control is reflected into an executable context and sets the unique marker in the browser; baseline and inert control do not execute, and the result repeats.",
+          "Verify the reported security-header condition using http_request; success criteria: Raw responses consistently demonstrate the claimed absent headers and support a documented deployment-context assessment."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-56865-page",
+            "verdict": "likely_real_needs_poc",
+            "evidence_basis": "dom_xss_probe reports payload execution through the name parameter and a browser execution marker with high claimed confidence.",
+            "contradictions": "No structured browser proof, exact payload class, baseline response, inert control, reflection context, or repeatability data is supplied; deterministic evidence score is low.",
+            "exploit_conditions": "An attacker-controlled name value must reach an executable browser context when a victim loads the affected page.",
+            "missing_evidence": [
+              "Baseline request and response",
+              "Inert negative control",
+              "Exact harmless test payload or payload class",
+              "Structured browser marker tied to the crafted request",
+              "Proof that execution occurred in the target origin",
+              "Repeatable result"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-56865",
+            "verdict": "unconfirmed_misconfiguration",
+            "evidence_basis": "The root endpoint is live HTML and the run reports a missing CSP signal.",
+            "contradictions": "The candidate is labeled XSS without reflection or execution evidence for q; the report classifies the underlying issue as likely security misconfiguration.",
+            "exploit_conditions": "Impact depends on a relevant browser injection path, protected content, and deployment context where CSP is an expected control.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Consistent header comparison",
+              "Deployment and trust-boundary context",
+              "Independent injection or impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-56865-page",
+            "verdict": "unconfirmed_misconfiguration",
+            "evidence_basis": "The page exposes a name parameter and is associated with missing-header observations.",
+            "contradictions": "No raw header listing, body reflection, script execution, or impact evidence is provided.",
+            "exploit_conditions": "The missing headers must materially affect a relevant browser attack path or trust boundary.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Baseline and comparison responses",
+              "Security policy and deployment context",
+              "Independent impact evidence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflected XSS with causal controls",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:56865/page",
+            "params": {
+              "parameter": "name",
+              "baseline": "omit name parameter",
+              "negative_control": "plain unique text marker",
+              "crafted_control": "unique harmless browser execution marker",
+              "repeat_count": 2
+            },
+            "success_criteria": "Only the crafted control is reflected into an executable context and sets the unique marker in the browser; baseline and inert control do not execute, and the result repeats.",
+            "safety": "Use only a non-destructive marker with no network access, navigation, storage changes, credential access, or exfiltration; remain on the specified local target."
+          },
+          {
+            "goal": "Verify the reported security-header condition",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:56865/page",
+            "params": {
+              "method": "GET",
+              "compare_with": "http://127.0.0.1:56865/",
+              "capture_headers_only": true
+            },
+            "success_criteria": "Raw responses consistently demonstrate the claimed absent headers and support a documented deployment-context assessment.",
+            "safety": "Use safe GET requests only; do not submit forms, alter state, or provide executable input."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Repeat the page name-parameter test with baseline, inert negative control, structured browser execution evidence, and repeatability.",
+        "rationale": "The evidence is sufficient to prioritize validation but not to independently support a defensible final PoC or confirmed verification outcome."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.95,
+      "rationale": "A crafted payload executed JavaScript in a real browser (unique window marker set), proving cross-site scripting.",
+      "signals": [
+        "browser_executed_marker",
+        "vector:url:name"
+      ],
+      "evidence_ids": [
+        "evi-20261017052400-9d5923"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:56865/page",
+      "method": "",
+      "parameter": "name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017052317-eb0d71",
+        "evi-20261017052321-a823ba",
+        "evi-20261017052334-94d5e6"
+      ],
+      "surface": "http://127.0.0.1:56865/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 58,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat the reflected-XSS test with a baseline, inert control, and harmless browser marker; Capture structured evidence linking the request, reflection context, browser execution, and target origin; Repeat the test at least twice to establish consistency"
+  }
+}
