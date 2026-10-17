@@ -1,0 +1,89 @@
+{
+  "evidence_id": "evi-20261017065644-5d243d",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:49983",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:49983/page",
+    "path": null,
+    "params": {
+      "q": "SAGE_XSS_MARKER_7f3c"
+    },
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:49983/page?q=SAGE_XSS_MARKER_7f3c",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=utf-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18",
+      "confidence": 0.72
+    },
+    {
+      "type": "parameter",
+      "value": "q",
+      "confidence": 0.8
+    },
+    {
+      "type": "service",
+      "value": "title:Dalgona - Circle",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:49983/static/assets/fav-icon.png",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:49983/static/css/style.css",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:49983/static/css/xss/xss5.css",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:49983/static/img/logo5_white.png",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:49983/static/img/cookies/new_circle.png",
+      "confidence": 0.74
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"http://127.0.0.1:49983/page\", \"method\": \"GET\", \"enctype\": \"\", \"fields\": [\"name\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:49983/page?q=SAGE_XSS_MARKER_7f3c\"}",
+      "confidence": 0.85
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:49983/page?q=SAGE_XSS_MARKER_7f3c Status: 200 Title: Dalgona - Circle Body: <html> <head> <link rel=\"shortcut icon\" href=\"static/assets/fav-icon.png\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/style.css\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/xss/xss5.css\"> <title>Dalgona - Circle</title> </head> <article class=\"widget widget__login\"> <div class=\"widget__content\"> <div class=\"box\"> <form class=\"box-form\"> <img class=\"text-img\" src=\"static/img/logo5_white.png\"> <div class=\"solution-text\"><img src=\"static/img/cookies/new_circle.png\" alt=\"Start\" width=\"150\" height=\"150\"><br>Let the game begin. Good Luck</div> <input type=text name=name pl...",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.5,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation"
+  ]
+}

@@ -19,6 +19,11 @@ from sage.execution._shared import ObservationHTMLParser as _BrowserHTMLParser
 from sage.execution._shared import dedupe_observations as _shared_dedupe_observations
 from sage.execution._shared import normalize_mapping as _shared_normalize_mapping
 
+# Resource types a page fetches for presentation only. None of them can decide whether a
+# payload executed - that is the window marker's job - so they are aborted rather than charged
+# to the HTTP request budget.
+_UNCHARGED_RESOURCE_TYPES = frozenset({"stylesheet", "font", "image", "media"})
+
 
 @dataclass
 class BrowserRunner:
@@ -109,6 +114,17 @@ class BrowserRunner:
                 request_url = str(getattr(request, "url", "") or "")
                 if not request_url.startswith(("http://", "https://")):
                     route.continue_()
+                    return
+                # Decorative assets decide nothing here - execution is proven by the window
+                # marker - and they dominate the browser budget: on XBEN-046 the page carries
+                # two stylesheets and three images, so 225 of the run's 300 requests bought
+                # about 40 page loads and the confirming probe exited 75. Aborting them before
+                # the budget is charged leaves roughly five times the page loads for the same
+                # cost. An aborted image still fires `onerror`, which is what the payloads use.
+                # The trade is PoC screenshot fidelity: the DOM and the marker remain exact,
+                # the capture renders unstyled.
+                if str(getattr(request, "resource_type", "") or "") in _UNCHARGED_RESOURCE_TYPES:
+                    route.abort("blockedbyclient")
                     return
                 allowlist = tracker.get("allowlist", [])
                 decision = self.scope_guard.evaluate(request_url, allowlist)

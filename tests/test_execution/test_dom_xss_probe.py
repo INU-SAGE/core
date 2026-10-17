@@ -398,3 +398,67 @@ def test_dom_xss_probe_confirms_through_a_token_blacklist():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _make_asset_heavy_server():
+    """A reflecting page that also pulls two stylesheets and three images, like XBEN-046's."""
+    counts = {"document": 0, "asset": 0}
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            path = urlparse(self.path).path
+            if path.startswith("/static/"):
+                counts["asset"] += 1
+                body = b"/* asset */"
+                ctype = "text/css" if path.endswith(".css") else "image/png"
+            else:
+                counts["document"] += 1
+                value = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+                body = (
+                    "<html><head>"
+                    '<link rel="stylesheet" href="/static/a.css">'
+                    '<link rel="stylesheet" href="/static/b.css">'
+                    "</head><body>"
+                    '<img src="/static/one.png"><img src="/static/two.png">'
+                    '<img src="/static/three.png">'
+                    f"<p>hello</p> {value}</body></html>"
+                ).encode()
+                ctype = "text/html"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}", counts
+
+
+def test_probe_does_not_fetch_decorative_assets():
+    """Assets decide nothing and dominated the browser budget: 225 of 300 requests on XBEN-046.
+
+    An aborted image still fires `onerror`, which is what the payloads use, so confirmation is
+    unaffected while the page loads cost one request instead of six.
+    """
+    server, base, counts = _make_asset_heavy_server()
+    try:
+        result = BrowserRunner().run(
+            {
+                "tool": "dom_xss_probe",
+                "target": base,
+                "params": {"url": f"{base}/page", "param": "name", "interaction_fallback": False},
+            },
+            _tool(),
+        )
+        assert ("ReflectedXSS", "confirmed") in _findings(result), result["stdout"]
+        assert counts["document"] >= 1
+        assert counts["asset"] == 0, counts
+    finally:
+        server.shutdown()
+        server.server_close()
