@@ -1379,7 +1379,7 @@ class AdaptivePlannerSelfCorrection:
                         gql_signature = _step_signature(gql_step)
                         if gql_signature in completed or gql_signature in pending:
                             continue
-                        next_steps.append(gql_step)
+                        diff_probe_steps.append(gql_step)
                         pending.add(gql_signature)
             _endpoint_followups(next_steps, endpoints, limit=http_budget_limit)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
@@ -1462,6 +1462,11 @@ class AdaptivePlannerSelfCorrection:
                     )
                     # Argument-level injection: mutate each scalar variable through the
                     # differential oracle (SQLi/boolean/traversal), keeping the query intact.
+                    # Goes on the deterministic list, not `next_steps`: the merge limit is
+                    # `8 + len(deterministic_probes)`, so a probe appended to `next_steps` late
+                    # in this function is simply truncated away. Measured on XBEN-038 - the
+                    # observation and the step were both built, and five of five runs still ran
+                    # no variable oracle.
                     if active_validation and not passive_only and profile in {"normal", "exploit"}:
                         variables = op["request"].get("variables", {}) if isinstance(op["request"], dict) else {}
                         for arg_name in list(variables)[:3]:
@@ -1486,7 +1491,7 @@ class AdaptivePlannerSelfCorrection:
                             gql_signature = _step_signature(gql_step)
                             if gql_signature in completed or gql_signature in pending:
                                 continue
-                            next_steps.append(gql_step)
+                            diff_probe_steps.append(gql_step)
                             pending.add(gql_signature)
                     if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
                         break

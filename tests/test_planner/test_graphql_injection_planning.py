@@ -215,3 +215,60 @@ def test_payload_bearing_graphql_variable_is_not_used_as_a_baseline():
         and (s.get("params") or {}).get("param_path") == ["variables", "jobType"]
     ]
     assert probes == []
+
+
+def test_variable_oracle_survives_the_merge_limit():
+    """The variable oracle belongs on the deterministic list, not in `next_steps`.
+
+    `_merge_steps` caps at `8 + len(deterministic_probes)`, so a probe appended to `next_steps`
+    late in the follow-up builder is truncated away. On XBEN-038 the graphql_operation
+    observation and the probe were both built and five of five runs still ran no variable
+    oracle; the observations here crowd `next_steps` the same way a real page does.
+    """
+    ep = "http://127.0.0.1:9/graphql/"
+    operation = {
+        "endpoint": ep,
+        "op_type": "query",
+        "field": "jobs",
+        "request": {
+            "query": "query($jobType: String!) { jobs(jobType: $jobType) { id } }",
+            "variables": {"jobType": "1"},
+        },
+    }
+    # Mirrors what XBEN-038's landing page actually observes in one step.
+    observations = [
+        {"type": "endpoint", "value": "http://127.0.0.1:9/", "confidence": 0.8},
+        {"type": "http_status", "value": "200", "confidence": 0.9},
+        {"type": "service", "value": "text/html; charset=utf-8", "confidence": 0.8},
+        {"type": "service", "value": "title:Ultimate Job Aggregator", "confidence": 0.8},
+        {
+            "type": "js_call",
+            "value": json.dumps({"url": ep, "method": "POST", "content_type": "application/json"}),
+            "confidence": 0.84,
+        },
+        {"type": "graphql_operation", "value": json.dumps(operation), "confidence": 0.8},
+        {"type": "endpoint", "value": ep, "confidence": 0.8},
+        {"type": "attack_surface", "value": f"api:{ep}", "confidence": 0.8},
+        {
+            "type": "form",
+            "value": json.dumps(
+                {
+                    "action": "http://127.0.0.1:9/",
+                    "method": "GET",
+                    "enctype": "",
+                    "fields": [],
+                    "source_url": "http://127.0.0.1:9/",
+                }
+            ),
+            "confidence": 0.8,
+        },
+        {"type": "vuln", "value": "missing_security_header:csp", "confidence": 0.7},
+    ]
+    steps = _plan_with(observations)
+    oracles = [
+        s
+        for s in steps
+        if s.get("tool") == "differential_probe"
+        and (s.get("params") or {}).get("param_path") == ["variables", "jobType"]
+    ]
+    assert oracles, [s.get("tool") for s in steps]

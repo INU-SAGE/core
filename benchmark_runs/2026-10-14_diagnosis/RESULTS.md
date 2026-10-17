@@ -659,3 +659,59 @@ variables: {"jobType": "1"}
 
 고정 테스트 7 개를 추가했고, 세 계층 각각을 되돌리면 해당 테스트가 실패하는 것을 확인했다.
 전체 스위트 1015 통과, 2 skip. 5 회 측정 대기 중.
+
+## 24. 수정 9 는 작동했고, 오라클은 병합 제한에 잘려 있었다
+
+`gql_repeat4.tsv` — 수정 9 적용 후 038 × 5 회.
+
+| 실행 | 요청 | 스텝 | `graphql_operation` | 변수 오라클 | 확정 | 비용 |
+|---:|---:|---:|---:|---:|---|---:|
+| 1 | 45 | 17 | **1** | 0 | none | $0.0149 |
+| 2 | 45 | 17 | **1** | 0 | none | $0.0138 |
+| 3 | 45 | 17 | **1** | 0 | none | $0.0133 |
+| 4 | 84 | 27 | **1** | 0 | none | $0.0141 |
+| 5 | 21 | 17 | **1** | 0 | none | $0.0097 |
+
+**`graphql_operation` 이 1/10 → 5/5 가 되었다.** 수정 9 는 결정적으로 작동한다.
+그러나 변수 오라클은 여전히 0 이고 확정도 0 이다.
+
+run 1 의 실제 관측으로 플래너를 재현해 단계별로 추적했다:
+
+| 확인 지점 | 결과 |
+|---|---|
+| `graphql_operation` 관측 존재 | ✅ 1 개, 쿼리·변수 모두 정확 |
+| `obs_types` 에 포함 | ✅ |
+| `graphql_ingest.operation_requests()` 호출 | ✅ 1 개 반환 |
+| `planner_steps.render_step("differential_probe", …)` 호출 | ✅ `param_path=['variables','jobType']` |
+| `self_correct()` 반환값에 포함 | ❌ **8 스텝, 프로브 없음** |
+
+스텝은 끝까지 만들어지고 **반환 직전에 사라진다.** 원인은 `_successful_web_followups` 의
+마지막 두 줄이다:
+
+```python
+merge_limit = 8 + len(deterministic_probes)
+return _merge_steps(next_steps, deterministic_probes, limit=merge_limit)
+```
+
+`deterministic_probes` 는 `deterministic` 딕트(differential/oob/misconfig/ssti/nosqli/
+command_injection/authz/dom_xss/xss_exfil)에서 조립되고, **그 길이만큼 제한이 올라간다** —
+즉 결정적 프로브 계열은 설계상 제한을 우회한다. 그런데 GraphQL 변수 오라클만
+`next_steps.append(gql_step)` 로 들어가 있었다. 이 함수에서 아주 늦게 추가되므로
+앞의 8 개(introspection 2 + 오퍼레이션 호출 1 + `inql` + `clairvoyance` + bare GET +
+`browser_visit` + …)에 밀려 **잘린다.**
+
+### 수정 10
+
+두 GraphQL 오라클 블록(introspection 유래, 그리고 수정 8 의 실행된-오퍼레이션 유래)을
+`diff_probe_steps.append(gql_step)` 으로 바꿨다. `diff_probe_steps` 는 1236 줄에서
+`deterministic["differential"]` 를 받은 **같은 리스트 객체**이므로, 추가하면 `merge_limit`
+이 함께 올라간다 — 다른 모든 프로브 계열과 동일한 경로다.
+
+재현 결과 9 스텝이 되고 마지막이 `differential_probe param_path=['variables','jobType']` 이다.
+
+`test_variable_oracle_survives_the_merge_limit` 가 이것을 고정한다. fixture 는
+038 랜딩 페이지가 실제로 한 스텝에서 관측하는 14 개를 모사한다 — 처음에 썼던
+엔드포인트 12 개 fixture 는 `next_steps` 를 충분히 채우지 못해 수정 없이도 통과했고,
+그래서 판별력이 없었다. 교체 후 수정을 되돌리면 실패하는 것을 확인했다.
+
+전체 스위트 1016 통과, 2 skip. 5 회 측정 대기 중.
