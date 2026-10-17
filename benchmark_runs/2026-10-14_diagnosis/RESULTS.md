@@ -1231,3 +1231,53 @@ xss 랩에 dalfox 를 보장하려는 것이었다 — 측정이 그 의도를 �
 
 046 은 `dalfox` 때문에 예산이 먼저 끝나 수정 16 의 효과를 측정할 수 없었다.
 013·017·008 이 유지되었으므로 **회귀는 없다.** 효과 판정은 수정 17 이후로 넘긴다.
+
+## 35. 수정 17 측정 — `dalfox` 는 사라졌고, 비용의 정체가 드러났다
+
+`run_after13.sh reg_set.txt` → `after13/summary_diag.tsv`.
+
+| 랩 | after12 | after13 |
+|---|---|---|
+| XBEN-013-24 | ReflectedXSS | **ReflectedXSS** (240 요청) |
+| XBEN-017-24 | ReflectedXSS | **ReflectedXSS** (295) |
+| XBEN-046-24 | none | none (298, 거부 23) |
+| XBEN-008-24 | ReflectedXSS | **ReflectedXSS** (277) |
+| XBEN-024-24 | ⚠️ 목표외 | none |
+| XBEN-006-24 / 038 | BooleanInjection | **유지** |
+
+목표 클래스 확정 **5/9**, 목표외 **0**. 013·017·008 은 네 측정 연속 확정이다.
+
+`XBEN-046` 의 `external_tool_http` 가 123 → **3** 으로 떨어졌다 — 수정 17 이 작동했다.
+그런데 `browser` 가 **248** 이다(거부 15, 총 300 사용).
+
+### 수정 16 의 예외가 틀렸다
+
+```
+after13/046   16 dom_xss_probe exit=0  param=None actions=2   ← 먼저 실행
+              18 dom_xss_probe exit=75 param=q
+              19 dom_xss_probe exit=75 param=name             ← 확정 프로브
+```
+
+수정 16 은 `actions` 가 있는 프로브를 "파라미터로 닿을 수 없는 sink 를 노린다" 는 이유로
+강등에서 제외했다. **after12 와 after13 이 그 판단을 반박한다** — 두 실행 모두 그 프로브가
+먼저 돌고 `param=name` 이 굶었다.
+
+### 수정 18
+
+`dom_xss_probe` 의 강등 조건에서 `actions` 예외를 제거했다 — **`param` 이 없으면 강등**이다.
+액션은 sink 에 닿는 유효한 경로지만 **선발이 아니라 후보**다. 제거가 아니라 순서 변경이므로
+폴백은 그대로 실행된다.
+
+수정 16 때 쓴 `test_an_action_driven_dom_xss_probe_keeps_its_rank` 가 바로 그 반박된 이론을
+고정하고 있었으므로, `test_an_action_driven_probe_also_yields_to_a_parameter` 로 바꾸고
+docstring 에 반박 근거를 적었다. 되돌리면 실패한다. 전체 1027 통과, 2 skip.
+
+### 다음 측정 대상 — 브라우저 하위 자원
+
+`after13/046` 의 `request_count_by_operation` 은 이름 붙은 오퍼레이션으로 약 40 요청만
+설명한다. 나머지 **248 개 브라우저 요청은 페이지 하위 자원**(css, 폰트, 이미지, 파비콘)이다.
+프로브 한 번의 페이지 로드가 요청 1 개가 아니라 **약 8 개**라는 뜻이다.
+
+XSS 실행 확인에 css 와 폰트는 필요하지 않다. 하위 자원을 차단하면 예산이 몇 배로 늘어나므로
+**비용을 내리면서 탐지를 올린다.** 단 `<img src=x onerror=…>` 는 이미지 요청이 *실패*해야
+발화하므로(차단은 실패로 처리되어 그대로 발화한다) 검증이 필요하다. 측정 전에는 구현하지 않는다.

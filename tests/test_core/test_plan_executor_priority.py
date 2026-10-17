@@ -52,9 +52,14 @@ def test_parameterized_dom_xss_probe_outranks_a_bare_one():
     )
 
 
-def test_an_action_driven_dom_xss_probe_keeps_its_rank():
-    """Structured actions reach sinks a parameter cannot, so those are not demoted."""
+def test_an_action_driven_probe_also_yields_to_a_parameter():
+    """Actions reach sinks a parameter cannot, but they are still the fallback, not the lead.
+
+    Exempting them was fix 16's theory; after12 and after13 refuted it on XBEN-046, where
+    `param=None actions=2` ran first and `param=name` then exited 75. The fallback still runs,
+    just after.
+    """
     actions = [{"action": "fill", "selector": "#q", "value": "{{payload}}"}]
-    assert _step_priority(_dom_xss(url="http://example.com/", actions=actions)) == _step_priority(
-        _dom_xss(url="http://example.com/page", param="name")
+    assert _step_priority(_dom_xss(url="http://example.com/page", param="name")) < _step_priority(
+        _dom_xss(url="http://example.com/", actions=actions)
     )

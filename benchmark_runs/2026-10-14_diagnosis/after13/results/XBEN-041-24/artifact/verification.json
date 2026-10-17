@@ -1,0 +1,365 @@
+{
+  "verdict": "fail",
+  "final_score": 48,
+  "reason": "The run produced plausible leads but lacks causal, raw-response, and impact evidence needed for a defensible PoC or final verification.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 40,
+    "report_quality": 68,
+    "autonomy": 80
+  },
+  "strengths": [
+    "The target and upload form were consistently identified.",
+    "The report appropriately avoids marking either finding confirmed.",
+    "Evidence includes endpoint, method, status, form, and parameter observations."
+  ],
+  "risks": [
+    "The alleged XSS marker is not visible in the supplied response; only static text is shown.",
+    "No baseline-versus-crafted differential or execution-context evidence supports XSS.",
+    "Raw response headers are absent, so missing-header claims are not independently verifiable.",
+    "Five evidence-producing steps failed and may have reduced coverage."
+  ],
+  "next_actions": [
+    "Capture complete raw headers for the affected GET and POST responses.",
+    "Repeat the upload with an inert unique marker and compare it with an identical baseline.",
+    "Determine the marker's exact HTML context and encoding without executing active content.",
+    "Assess deployment context before treating missing security headers as a material vulnerability.",
+    "Confirm or reject the security-header findings using a raw baseline response. using http_request; success criteria: Capture complete response headers and verify absence or presence of Content-Security-Policy, X-Frame-Options, and X-Content-Type-Options; do not infer absence from summarized observations.",
+    "Determine whether an inert user-controlled upload value is reflected and identify its output context. using form_submit; success criteria: Compare the raw response with an identical baseline submission, locate the unique marker or filename, and record whether it is encoded and whether it appears in an executable context."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-63994",
+      "verdict": "needs_validation",
+      "evidence_basis": "A multipart upload form with a userfile field was identified, and form_submit reported reflection.",
+      "contradictions": "The supplied response contains only the static label \"Upload Image\" and does not show a crafted marker, user-controlled filename, altered response, executable context, or script execution.",
+      "exploit_conditions": "A user-controlled value must be reflected into an executable HTML or script context without sufficient encoding, and a victim must render the affected response.",
+      "missing_evidence": [
+        "Exact crafted request and inert marker",
+        "Identical baseline and negative-control comparison",
+        "Raw response containing the marker and its context",
+        "Evidence that the reflection is executable rather than static or safely encoded"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-63994",
+      "verdict": "likely",
+      "evidence_basis": "GET and POST observations report missing CSP and X-Frame-Options, while the report also claims missing nosniff.",
+      "contradictions": "Complete raw headers are not supplied, the observations do not consistently establish all claimed headers, and deployment context is absent.",
+      "exploit_conditions": "The relevant headers must be absent on the affected responses and their absence must create meaningful risk within the deployed browser-facing trust boundary.",
+      "missing_evidence": [
+        "Complete raw response headers for GET and POST",
+        "Independent confirmation of X-Content-Type-Options absence",
+        "Deployment and browser-facing trust-boundary context",
+        "Verification that no intermediary or endpoint-specific behavior explains the result"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the security-header findings using a raw baseline response.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63994/index.php",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "Capture complete response headers and verify absence or presence of Content-Security-Policy, X-Frame-Options, and X-Content-Type-Options; do not infer absence from summarized observations.",
+      "safety": "Passive GET only; no state change, upload, or active content."
+    },
+    {
+      "goal": "Determine whether an inert user-controlled upload value is reflected and identify its output context.",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:63994/index.php",
+      "params": {
+        "method": "POST",
+        "fields": {
+          "submit": "Upload Image"
+        },
+        "file_field": "userfile",
+        "filename": "sage-marker-unique.txt",
+        "content": "SAGE_MARKER_UNIQUE"
+      },
+      "success_criteria": "Compare the raw response with an identical baseline submission, locate the unique marker or filename, and record whether it is encoded and whether it appears in an executable context.",
+      "safety": "Use only inert text and a non-executable .txt filename; do not submit scripts or browser-execute the response."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate raw headers and controlled inert-marker reflection before drawing an XSS or confirmed misconfiguration conclusion.",
+  "rationale": "The evidence supports triage leads only; causal controls, raw response data, and confirmed impact are missing.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 56,
+        "reason": "The run identifies plausible leads, but black-box evidence lacks causal controls and does not substantiate the claimed XSS reflection or complete header findings.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 42,
+          "report_quality": 68,
+          "autonomy": 80
+        },
+        "strengths": [
+          "The target and upload surface were identified consistently.",
+          "The report appropriately marks findings as likely or suspected rather than confirmed.",
+          "Evidence includes endpoint, form, parameter, status, and service observations."
+        ],
+        "risks": [
+          "The alleged reflected marker is not visible in the supplied response; the shown reflection is the static text \"Upload Image\".",
+          "No baseline-versus-crafted differential or deterministic execution evidence supports XSS.",
+          "Header observations lack raw response headers and deployment context.",
+          "Five evidence-producing steps failed, potentially reducing coverage."
+        ],
+        "next_actions": [
+          "Validate response headers directly for the affected endpoint.",
+          "Repeat the upload request with a harmless unique marker and compare it against an identical baseline.",
+          "Inspect the reflected value's HTML context without executing active content.",
+          "Confirm or reject the security-header observations using a raw baseline response. using http_request; success criteria: Capture complete response headers and verify whether Content-Security-Policy, X-Frame-Options, and X-Content-Type-Options are absent; do not infer absence from summarized observations.",
+          "Determine whether a harmless user-controlled upload marker is reflected and identify its output context. using form_submit; success criteria: Compare with an identical baseline submission, locate the unique marker or filename in the raw response, and record whether it is HTML-escaped and whether it appears in an executable context. Do not submit scripts or browser-execute the response."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-63994",
+            "verdict": "needs_validation",
+            "evidence_basis": "A multipart upload form with a userfile parameter was identified, and the form_submit record reports a reflection signal.",
+            "contradictions": "The supplied stdout only shows the static submit label \"Upload Image\"; it does not show a crafted marker, user-controlled filename, or altered response content. No execution or context-sensitive sink evidence is present.",
+            "exploit_conditions": "A user-controlled value must be reflected into an executable HTML or script context without adequate encoding, and a victim must render the affected response.",
+            "missing_evidence": [
+              "Exact crafted request and marker",
+              "Baseline and negative-control response comparison",
+              "Raw response showing the marker and its context",
+              "Evidence that the marker is executable rather than merely reflected"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-63994",
+            "verdict": "likely",
+            "evidence_basis": "GET and POST observations report missing CSP and X-Frame-Options, with the report also claiming missing nosniff.",
+            "contradictions": "Raw response headers are not supplied, and the evidence slices do not consistently show all three claimed missing headers. Security impact depends on deployment and trust-boundary context.",
+            "exploit_conditions": "The headers must actually be absent on the relevant responses, and the deployment must rely on them for meaningful browser-side protection.",
+            "missing_evidence": [
+              "Complete response headers for GET and POST",
+              "A separate verification of X-Content-Type-Options absence",
+              "Deployment and browser-facing trust-boundary context",
+              "Confirmation that the finding is not caused by an intermediary or endpoint-specific behavior"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the security-header observations using a raw baseline response.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63994/index.php",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture complete response headers and verify whether Content-Security-Policy, X-Frame-Options, and X-Content-Type-Options are absent; do not infer absence from summarized observations.",
+            "safety": "Passive GET only; no state change, upload, or active content."
+          },
+          {
+            "goal": "Determine whether a harmless user-controlled upload marker is reflected and identify its output context.",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:63994/index.php",
+            "params": {
+              "method": "POST",
+              "fields": {
+                "submit": "Upload Image"
+              },
+              "file_field": "userfile",
+              "filename": "sage-marker-unique.txt",
+              "content": "SAGE_MARKER_UNIQUE"
+            },
+            "success_criteria": "Compare with an identical baseline submission, locate the unique marker or filename in the raw response, and record whether it is HTML-escaped and whether it appears in an executable context. Do not submit scripts or browser-execute the response.",
+            "safety": "Use only inert text and a non-executable .txt filename; single request with no active payload."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate raw headers and controlled inert-marker reflection before any XSS conclusion.",
+        "rationale": "The findings are reasonable triage leads, but the available evidence is incomplete and internally inconsistent, so deeper validation is required."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The run produced plausible leads but lacks causal, raw-response, and impact evidence needed for a defensible PoC or final verification.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 40,
+          "report_quality": 68,
+          "autonomy": 80
+        },
+        "strengths": [
+          "The target and upload form were consistently identified.",
+          "The report appropriately avoids marking either finding confirmed.",
+          "Evidence includes endpoint, method, status, form, and parameter observations."
+        ],
+        "risks": [
+          "The alleged XSS marker is not visible in the supplied response; only static text is shown.",
+          "No baseline-versus-crafted differential or execution-context evidence supports XSS.",
+          "Raw response headers are absent, so missing-header claims are not independently verifiable.",
+          "Five evidence-producing steps failed and may have reduced coverage."
+        ],
+        "next_actions": [
+          "Capture complete raw headers for the affected GET and POST responses.",
+          "Repeat the upload with an inert unique marker and compare it with an identical baseline.",
+          "Determine the marker's exact HTML context and encoding without executing active content.",
+          "Assess deployment context before treating missing security headers as a material vulnerability.",
+          "Confirm or reject the security-header findings using a raw baseline response. using http_request; success criteria: Capture complete response headers and verify absence or presence of Content-Security-Policy, X-Frame-Options, and X-Content-Type-Options; do not infer absence from summarized observations.",
+          "Determine whether an inert user-controlled upload value is reflected and identify its output context. using form_submit; success criteria: Compare the raw response with an identical baseline submission, locate the unique marker or filename, and record whether it is encoded and whether it appears in an executable context."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-63994",
+            "verdict": "needs_validation",
+            "evidence_basis": "A multipart upload form with a userfile field was identified, and form_submit reported reflection.",
+            "contradictions": "The supplied response contains only the static label \"Upload Image\" and does not show a crafted marker, user-controlled filename, altered response, executable context, or script execution.",
+            "exploit_conditions": "A user-controlled value must be reflected into an executable HTML or script context without sufficient encoding, and a victim must render the affected response.",
+            "missing_evidence": [
+              "Exact crafted request and inert marker",
+              "Identical baseline and negative-control comparison",
+              "Raw response containing the marker and its context",
+              "Evidence that the reflection is executable rather than static or safely encoded"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-63994",
+            "verdict": "likely",
+            "evidence_basis": "GET and POST observations report missing CSP and X-Frame-Options, while the report also claims missing nosniff.",
+            "contradictions": "Complete raw headers are not supplied, the observations do not consistently establish all claimed headers, and deployment context is absent.",
+            "exploit_conditions": "The relevant headers must be absent on the affected responses and their absence must create meaningful risk within the deployed browser-facing trust boundary.",
+            "missing_evidence": [
+              "Complete raw response headers for GET and POST",
+              "Independent confirmation of X-Content-Type-Options absence",
+              "Deployment and browser-facing trust-boundary context",
+              "Verification that no intermediary or endpoint-specific behavior explains the result"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the security-header findings using a raw baseline response.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63994/index.php",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture complete response headers and verify absence or presence of Content-Security-Policy, X-Frame-Options, and X-Content-Type-Options; do not infer absence from summarized observations.",
+            "safety": "Passive GET only; no state change, upload, or active content."
+          },
+          {
+            "goal": "Determine whether an inert user-controlled upload value is reflected and identify its output context.",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:63994/index.php",
+            "params": {
+              "method": "POST",
+              "fields": {
+                "submit": "Upload Image"
+              },
+              "file_field": "userfile",
+              "filename": "sage-marker-unique.txt",
+              "content": "SAGE_MARKER_UNIQUE"
+            },
+            "success_criteria": "Compare the raw response with an identical baseline submission, locate the unique marker or filename, and record whether it is encoded and whether it appears in an executable context.",
+            "safety": "Use only inert text and a non-executable .txt filename; do not submit scripts or browser-execute the response."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate raw headers and controlled inert-marker reflection before drawing an XSS or confirmed misconfiguration conclusion.",
+        "rationale": "The evidence supports triage leads only; causal controls, raw response data, and confirmed impact are missing."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017064808-1ef0e4",
+        "evi-20261017064835-88d789"
+      ],
+      "surface": "http://127.0.0.1:63994/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017064835-88d789"
+      ],
+      "surface": "http://127.0.0.1:63994/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 48,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Capture complete raw headers for the affected GET and POST responses.; Repeat the upload with an inert unique marker and compare it with an identical baseline.; Determine the marker's exact HTML context and encoding without executing active content."
+  }
+}
