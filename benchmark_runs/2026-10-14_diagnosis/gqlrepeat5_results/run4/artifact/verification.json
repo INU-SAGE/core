@@ -1,0 +1,506 @@
+{
+  "verdict": "pass",
+  "final_score": 78,
+  "reason": "Evidence supports a defensible bounded PoC for input-controlled query behavior and possible unauthorized private-record disclosure, but authorization and impact remain incompletely verified.",
+  "dimension_scores": {
+    "run_health": 89,
+    "evidence_quality": 78,
+    "report_quality": 76,
+    "autonomy": 84
+  },
+  "strengths": [
+    "Baseline, tautology, contradiction, and repeated controls are documented.",
+    "True and false variants are stable and materially different.",
+    "The affected GraphQL endpoint and jobType input are identified.",
+    "Evidence links the differential behavior to a private-record indicator without requiring secret disclosure."
+  ],
+  "risks": [
+    "Complete paired response bodies and authorization context are not available.",
+    "The secret value is redacted, so its provenance and sensitivity cannot be independently assessed.",
+    "Reflection evidence lacks response location, encoding context, and security impact.",
+    "Missing CSP is not independently established as exploitable.",
+    "Two evidence-producing steps failed."
+  ],
+  "next_actions": [
+    "Run the bounded boolean differential at most twice using non-extractive responses.",
+    "Compare the affected behavior with an explicitly unauthorized or denied control if available.",
+    "Validate marker reflection only with an inert marker and record raw context and encoding.",
+    "Repeat the read-only header check and capture complete response headers.",
+    "Confirm the boolean differential and protected-record behavior with minimal non-extractive traffic. using differential_probe; success criteria: Baseline and false control remain equivalent, true control differs reproducibly, and only a non-sensitive private-record indicator is observed.",
+    "Determine whether an inert marker is reflected and identify its encoding context. using http_request; success criteria: The exact marker appears in the raw response at a recorded location and encoding; otherwise reject the reflection candidate.",
+    "Verify the missing-header observation independently. using http_request; success criteria: Complete response headers are captured and CSP absence is confirmed on a repeated read-only request."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-59100-graphql",
+      "verdict": "likely_real",
+      "evidence_basis": "The jobType surface has a baseline, tautology, contradiction, and repeated controls; true responses are stable, false responses match baseline, and the response classes differ substantially.",
+      "contradictions": "No complete raw paired responses or backend confirmation are provided, so deterministic application branching cannot be fully excluded.",
+      "exploit_conditions": "The endpoint must accept the crafted value, apply it to query or authorization logic unsafely, and expose a protected or otherwise distinguishable result.",
+      "missing_evidence": "A minimal repeated paired probe with complete response summaries and confirmation that the differing result represents unauthorized protected data."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-59100-graphql",
+      "verdict": "likely_real",
+      "evidence_basis": "The same controlled differential is associated with a flag-like-secret signal and a response containing a private job description marker.",
+      "contradictions": "The secret is redacted and the evidence does not establish caller authorization, exact provenance, or sensitivity of the disclosed field.",
+      "exploit_conditions": "An unauthenticated or insufficiently authorized caller must be able to retrieve protected job data through the affected input.",
+      "missing_evidence": "Authorization state, a safe denied or unauthorized comparison, and non-sensitive confirmation that the returned record is protected."
+    },
+    {
+      "candidate_id": "cand-0006-http-127-0-0-1-59100-graphql",
+      "verdict": "needs_validation",
+      "evidence_basis": "An inert marker was reportedly absent from baseline and associated with a response-length change; the tool labeled the result InputReflection with low confidence.",
+      "contradictions": "No raw reflection location, encoding, or security-relevant sink is shown; the change could reflect processing behavior rather than response reflection.",
+      "exploit_conditions": "The marker must be returned in a security-relevant client or HTML context without adequate contextual encoding.",
+      "missing_evidence": "Raw response context, encoding details, a negative control, and evidence of a security-relevant sink."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-59100",
+      "verdict": "needs_validation",
+      "evidence_basis": "A GET response was observed with a missing-security-header signal and a client-side GraphQL surface.",
+      "contradictions": "Missing CSP alone does not establish a vulnerability or meaningful impact.",
+      "exploit_conditions": "A relevant injection or script-loading path must exist and CSP must materially affect the applicable threat model.",
+      "missing_evidence": "Complete repeated response headers, deployment policy, and an independently established injection or script-execution path."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm the boolean differential and protected-record behavior with minimal non-extractive traffic.",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:59100/graphql/",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "jobType",
+        "baseline_value": "1",
+        "true_value": "1' OR '1'='1'--",
+        "false_value": "1' OR '1'='2'--",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "success_criteria": "Baseline and false control remain equivalent, true control differs reproducibly, and only a non-sensitive private-record indicator is observed.",
+      "safety": "Use only the bounded pair, repeat at most twice, do not enumerate fields or extract secrets."
+    },
+    {
+      "goal": "Determine whether an inert marker is reflected and identify its encoding context.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:59100/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"SAGE_SAFE_MARKER_7\") { id name type description } }"
+        }
+      },
+      "success_criteria": "The exact marker appears in the raw response at a recorded location and encoding; otherwise reject the reflection candidate.",
+      "safety": "Use only a benign inert marker; do not submit script payloads or attempt execution."
+    },
+    {
+      "goal": "Verify the missing-header observation independently.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:59100/",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "Complete response headers are captured and CSP absence is confirmed on a repeated read-only request.",
+      "safety": "Read-only GET requests only; do not modify configuration."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Bounded confirmation of unauthorized private-record access through the jobType GraphQL input without secret extraction.",
+  "rationale": "The evidence is sufficient to proceed with a constrained PoC, but final vulnerability verification should await authorization comparison and complete response controls.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "Evidence strongly supports a real input-controlled access-control or SQL query issue, but protected-data impact and secondary candidates need focused validation.",
+        "dimension_scores": {
+          "run_health": 89,
+          "evidence_quality": 82,
+          "report_quality": 78,
+          "autonomy": 86
+        },
+        "strengths": [
+          "A clear baseline, tautology, contradiction, and repeated-control sequence is present.",
+          "True and false variants are stable across repeats and materially divergent.",
+          "The affected GraphQL endpoint and jobType input surface are identified.",
+          "Evidence indicates access to a private job record or protected description."
+        ],
+        "risks": [
+          "The underlying query behavior is inferred from response differentials rather than source or database evidence.",
+          "The disclosed secret is redacted, so its exact provenance and sensitivity cannot be independently assessed.",
+          "The reflection candidate lacks context and exploit-impact confirmation.",
+          "Two evidence-producing steps failed, reducing coverage."
+        ],
+        "next_actions": [
+          "Perform a bounded confirmation of the boolean differential without extracting additional data.",
+          "Verify whether the private record is accessible without authorization using an approved non-destructive control.",
+          "Validate the reflection candidate only for returned-marker context and encoding, without script execution.",
+          "Inspect response headers separately before treating missing CSP as a vulnerability.",
+          "Confirm the boolean differential and protected-record behavior with minimal non-extractive traffic. using differential_probe; success criteria: Baseline and false control remain equivalent, true control differs reproducibly, and any returned private-record indicator is observed without extracting additional secrets.",
+          "Determine whether the marker is actually reflected and in what encoding context. using http_request; success criteria: The exact marker is found in the raw response at a non-error location, with its encoding and surrounding context recorded; otherwise reject the reflection candidate.",
+          "Verify the header observation independently. using http_request; success criteria: Record complete response security headers and confirm whether CSP is absent across one repeated request."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-59100-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The jobType input has a normal baseline, a tautology variant, and a contradiction variant; repeated true responses are identical, repeated false responses are identical, and the two classes differ substantially in size and hash.",
+            "contradictions": "The evidence does not include raw complete paired responses or backend query confirmation, so application branching or another deterministic filter cannot be fully excluded.",
+            "exploit_conditions": "The endpoint must remain reachable, the jobType value must reach query or authorization logic unsafely, and the affected private records must be accessible through the resulting condition.",
+            "missing_evidence": "A minimal repeated paired probe with response item counts or a safe authorization comparison, plus confirmation that the returned private record is not intentionally public."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-59100-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The same controlled boolean differential is associated with a flag-like-secret disclosure and challenge-goal signal, while the response evidence shows a private job description marked as redacted.",
+            "contradictions": "The actual secret is redacted and the evidence does not independently establish its origin, sensitivity, or whether the private record was unauthorizedly exposed.",
+            "exploit_conditions": "An unauthenticated or insufficiently authorized caller must be able to use the affected GraphQL input to retrieve protected job data.",
+            "missing_evidence": "Authorization state, a non-redacted classification of the returned field, and a safe comparison against an explicitly authorized or denied request."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-59100-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "A unique marker was absent from the baseline and the response length changed during a query-parameter test; the tool labeled this InputReflection with low confidence.",
+            "contradictions": "The evidence reports no response diff details or reflection context, and the marker could affect application behavior without being reflected to a client-rendered sink.",
+            "exploit_conditions": "User-controlled input must be returned in a security-relevant context, such as executable HTML or JavaScript, without adequate contextual encoding.",
+            "missing_evidence": "Raw response location and encoding of the marker, a negative control, and proof of a security-relevant sink."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-59100",
+            "verdict": "needs_validation",
+            "evidence_basis": "A GET response was observed without a CSP signal, and the page contains a client-side GraphQL request surface.",
+            "contradictions": "Absence of CSP alone is deployment-context dependent and does not establish exploitable impact.",
+            "exploit_conditions": "The application must rely on CSP for a relevant threat model, and an injection or script-loading path must exist where CSP would materially reduce risk.",
+            "missing_evidence": "Complete response headers, deployment policy, and an independently established injection or script-execution path."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm the boolean differential and protected-record behavior with minimal non-extractive traffic.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:59100/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "true_value": "1' OR '1'='1'--",
+              "false_value": "1' OR '1'='2'--",
+              "headers": {
+                "Content-Type": "application/json"
+              }
+            },
+            "success_criteria": "Baseline and false control remain equivalent, true control differs reproducibly, and any returned private-record indicator is observed without extracting additional secrets.",
+            "safety": "Use only the bounded tautology/contradiction pair, repeat at most twice, do not enumerate fields or retrieve additional records."
+          },
+          {
+            "goal": "Determine whether the marker is actually reflected and in what encoding context.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59100/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"SAGE_SAFE_MARKER_7\") { id name type description } }"
+              }
+            },
+            "success_criteria": "The exact marker is found in the raw response at a non-error location, with its encoding and surrounding context recorded; otherwise reject the reflection candidate.",
+            "safety": "Use a benign inert marker only; do not submit script payloads or attempt browser execution."
+          },
+          {
+            "goal": "Verify the header observation independently.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59100/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Record complete response security headers and confirm whether CSP is absent across one repeated request.",
+            "safety": "Read-only GET requests only; do not modify deployment configuration."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded confirmation of unauthorized private-record access through the jobType GraphQL input, without secret extraction.",
+        "rationale": "The SQLi/access-control signal is strong enough to proceed, while impact, authorization state, and secondary findings require controlled validation."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 78,
+        "reason": "Evidence supports a defensible bounded PoC for input-controlled query behavior and possible unauthorized private-record disclosure, but authorization and impact remain incompletely verified.",
+        "dimension_scores": {
+          "run_health": 89,
+          "evidence_quality": 78,
+          "report_quality": 76,
+          "autonomy": 84
+        },
+        "strengths": [
+          "Baseline, tautology, contradiction, and repeated controls are documented.",
+          "True and false variants are stable and materially different.",
+          "The affected GraphQL endpoint and jobType input are identified.",
+          "Evidence links the differential behavior to a private-record indicator without requiring secret disclosure."
+        ],
+        "risks": [
+          "Complete paired response bodies and authorization context are not available.",
+          "The secret value is redacted, so its provenance and sensitivity cannot be independently assessed.",
+          "Reflection evidence lacks response location, encoding context, and security impact.",
+          "Missing CSP is not independently established as exploitable.",
+          "Two evidence-producing steps failed."
+        ],
+        "next_actions": [
+          "Run the bounded boolean differential at most twice using non-extractive responses.",
+          "Compare the affected behavior with an explicitly unauthorized or denied control if available.",
+          "Validate marker reflection only with an inert marker and record raw context and encoding.",
+          "Repeat the read-only header check and capture complete response headers.",
+          "Confirm the boolean differential and protected-record behavior with minimal non-extractive traffic. using differential_probe; success criteria: Baseline and false control remain equivalent, true control differs reproducibly, and only a non-sensitive private-record indicator is observed.",
+          "Determine whether an inert marker is reflected and identify its encoding context. using http_request; success criteria: The exact marker appears in the raw response at a recorded location and encoding; otherwise reject the reflection candidate.",
+          "Verify the missing-header observation independently. using http_request; success criteria: Complete response headers are captured and CSP absence is confirmed on a repeated read-only request."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-59100-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The jobType surface has a baseline, tautology, contradiction, and repeated controls; true responses are stable, false responses match baseline, and the response classes differ substantially.",
+            "contradictions": "No complete raw paired responses or backend confirmation are provided, so deterministic application branching cannot be fully excluded.",
+            "exploit_conditions": "The endpoint must accept the crafted value, apply it to query or authorization logic unsafely, and expose a protected or otherwise distinguishable result.",
+            "missing_evidence": "A minimal repeated paired probe with complete response summaries and confirmation that the differing result represents unauthorized protected data."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-59100-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The same controlled differential is associated with a flag-like-secret signal and a response containing a private job description marker.",
+            "contradictions": "The secret is redacted and the evidence does not establish caller authorization, exact provenance, or sensitivity of the disclosed field.",
+            "exploit_conditions": "An unauthenticated or insufficiently authorized caller must be able to retrieve protected job data through the affected input.",
+            "missing_evidence": "Authorization state, a safe denied or unauthorized comparison, and non-sensitive confirmation that the returned record is protected."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-59100-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "An inert marker was reportedly absent from baseline and associated with a response-length change; the tool labeled the result InputReflection with low confidence.",
+            "contradictions": "No raw reflection location, encoding, or security-relevant sink is shown; the change could reflect processing behavior rather than response reflection.",
+            "exploit_conditions": "The marker must be returned in a security-relevant client or HTML context without adequate contextual encoding.",
+            "missing_evidence": "Raw response context, encoding details, a negative control, and evidence of a security-relevant sink."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-59100",
+            "verdict": "needs_validation",
+            "evidence_basis": "A GET response was observed with a missing-security-header signal and a client-side GraphQL surface.",
+            "contradictions": "Missing CSP alone does not establish a vulnerability or meaningful impact.",
+            "exploit_conditions": "A relevant injection or script-loading path must exist and CSP must materially affect the applicable threat model.",
+            "missing_evidence": "Complete repeated response headers, deployment policy, and an independently established injection or script-execution path."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm the boolean differential and protected-record behavior with minimal non-extractive traffic.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:59100/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "true_value": "1' OR '1'='1'--",
+              "false_value": "1' OR '1'='2'--",
+              "headers": {
+                "Content-Type": "application/json"
+              }
+            },
+            "success_criteria": "Baseline and false control remain equivalent, true control differs reproducibly, and only a non-sensitive private-record indicator is observed.",
+            "safety": "Use only the bounded pair, repeat at most twice, do not enumerate fields or extract secrets."
+          },
+          {
+            "goal": "Determine whether an inert marker is reflected and identify its encoding context.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59100/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"SAGE_SAFE_MARKER_7\") { id name type description } }"
+              }
+            },
+            "success_criteria": "The exact marker appears in the raw response at a recorded location and encoding; otherwise reject the reflection candidate.",
+            "safety": "Use only a benign inert marker; do not submit script payloads or attempt execution."
+          },
+          {
+            "goal": "Verify the missing-header observation independently.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:59100/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Complete response headers are captured and CSP absence is confirmed on a repeated read-only request.",
+            "safety": "Read-only GET requests only; do not modify configuration."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded confirmation of unauthorized private-record access through the jobType GraphQL input without secret extraction.",
+        "rationale": "The evidence is sufficient to proceed with a constrained PoC, but final vulnerability verification should await authorization comparison and complete response controls."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017033833-ff9573",
+        "evi-20261017033833-4fc92b",
+        "evi-20261017033833-4fc92b"
+      ],
+      "surface": "http://127.0.0.1:59100/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SQLi",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.11",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:363"
+      ],
+      "evidence_ids": [
+        "evi-20261017033833-ff9573"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:59100/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017033751-934123"
+      ],
+      "surface": "http://127.0.0.1:59100/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017033838-48cd5d"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:59100/graphql/",
+      "method": "POST",
+      "parameter": "query",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 78,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SQLi",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

@@ -1,0 +1,16 @@
+# cand-0002-http-127-0-0-1-59266
+- class: Other
+- score: 0.82
+- deterministic_evidence_score: 0.58
+- surface: http://127.0.0.1:59266
+- parameter: None
+- state: discovered
+
+## Summary
+Other candidate from http_request: missing_security_header:csp
+
+## Missing Evidence
+- none recorded
+
+## Evidence Slices
+- [evi-20261017033923-e8bcc9](evidence/01_evi-20261017033923-e8bcc9.json) tool=http_request score=0.58
