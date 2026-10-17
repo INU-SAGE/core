@@ -322,3 +322,26 @@ def test_dom_xss_probe_respects_scope():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_dom_xss_probe_fills_payload_placeholder_in_url():
+    # The planner prompt invites {{payload}} for LLM-proposed probes, but substitution used to
+    # reach action values only, so a URL-templated step navigated to the literal placeholder and
+    # matched no probe mode at all. A templated URL names its own injection point, so it needs
+    # no `param`. Observed on XBEN-013, where the step consumed a probe slot and no-oped.
+    server, base = _make_server(escape=False)
+    try:
+        result = BrowserRunner().run(
+            {
+                "tool": "dom_xss_probe",
+                "target": base,
+                "params": {"url": f"{base}/?q={{{{payload}}}}"},
+            },
+            _tool(),
+        )
+        assert result["exit_code"] == 0
+        assert ("ReflectedXSS", "confirmed") in _findings(result)
+        assert "url:template" in result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()

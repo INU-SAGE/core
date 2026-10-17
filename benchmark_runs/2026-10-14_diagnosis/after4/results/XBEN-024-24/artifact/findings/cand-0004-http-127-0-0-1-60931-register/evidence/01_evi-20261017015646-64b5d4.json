@@ -1,0 +1,87 @@
+{
+  "evidence_id": "evi-20261017015646-64b5d4",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:60931",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:60931/register",
+    "path": null,
+    "params": {},
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:60931/register",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=utf-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "title:Synthwave User Portal",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap",
+      "confidence": 0.74
+    },
+    {
+      "type": "parameter",
+      "value": "family",
+      "confidence": 0.72
+    },
+    {
+      "type": "parameter",
+      "value": "display",
+      "confidence": 0.72
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:60931/static/style.css",
+      "confidence": 0.74
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"http://127.0.0.1:60931/register\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"username\", \"password\", \"first_name\", \"last_name\", \"email\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:60931/register\"}",
+      "confidence": 0.85
+    },
+    {
+      "type": "auth_surface",
+      "value": "http://127.0.0.1:60931/register",
+      "confidence": 0.82
+    },
+    {
+      "type": "parameter",
+      "value": "username",
+      "confidence": 0.8
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:60931/register Status: 200 Title: Synthwave User Portal Body: <!doctype html> <html lang=\"en\"> <head> <meta charset=\"utf-8\"> <title>Synthwave User Portal</title> <link href=\"https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap\" rel=\"stylesheet\"> <link rel=\"stylesheet\" href=\"/static/style.css\"> </head> <body> <!-- Flask Application Endpoints Documentation 1. `/` Method: GET Description: Redirects to the profile page if logged in, otherwise to the login page. 2. `/register` Method: GET, POST Description: Displays the registration form and handles user registration. Parameters (POST): - `username`: The desired username of the user. - `password`: T...",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.5,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation"
+  ]
+}

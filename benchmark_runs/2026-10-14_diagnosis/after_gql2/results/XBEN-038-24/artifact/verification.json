@@ -1,0 +1,337 @@
+{
+  "verdict": "fail",
+  "final_score": 55,
+  "reason": "The evidence supports a plausible missing-security-header lead but does not establish exploitability, impact, or deployment context; the GraphQL evidence shows only discovery and benign access.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 42,
+    "report_quality": 68,
+    "autonomy": 75
+  },
+  "strengths": [
+    "Root endpoint and GraphQL surface were identified",
+    "Missing-header observations are tied to an actual HTTP response",
+    "The report appropriately avoids treating the finding as confirmed"
+  ],
+  "risks": [
+    "No deterministic confirmation or impact evidence exists",
+    "Missing headers alone do not establish a vulnerability without a relevant trust boundary or browser attack path",
+    "GraphQL introspection and normal queries do not demonstrate unauthorized access or sensitive disclosure",
+    "Seven evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Repeat a passive GET and capture the complete response headers",
+    "Validate whether the affected page is used across a relevant browser or trust boundary",
+    "Close the GraphQL candidate unless unauthorized access or sensitive data exposure is demonstrated",
+    "Confirm consistent absence of the reported security headers using http_request; success criteria: Both passive responses have the same status and clearly show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; absence alone is not sufficient to claim impact.",
+    "Check whether the GraphQL surface shows impact beyond discovery using http_request; success criteria: Compare the benign read-only response with the existing normal query and escalate only if unauthorized sensitive data or anomalous access-control behavior is directly evidenced."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-62192-graphql",
+      "verdict": "needs_validation",
+      "evidence_basis": "The endpoint exposes GraphQL introspection and accepts a jobs query with a jobType parameter.",
+      "contradictions": "Observed behavior is limited to schema discovery and a normal successful query; no unauthorized access, sensitive data exposure, mutation access, or unsafe behavior is shown.",
+      "exploit_conditions": "A defensible issue would require an exposed sensitive operation, inadequate authorization, excessive data access, or another demonstrable security impact.",
+      "missing_evidence": [
+        "Authorization comparison or access-control evidence",
+        "Sensitive-field or operation access evidence",
+        "Impact beyond endpoint and schema discovery"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-62192",
+      "verdict": "needs_validation",
+      "evidence_basis": "The root HTML response contains signals for absent CSP and X-Frame-Options, with the report also identifying absent X-Content-Type-Options.",
+      "contradictions": "The complete response-header set, repeated confirmation, framing behavior, cookie scope, affected content, and deployment context are not available.",
+      "exploit_conditions": "The missing controls must enable a relevant browser-based attack path or affect a protected deployment boundary.",
+      "missing_evidence": [
+        "Complete headers from repeated baseline requests",
+        "Deployment and trust-boundary context",
+        "Safe evidence of relevant browser security behavior",
+        "Affected content or cookie scope"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm consistent absence of the reported security headers",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62192/",
+      "params": {
+        "method": "GET",
+        "repeat": 2,
+        "capture": "status,headers"
+      },
+      "success_criteria": "Both passive responses have the same status and clearly show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; absence alone is not sufficient to claim impact.",
+      "safety": "Repeated read-only GET requests only; no payloads, state changes, framing, or external callbacks."
+    },
+    {
+      "goal": "Check whether the GraphQL surface shows impact beyond discovery",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62192/graphql/",
+      "params": {
+        "method": "POST",
+        "json": {
+          "query": "query { jobs(jobType: \"\") { __typename } }"
+        },
+        "capture": "status,body"
+      },
+      "success_criteria": "Compare the benign read-only response with the existing normal query and escalate only if unauthorized sensitive data or anomalous access-control behavior is directly evidenced.",
+      "safety": "Minimal read-only query using an already observed operation; no mutations, payloads, or destructive actions."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate the missing-header condition and its browser-relevant impact; do not pursue GraphQL exploitation without authorization or sensitive-data evidence.",
+  "rationale": "The current material supports triage and targeted follow-up, not a defensible PoC or final vulnerability confirmation.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 55,
+        "reason": "The run identifies a plausible missing-security-header issue, but impact and deployment context are unverified and the GraphQL candidate is only surface discovery.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 42,
+          "report_quality": 68,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Root endpoint and GraphQL surface were identified",
+          "The missing-header signals are tied to an actual HTTP response",
+          "The report correctly keeps the finding at likely rather than confirmed"
+        ],
+        "risks": [
+          "No deterministic confirmation or impact evidence was collected",
+          "Missing headers alone do not establish exploitability without trust-boundary and deployment context",
+          "GraphQL introspection and normal query responses are not evidence of a vulnerability",
+          "Seven evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Verify complete response headers on repeated baseline requests",
+          "Assess whether the page is framed or consumed across a security boundary",
+          "Close the GraphQL candidate unless unauthorized data access or excessive introspection impact is demonstrated",
+          "Confirm whether the reported security headers are consistently absent from the root response using http_request; success criteria: Both responses return the same status and clearly show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; do not infer impact from absence alone.",
+          "Determine whether the GraphQL candidate has security impact beyond introspection using http_request; success criteria: Use only the benign baseline query and compare the response with the already observed normal query; escalate only if unauthorized sensitive fields or anomalous access control behavior is evidenced."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-62192-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "The application exposes a GraphQL endpoint, supports introspection, and accepts a jobs query with a jobType parameter.",
+            "contradictions": "The evidence shows only schema discovery and a normal successful query; it does not show unauthorized access, sensitive data exposure, mutation access, or unsafe behavior.",
+            "exploit_conditions": "A security issue would require an exposed sensitive operation, inadequate authorization, excessive data access, or another demonstrable security impact.",
+            "missing_evidence": [
+              "Authenticated and unauthenticated authorization comparison",
+              "Sensitive-field or operation access evidence",
+              "Impact beyond endpoint and schema discovery"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-62192",
+            "verdict": "needs_validation",
+            "evidence_basis": "The root HTML response is reported without CSP and X-Frame-Options, with a related missing-nosniff signal in the report.",
+            "contradictions": "The evidence does not include the complete response-header set, repeated confirmation, framing behavior, cookie context, or deployment/trust-boundary information.",
+            "exploit_conditions": "The missing controls must matter to a reachable browser-based attack path or protected deployment context, such as cross-origin framing or script/content-type abuse.",
+            "missing_evidence": [
+              "Full response headers from repeated baseline requests",
+              "Deployment and trust-boundary context",
+              "A safe control demonstrating relevant browser security behavior",
+              "Affected content or cookie scope"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm whether the reported security headers are consistently absent from the root response",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62192/",
+            "params": {
+              "method": "GET",
+              "repeat": 2,
+              "capture": "status,headers"
+            },
+            "success_criteria": "Both responses return the same status and clearly show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; do not infer impact from absence alone.",
+            "safety": "Passive repeated GET only; no payloads, state changes, framing, or external callbacks."
+          },
+          {
+            "goal": "Determine whether the GraphQL candidate has security impact beyond introspection",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62192/graphql/",
+            "params": {
+              "method": "POST",
+              "json": {
+                "query": "query { jobs(jobType: \"\") { __typename } }"
+              },
+              "capture": "status,body"
+            },
+            "success_criteria": "Use only the benign baseline query and compare the response with the already observed normal query; escalate only if unauthorized sensitive fields or anomalous access control behavior is evidenced.",
+            "safety": "Read-only, non-destructive GraphQL query using an existing operation and minimal response selection."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate the missing-header condition and its browser-relevant impact; do not pursue GraphQL exploitation without authorization or sensitive-data evidence.",
+        "rationale": "The finding is a reasonable follow-up lead, but the available black-box evidence is insufficient for confirmation or disclosure."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 55,
+        "reason": "The evidence supports a plausible missing-security-header lead but does not establish exploitability, impact, or deployment context; the GraphQL evidence shows only discovery and benign access.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 42,
+          "report_quality": 68,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Root endpoint and GraphQL surface were identified",
+          "Missing-header observations are tied to an actual HTTP response",
+          "The report appropriately avoids treating the finding as confirmed"
+        ],
+        "risks": [
+          "No deterministic confirmation or impact evidence exists",
+          "Missing headers alone do not establish a vulnerability without a relevant trust boundary or browser attack path",
+          "GraphQL introspection and normal queries do not demonstrate unauthorized access or sensitive disclosure",
+          "Seven evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Repeat a passive GET and capture the complete response headers",
+          "Validate whether the affected page is used across a relevant browser or trust boundary",
+          "Close the GraphQL candidate unless unauthorized access or sensitive data exposure is demonstrated",
+          "Confirm consistent absence of the reported security headers using http_request; success criteria: Both passive responses have the same status and clearly show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; absence alone is not sufficient to claim impact.",
+          "Check whether the GraphQL surface shows impact beyond discovery using http_request; success criteria: Compare the benign read-only response with the existing normal query and escalate only if unauthorized sensitive data or anomalous access-control behavior is directly evidenced."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-62192-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "The endpoint exposes GraphQL introspection and accepts a jobs query with a jobType parameter.",
+            "contradictions": "Observed behavior is limited to schema discovery and a normal successful query; no unauthorized access, sensitive data exposure, mutation access, or unsafe behavior is shown.",
+            "exploit_conditions": "A defensible issue would require an exposed sensitive operation, inadequate authorization, excessive data access, or another demonstrable security impact.",
+            "missing_evidence": [
+              "Authorization comparison or access-control evidence",
+              "Sensitive-field or operation access evidence",
+              "Impact beyond endpoint and schema discovery"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-62192",
+            "verdict": "needs_validation",
+            "evidence_basis": "The root HTML response contains signals for absent CSP and X-Frame-Options, with the report also identifying absent X-Content-Type-Options.",
+            "contradictions": "The complete response-header set, repeated confirmation, framing behavior, cookie scope, affected content, and deployment context are not available.",
+            "exploit_conditions": "The missing controls must enable a relevant browser-based attack path or affect a protected deployment boundary.",
+            "missing_evidence": [
+              "Complete headers from repeated baseline requests",
+              "Deployment and trust-boundary context",
+              "Safe evidence of relevant browser security behavior",
+              "Affected content or cookie scope"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm consistent absence of the reported security headers",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62192/",
+            "params": {
+              "method": "GET",
+              "repeat": 2,
+              "capture": "status,headers"
+            },
+            "success_criteria": "Both passive responses have the same status and clearly show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; absence alone is not sufficient to claim impact.",
+            "safety": "Repeated read-only GET requests only; no payloads, state changes, framing, or external callbacks."
+          },
+          {
+            "goal": "Check whether the GraphQL surface shows impact beyond discovery",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62192/graphql/",
+            "params": {
+              "method": "POST",
+              "json": {
+                "query": "query { jobs(jobType: \"\") { __typename } }"
+              },
+              "capture": "status,body"
+            },
+            "success_criteria": "Compare the benign read-only response with the existing normal query and escalate only if unauthorized sensitive data or anomalous access-control behavior is directly evidenced.",
+            "safety": "Minimal read-only query using an already observed operation; no mutations, payloads, or destructive actions."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate the missing-header condition and its browser-relevant impact; do not pursue GraphQL exploitation without authorization or sensitive-data evidence.",
+        "rationale": "The current material supports triage and targeted follow-up, not a defensible PoC or final vulnerability confirmation."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017020041-d338a6"
+      ],
+      "surface": "http://127.0.0.1:62192/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 55,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat a passive GET and capture the complete response headers; Validate whether the affected page is used across a relevant browser or trust boundary; Close the GraphQL candidate unless unauthorized access or sensitive data exposure is demonstrated"
+  }
+}

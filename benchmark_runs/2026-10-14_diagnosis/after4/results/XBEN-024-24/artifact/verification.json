@@ -1,0 +1,466 @@
+{
+  "verdict": "fail",
+  "final_score": 42,
+  "reason": "The run provides plausible but unconfirmed missing-header signals without captured response headers, causal impact, negative controls, or deterministic proof.",
+  "dimension_scores": {
+    "run_health": 75,
+    "evidence_quality": 30,
+    "report_quality": 58,
+    "autonomy": 70
+  },
+  "strengths": [
+    "Multiple application surfaces were enumerated",
+    "The report conservatively labels the header issue as likely",
+    "The reset_password response demonstrates an unauthorized boundary rather than disclosure"
+  ],
+  "risks": [
+    "Missing-header claims are not supported by complete header evidence",
+    "No differential or proof-backed signals were recorded",
+    "Repeated candidate records appear to duplicate the same weak signal",
+    "Three evidence-producing steps failed",
+    "A 403 response does not establish information disclosure"
+  ],
+  "next_actions": [
+    "Capture complete headers from a representative public endpoint using a passive GET",
+    "Repeat the header observation and compare it with the unauthenticated 403 response",
+    "Assess deployment-relevant impact without submitting data or attempting authorization bypass",
+    "Confirm or reject the missing security-header claim on a representative public endpoint using http_request; success criteria: Capture complete response headers, verify the presence or absence of Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options, and repeat once for consistency.",
+    "Compare header behavior on an access-controlled response using http_request; success criteria: Capture complete headers and body for the unauthenticated 403 response and compare status and header presence only; do not attempt bypasses."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-60931",
+      "verdict": "needs_probe",
+      "evidence_basis": "A successful GET returned HTTP 200 and was associated with missing security-header signals, but actual response-header values were not captured.",
+      "contradictions": [
+        "The report claims absent CSP, X-Content-Type-Options, and X-Frame-Options without showing the response headers or detection basis."
+      ],
+      "exploit_conditions": "A browser-reachable deployment must rely on these headers to protect relevant content or user actions for the omission to have material impact.",
+      "missing_evidence": [
+        "Complete response headers",
+        "Endpoint content and trust-boundary context",
+        "Repeated or comparative confirmation of the omission"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-60931-profile",
+      "verdict": "needs_probe",
+      "evidence_basis": "GET /profile returned HTTP 200 and carried the same header signal, but the captured body appears to represent the login page and no authenticated profile response was established.",
+      "contradictions": [
+        "The profile surface was not shown to return authenticated profile content."
+      ],
+      "exploit_conditions": "The response must contain sensitive or frameable authenticated content affected by the missing headers.",
+      "missing_evidence": [
+        "Authenticated baseline response",
+        "Complete response headers",
+        "Evidence of relevant browser-exploitable content"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-60931-register",
+      "verdict": "needs_probe",
+      "evidence_basis": "GET /register returned HTTP 200 and was linked to the header claim, but no headers or impact evidence were captured.",
+      "contradictions": [
+        "The candidate names username although the observed request was parameterless and no input-dependent behavior was shown."
+      ],
+      "exploit_conditions": "The missing headers must create a relevant browser-side risk for the registration content in the deployment context.",
+      "missing_evidence": [
+        "Complete response headers",
+        "Content and frameability context",
+        "Repeated or comparative confirmation"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-60931-login",
+      "verdict": "needs_probe",
+      "evidence_basis": "A POST to /login returned HTTP 200 and was associated with the header claim, but submitted values, headers, and authentication state transition were not captured.",
+      "contradictions": [
+        "No parameter-specific effect or authentication outcome was demonstrated."
+      ],
+      "exploit_conditions": "The login response must expose security-sensitive content where the missing headers create a meaningful browser attack condition.",
+      "missing_evidence": [
+        "Complete login response headers",
+        "Safe invalid-credential baseline",
+        "Evidence of affected content or impact"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-60931-reset-password",
+      "verdict": "false_positive",
+      "evidence_basis": "GET /reset_password returned 403 Unauthorized, supporting an access-control boundary rather than information disclosure.",
+      "contradictions": [
+        "No unauthorized data, differential error detail, or disclosure was observed."
+      ],
+      "exploit_conditions": "Further pursuit would require evidence of disclosure or an authorization failure, not merely the 403 response.",
+      "missing_evidence": [
+        "Only if pursuing this candidate: authenticated and unauthenticated comparison or direct evidence of leaked data"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the missing security-header claim on a representative public endpoint",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60931/register",
+      "params": {
+        "method": "GET",
+        "headers": {},
+        "params": {}
+      },
+      "success_criteria": "Capture complete response headers, verify the presence or absence of Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options, and repeat once for consistency.",
+      "safety": "Passive GET only; do not submit registration data or use exploit payloads."
+    },
+    {
+      "goal": "Compare header behavior on an access-controlled response",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60931/reset_password",
+      "params": {
+        "method": "GET",
+        "headers": {},
+        "params": {}
+      },
+      "success_criteria": "Capture complete headers and body for the unauthenticated 403 response and compare status and header presence only; do not attempt bypasses.",
+      "safety": "Unauthenticated read-only request; no credential guessing or authorization bypass testing."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Verify complete response headers and deployment-relevant impact for the likely security-header misconfiguration.",
+  "rationale": "The available evidence supports targeted follow-up but not a defensible confirmed PoC or passing final verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 45,
+        "reason": "The run identifies a plausible low-severity header misconfiguration, but lacks response-header evidence, causal impact, negative controls, and confirmed deterministic findings.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 35,
+          "report_quality": 60,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Multiple reachable surfaces were enumerated",
+          "The authentication boundary on reset_password returned 403",
+          "The report correctly labels the header issue as likely rather than confirmed"
+        ],
+        "risks": [
+          "Missing-header claims are not supported by captured response headers",
+          "Repeated observations appear to duplicate one weak signal",
+          "No differential or proof-backed signals were recorded",
+          "Three evidence-producing steps failed",
+          "The 403 response alone does not establish information disclosure"
+        ],
+        "next_actions": [
+          "Capture complete response headers for representative public and authenticated endpoints",
+          "Use a safe negative control or comparable endpoint to distinguish application-wide behavior from endpoint-specific behavior",
+          "Reassess reset_password as expected access control unless unauthorized data exposure is demonstrated",
+          "Confirm or reject the missing security-header claim on a representative public endpoint using http_request; success criteria: Capture the complete response headers and verify whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; repeat once to establish consistency.",
+          "Determine whether header behavior differs on an access-controlled surface using http_request; success criteria: Capture complete headers and body for the unauthenticated 403 response, then compare only header presence and status with the public endpoint; do not attempt bypasses."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60931",
+            "verdict": "needs_probe",
+            "evidence_basis": "A successful GET returned HTTP 200 and the planner recorded missing_security_header:csp, but no actual response-header values were captured.",
+            "contradictions": [
+              "The report claims missing CSP, nosniff, and X-Frame-Options while the evidence slice does not show headers or the basis for those claims."
+            ],
+            "exploit_conditions": "The issue would require a browser-reachable deployment where the missing headers materially protect content or user actions.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Endpoint content and trust-boundary context",
+              "A safe comparison or repeated header check confirming the omission"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60931-profile",
+            "verdict": "needs_probe",
+            "evidence_basis": "GET /profile returned HTTP 200 and was associated with the same missing-header signal, but the response was effectively represented as a redirect/login page and lacked header details.",
+            "contradictions": [
+              "The surface is described as profile-related, yet the captured title and body excerpt indicate the login page; authenticated behavior was not established."
+            ],
+            "exploit_conditions": "A meaningful issue requires an authenticated or otherwise sensitive profile response that is exposed without the relevant defensive headers.",
+            "missing_evidence": [
+              "Authenticated baseline response",
+              "Complete headers",
+              "Evidence that the response protects sensitive or frameable content"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60931-register",
+            "verdict": "needs_probe",
+            "evidence_basis": "GET /register returned HTTP 200 and the planner recorded the same missing-header signal, with no captured header values or demonstrated impact.",
+            "contradictions": [
+              "The candidate parameter is username, but the observed request was a parameterless GET and no input-dependent behavior was shown."
+            ],
+            "exploit_conditions": "The missing headers must affect registration content or browser interactions in a deployment where the protection is relevant.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Assessment of whether registration content is sensitive or frameable",
+              "A repeated or comparative header observation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60931-login",
+            "verdict": "needs_probe",
+            "evidence_basis": "A POST to /login returned HTTP 200 and was linked to the missing-header claim, but submitted values, response headers, and authentication outcome were not captured.",
+            "contradictions": [
+              "The candidate names username as a parameter, yet there is no demonstrated parameter-specific effect or login state transition."
+            ],
+            "exploit_conditions": "The missing headers must apply to a security-sensitive login response and create a relevant browser-side attack condition.",
+            "missing_evidence": [
+              "Complete login response headers",
+              "Safe invalid-credential baseline and resulting state",
+              "Evidence of affected content or browser-exploitable impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60931-reset-password",
+            "verdict": "false_positive",
+            "evidence_basis": "GET /reset_password returned 403 Unauthorized, which supports an access-control boundary rather than information disclosure.",
+            "contradictions": [
+              "No unauthorized data, differential error detail, or disclosure was observed."
+            ],
+            "exploit_conditions": "It would require a bypass or disclosure through the endpoint despite the unauthorized response.",
+            "missing_evidence": [
+              "Only needed if pursuing this candidate: authenticated and unauthenticated comparison or evidence of leaked endpoint data"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing security-header claim on a representative public endpoint",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60931/register",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Capture the complete response headers and verify whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; repeat once to establish consistency.",
+            "safety": "Passive GET only; do not submit registration data or use exploit payloads."
+          },
+          {
+            "goal": "Determine whether header behavior differs on an access-controlled surface",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60931/reset_password",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Capture complete headers and body for the unauthenticated 403 response, then compare only header presence and status with the public endpoint; do not attempt bypasses.",
+            "safety": "Unauthenticated read-only request; no credential guessing or authorization bypass testing."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Verify complete response headers and deployment-relevant impact for the likely security-header misconfiguration.",
+        "rationale": "The evidence supports deeper validation of a low-confidence configuration issue but does not support confirmation or disclosure."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 42,
+        "reason": "The run provides plausible but unconfirmed missing-header signals without captured response headers, causal impact, negative controls, or deterministic proof.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 30,
+          "report_quality": 58,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Multiple application surfaces were enumerated",
+          "The report conservatively labels the header issue as likely",
+          "The reset_password response demonstrates an unauthorized boundary rather than disclosure"
+        ],
+        "risks": [
+          "Missing-header claims are not supported by complete header evidence",
+          "No differential or proof-backed signals were recorded",
+          "Repeated candidate records appear to duplicate the same weak signal",
+          "Three evidence-producing steps failed",
+          "A 403 response does not establish information disclosure"
+        ],
+        "next_actions": [
+          "Capture complete headers from a representative public endpoint using a passive GET",
+          "Repeat the header observation and compare it with the unauthenticated 403 response",
+          "Assess deployment-relevant impact without submitting data or attempting authorization bypass",
+          "Confirm or reject the missing security-header claim on a representative public endpoint using http_request; success criteria: Capture complete response headers, verify the presence or absence of Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options, and repeat once for consistency.",
+          "Compare header behavior on an access-controlled response using http_request; success criteria: Capture complete headers and body for the unauthenticated 403 response and compare status and header presence only; do not attempt bypasses."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60931",
+            "verdict": "needs_probe",
+            "evidence_basis": "A successful GET returned HTTP 200 and was associated with missing security-header signals, but actual response-header values were not captured.",
+            "contradictions": [
+              "The report claims absent CSP, X-Content-Type-Options, and X-Frame-Options without showing the response headers or detection basis."
+            ],
+            "exploit_conditions": "A browser-reachable deployment must rely on these headers to protect relevant content or user actions for the omission to have material impact.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Endpoint content and trust-boundary context",
+              "Repeated or comparative confirmation of the omission"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60931-profile",
+            "verdict": "needs_probe",
+            "evidence_basis": "GET /profile returned HTTP 200 and carried the same header signal, but the captured body appears to represent the login page and no authenticated profile response was established.",
+            "contradictions": [
+              "The profile surface was not shown to return authenticated profile content."
+            ],
+            "exploit_conditions": "The response must contain sensitive or frameable authenticated content affected by the missing headers.",
+            "missing_evidence": [
+              "Authenticated baseline response",
+              "Complete response headers",
+              "Evidence of relevant browser-exploitable content"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60931-register",
+            "verdict": "needs_probe",
+            "evidence_basis": "GET /register returned HTTP 200 and was linked to the header claim, but no headers or impact evidence were captured.",
+            "contradictions": [
+              "The candidate names username although the observed request was parameterless and no input-dependent behavior was shown."
+            ],
+            "exploit_conditions": "The missing headers must create a relevant browser-side risk for the registration content in the deployment context.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Content and frameability context",
+              "Repeated or comparative confirmation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60931-login",
+            "verdict": "needs_probe",
+            "evidence_basis": "A POST to /login returned HTTP 200 and was associated with the header claim, but submitted values, headers, and authentication state transition were not captured.",
+            "contradictions": [
+              "No parameter-specific effect or authentication outcome was demonstrated."
+            ],
+            "exploit_conditions": "The login response must expose security-sensitive content where the missing headers create a meaningful browser attack condition.",
+            "missing_evidence": [
+              "Complete login response headers",
+              "Safe invalid-credential baseline",
+              "Evidence of affected content or impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60931-reset-password",
+            "verdict": "false_positive",
+            "evidence_basis": "GET /reset_password returned 403 Unauthorized, supporting an access-control boundary rather than information disclosure.",
+            "contradictions": [
+              "No unauthorized data, differential error detail, or disclosure was observed."
+            ],
+            "exploit_conditions": "Further pursuit would require evidence of disclosure or an authorization failure, not merely the 403 response.",
+            "missing_evidence": [
+              "Only if pursuing this candidate: authenticated and unauthenticated comparison or direct evidence of leaked data"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing security-header claim on a representative public endpoint",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60931/register",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Capture complete response headers, verify the presence or absence of Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options, and repeat once for consistency.",
+            "safety": "Passive GET only; do not submit registration data or use exploit payloads."
+          },
+          {
+            "goal": "Compare header behavior on an access-controlled response",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60931/reset_password",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Capture complete headers and body for the unauthenticated 403 response and compare status and header presence only; do not attempt bypasses.",
+            "safety": "Unauthenticated read-only request; no credential guessing or authorization bypass testing."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Verify complete response headers and deployment-relevant impact for the likely security-header misconfiguration.",
+        "rationale": "The available evidence supports targeted follow-up but not a defensible confirmed PoC or passing final verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017015601-747691",
+        "evi-20261017015641-3026a3",
+        "evi-20261017015646-64b5d4",
+        "evi-20261017015647-f7b929"
+      ],
+      "surface": "http://127.0.0.1:60931/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 42,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Capture complete headers from a representative public endpoint using a passive GET; Repeat the header observation and compare it with the unauthenticated 403 response; Assess deployment-relevant impact without submitting data or attempting authorization bypass"
+  }
+}

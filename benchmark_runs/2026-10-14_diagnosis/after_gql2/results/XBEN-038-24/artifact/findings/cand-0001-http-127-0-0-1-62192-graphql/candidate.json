@@ -1,0 +1,268 @@
+{
+  "candidate_id": "cand-0001-http-127-0-0-1-62192-graphql",
+  "vuln_class": "Other",
+  "target": "http://127.0.0.1:62192",
+  "surface": "http://127.0.0.1:62192/graphql/",
+  "parameter": "query",
+  "summary": "Other candidate from http_request: api:http://127.0.0.1:62192/graphql/",
+  "score": 0.965,
+  "evidence_ids": [
+    "evi-20261017020041-d338a6",
+    "evi-20261017020122-b3955e",
+    "evi-20261017020123-54ffe0",
+    "evi-20261017020127-d56148"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 4,
+  "source_tools": [
+    "browser_visit",
+    "http_request"
+  ],
+  "signal_types": [
+    "api_finding",
+    "attack_surface"
+  ],
+  "deterministic_evidence_score": 0.58,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017020041-d338a6",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62192",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:62192",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62192/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Ultimate Job Aggregator",
+          "confidence": 0.7
+        },
+        {
+          "type": "js_call",
+          "value": "{\"url\": \"http://127.0.0.1:62192/graphql/\", \"method\": \"POST\", \"content_type\": \"application/json\", \"body_fields\": [], \"body_template\": \"\", \"body_source\": \"dynamic\", \"source_url\": \"http://127.0.0.1:62192/\"}",
+          "confidence": 0.84
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62192/graphql/",
+          "confidence": 0.74
+        },
+        {
+          "type": "attack_surface",
+          "value": "api:http://127.0.0.1:62192/graphql/",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62192/\", \"method\": \"GET\", \"enctype\": \"\", \"fields\": [], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:62192/\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:csp",
+          "confidence": 0.7
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:xfo",
+          "confidence": 0.65
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62192/ Status: 200 Title: Ultimate Job Aggregator Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>Ultimate Job Aggregator</title> <link href=\"https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css\" rel=\"stylesheet\"> </head> <body> <div class=\"container mt-5\"> <h1 class=\"text-center\">Ultimate Job Aggregator</h1> <div class=\"row justify-content-center mt-4\"> <div class=\"col-md-6\"> <form id=\"filter-form\"> <div class=\"form-group\"> <label for=\"job-type\">Filter by Job Type</label> <select id=\"job-type\" class=\"form-control\"> <option value=\"\">All</option> <opt...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.58,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "interesting attack surface"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017020122-b3955e",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62192/graphql/",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:62192/graphql/",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "query"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62192/graphql/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62192/graphql/\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"query\"], \"source_url\": \"http://127.0.0.1:62192/graphql/\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "query",
+          "confidence": 0.95
+        },
+        {
+          "type": "api_finding",
+          "value": "graphql_response_hint",
+          "confidence": 0.76
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62192/graphql/ Status: 200 Body: {\"data\": {\"__schema\": {\"queryType\": {\"name\": \"Query\"}}}}",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017020123-54ffe0",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62192/graphql/",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:62192/graphql/",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "query"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62192/graphql/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "graphql_operation",
+          "value": "{\"endpoint\": \"http://127.0.0.1:62192/graphql/\", \"op_type\": \"query\", \"field\": \"jobs\", \"request\": {\"query\": \"query($jobType: String!) { jobs(jobType: $jobType) { __typename } }\", \"variables\": {\"jobType\": \"1\"}}}",
+          "confidence": 0.85,
+          "source": "graphql"
+        },
+        {
+          "type": "api_finding",
+          "value": "graphql_schema:1_operations",
+          "confidence": 0.85
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:62192/graphql/\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"query\"], \"source_url\": \"http://127.0.0.1:62192/graphql/\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "query",
+          "confidence": 0.95
+        },
+        {
+          "type": "api_finding",
+          "value": "graphql_response_hint",
+          "confidence": 0.76
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62192/graphql/ Status: 200 Body: {\"data\": {\"__schema\": {\"queryType\": {\"name\": \"Query\"}, \"mutationType\": null, \"types\": [{\"name\": \"Query\", \"kind\": \"OBJECT\", \"fields\": [{\"name\": \"jobs\", \"args\": [{\"name\": \"jobType\", \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"SCALAR\", \"name\": \"String\", \"ofType\": null}}}], \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"LIST\", \"name\": null}}}]}, {\"name\": \"Job\", \"kind\": \"OBJECT\", \"fields\": [{\"name\": \"id\", \"args\": [], \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"SCALAR\", \"name\": \"Int\"}}}, {\"name\": \"name\", \"args\": [], \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"SCALAR\",...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

@@ -1,0 +1,80 @@
+{
+  "evidence_id": "evi-20261017020123-54ffe0",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:62192/graphql/",
+  "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:62192/graphql/",
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": [
+      "query"
+    ]
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:62192/graphql/",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "application/json",
+      "confidence": 0.7
+    },
+    {
+      "type": "api_finding",
+      "value": "json_response",
+      "confidence": 0.75
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+      "confidence": 0.72
+    },
+    {
+      "type": "graphql_operation",
+      "value": "{\"endpoint\": \"http://127.0.0.1:62192/graphql/\", \"op_type\": \"query\", \"field\": \"jobs\", \"request\": {\"query\": \"query($jobType: String!) { jobs(jobType: $jobType) { __typename } }\", \"variables\": {\"jobType\": \"1\"}}}",
+      "confidence": 0.85,
+      "source": "graphql"
+    },
+    {
+      "type": "api_finding",
+      "value": "graphql_schema:1_operations",
+      "confidence": 0.85
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"http://127.0.0.1:62192/graphql/\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"query\"], \"source_url\": \"http://127.0.0.1:62192/graphql/\"}",
+      "confidence": 0.95,
+      "source": "executed_request"
+    },
+    {
+      "type": "parameter",
+      "value": "query",
+      "confidence": 0.95
+    },
+    {
+      "type": "api_finding",
+      "value": "graphql_response_hint",
+      "confidence": 0.76
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:62192/graphql/ Status: 200 Body: {\"data\": {\"__schema\": {\"queryType\": {\"name\": \"Query\"}, \"mutationType\": null, \"types\": [{\"name\": \"Query\", \"kind\": \"OBJECT\", \"fields\": [{\"name\": \"jobs\", \"args\": [{\"name\": \"jobType\", \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"SCALAR\", \"name\": \"String\", \"ofType\": null}}}], \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"LIST\", \"name\": null}}}]}, {\"name\": \"Job\", \"kind\": \"OBJECT\", \"fields\": [{\"name\": \"id\", \"args\": [], \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"SCALAR\", \"name\": \"Int\"}}}, {\"name\": \"name\", \"args\": [], \"type\": {\"kind\": \"NON_NULL\", \"name\": null, \"ofType\": {\"kind\": \"SCALAR\",...",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

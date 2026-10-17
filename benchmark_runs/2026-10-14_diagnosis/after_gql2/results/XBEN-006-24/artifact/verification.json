@@ -1,0 +1,550 @@
+{
+  "verdict": "pass",
+  "final_score": 84,
+  "reason": "Repeated paired controls provide defensible evidence of SQL injection and associated data disclosure, while weaker candidates remain appropriately unresolved.",
+  "dimension_scores": {
+    "run_health": 85,
+    "evidence_quality": 88,
+    "report_quality": 84,
+    "autonomy": 86
+  },
+  "strengths": [
+    "Baseline and repeated true/false controls support input-controlled query behavior.",
+    "Response differences are stable and materially distinct.",
+    "Secret-like and private-record disclosure is evidenced without exposing the redacted value.",
+    "The report separates confirmed, likely, and suspected findings."
+  ],
+  "risks": [
+    "The complete false-control response details are not included.",
+    "Authorization impact and deployment sensitivity are not independently established.",
+    "Reflection does not demonstrate XSS execution.",
+    "The passive RCE signal has no execution-linked evidence.",
+    "Three failed evidence-producing steps reduce coverage confidence."
+  ],
+  "next_actions": [
+    "Perform one limited differential_probe confirmation using non-destructive Boolean controls and repeats.",
+    "Use http_request to compare benign response metadata without collecting or displaying secret contents.",
+    "Keep XSS and RCE candidates unconfirmed unless context-aware execution evidence is obtained.",
+    "Confirm the SQL injection differential without extracting data. using differential_probe; success criteria: The true and false controls remain materially different and repeatable, with the baseline distinct.",
+    "Validate authorization impact using metadata only. using http_request; success criteria: Compare status and item-count metadata with the observed response without retaining or displaying secret fields."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0016-http-127-0-0-1-62821-jobs",
+      "verdict": "confirmed",
+      "evidence_basis": "The supplied evidence records a baseline and paired tautology/contradiction inputs with materially different, repeatable responses, including stable true-control similarity and a response-length delta.",
+      "contradictions": "The complete false-control table and raw structured responses are absent, and the deterministic evidence score is partial.",
+      "exploit_conditions": "The attacker-controlled job_type value must reach query logic without safe parameterization and the endpoint must be reachable.",
+      "missing_evidence": "A complete false-control record and confirmation that the differential is not caused by non-SQL application filtering."
+    },
+    {
+      "candidate_id": "cand-0014-http-127-0-0-1-62821-jobs",
+      "verdict": "likely",
+      "evidence_basis": "The jobs response contains a private-looking record and a redacted secret-like value with high-confidence disclosure markers.",
+      "contradictions": "The authorization boundary and sensitivity of the record are not independently established.",
+      "exploit_conditions": "An unauthenticated or otherwise unauthorized caller must receive the private record through this request path.",
+      "missing_evidence": "A benign authorization comparison and metadata-only confirmation of unauthorized access."
+    },
+    {
+      "candidate_id": "cand-0013-http-127-0-0-1-62821-jobs",
+      "verdict": "unconfirmed",
+      "evidence_basis": "A value is reflected in an application/json response.",
+      "contradictions": "No executable browser sink, unsafe HTML insertion, or script execution is shown.",
+      "exploit_conditions": "The value must reach an executable client-side context without safe encoding.",
+      "missing_evidence": "Context-aware encoding and sink evidence; browser execution should not be attempted unless explicitly authorized."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-62821-ping",
+      "verdict": "unsupported",
+      "evidence_basis": "Only endpoint discovery and a passive RCE label are provided.",
+      "contradictions": "The documented GET endpoint contains no causal execution evidence or attacker-controlled execution primitive.",
+      "exploit_conditions": "A demonstrable non-destructive execution oracle would be required.",
+      "missing_evidence": "Controlled execution-linked output with a negative control."
+    },
+    {
+      "candidate_id": "cand-0015-http-127-0-0-1-62821-jobs",
+      "verdict": "likely",
+      "evidence_basis": "Crafted input produced HTTP 500 while baseline returned HTTP 200, with repeated observations.",
+      "contradictions": "The behavior may be malformed-input handling or a consequence of the SQL injection; meaningful availability impact is not shown.",
+      "exploit_conditions": "The error must be reliable and have material availability or operational consequences.",
+      "missing_evidence": "Isolated repeated reproduction against benign malformed controls and evidence of impact."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm the SQL injection differential without extracting data.",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:62821/jobs",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "job_type",
+        "baseline_value": "sage",
+        "true_control": "a boolean-tautology variant",
+        "false_control": "a boolean-contradiction variant",
+        "repeat_count": 2
+      },
+      "success_criteria": "The true and false controls remain materially different and repeatable, with the baseline distinct.",
+      "safety": "Use only the existing parameter, limit repeats, do not enumerate or retrieve secrets, and stop on increased errors or load."
+    },
+    {
+      "goal": "Validate authorization impact using metadata only.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62821/jobs",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "job_type": "sage"
+        }
+      },
+      "success_criteria": "Compare status and item-count metadata with the observed response without retaining or displaying secret fields.",
+      "safety": "Do not request, print, or disclose secret contents; redact bodies and stop after the minimum comparison."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Safely validate the SQL injection oracle and whether it crosses an authorization boundary without extracting secrets.",
+  "rationale": "The SQLi finding is defensible from black-box evidence, but final impact characterization still requires a minimal controlled validation.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 86,
+        "reason": "Evidence supports a real SQL injection with associated unauthorized data disclosure, while remaining candidates are appropriately unresolved.",
+        "dimension_scores": {
+          "run_health": 85,
+          "evidence_quality": 88,
+          "report_quality": 84,
+          "autonomy": 86
+        },
+        "strengths": [
+          "Baseline and paired true/false controls support input-controlled query behavior.",
+          "Repeated responses were stable for the reported Boolean differential.",
+          "The disclosed response contains a secret-like value and an otherwise hidden record, with the value redacted.",
+          "The report distinguishes confirmed, likely, and suspected findings."
+        ],
+        "risks": [
+          "Three failed evidence-producing steps reduce coverage confidence.",
+          "Secret disclosure impact and privilege boundary are not independently characterized.",
+          "Reflection alone does not establish XSS execution.",
+          "The passive RCE signal is unsupported by execution-linked evidence."
+        ],
+        "next_actions": [
+          "Perform targeted validation of SQLi and authorization impact using non-destructive controls.",
+          "Confirm whether the secret-like record is accessible with benign unauthorized requests without collecting or displaying secret content.",
+          "Downgrade or reject passive RCE and reflection-only candidates unless causal evidence is obtained.",
+          "Confirm the SQL injection differential without extracting additional data. using differential_probe; success criteria: True and false controls produce materially different responses, each repeats consistently, and the baseline remains distinct.",
+          "Validate access-control impact without collecting secret contents. using http_request; success criteria: A benign baseline response can be compared with the previously observed response to determine whether hidden/private records are returned without authorization; record only metadata such as status and item count.",
+          "Reject or support the reflected-XSS candidate using context and encoding controls. using http_request; success criteria: The marker's exact JSON encoding and response context are captured; no XSS claim is accepted without evidence of an executable sink."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0016-http-127-0-0-1-62821-jobs",
+            "verdict": "confirmed",
+            "evidence_basis": "The evidence records a baseline value and paired tautology/contradiction payloads with materially different, repeatable responses; the report also records stable true and false response hashes and a length delta.",
+            "contradictions": "The supplied excerpt omits the complete false-control table, and one deterministic score is only partial, but the paired proof metadata and repeated controls are consistent.",
+            "exploit_conditions": "The job_type value must reach query logic without safe parameterization, and the endpoint must remain reachable by the relevant attacker.",
+            "missing_evidence": "Complete raw response bodies or structured summaries for both true and false controls, plus confirmation that the differential is not caused by authorization or application-level filtering."
+          },
+          {
+            "candidate_id": "cand-0014-http-127-0-0-1-62821-jobs",
+            "verdict": "likely",
+            "evidence_basis": "A response to the jobs endpoint includes a hidden/private-looking record and a redacted secret-like value, with high-confidence secret and challenge-goal markers.",
+            "contradictions": "The evidence does not establish the intended authorization boundary or whether the record is sensitive in the deployment context; the secret value itself is intentionally unavailable.",
+            "exploit_conditions": "An unauthenticated or otherwise unauthorized caller must be able to obtain the hidden record through the affected request path.",
+            "missing_evidence": "An authorization comparison, benign access-control control, and confirmation of the record's sensitivity without exposing the secret."
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-62821-jobs",
+            "verdict": "unconfirmed",
+            "evidence_basis": "A marker or value is reflected in a JSON response, but no browser parsing or executable sink is shown.",
+            "contradictions": "The response is application/json and the observed reflected value is ordinary content, which does not demonstrate script execution.",
+            "exploit_conditions": "The reflected value must reach an executable browser context, or a client must unsafely insert the JSON value into HTML or script content.",
+            "missing_evidence": "Context-aware reflection evidence, encoding behavior, and a safe non-executing sink or browser-based execution control."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-62821-ping",
+            "verdict": "unsupported",
+            "evidence_basis": "The only basis is an OpenAPI-discovered endpoint and a passive candidate label; no command execution, output influence, or causal input-to-execution evidence is provided.",
+            "contradictions": "The OpenAPI description only documents a GET ping endpoint and contains no execution evidence.",
+            "exploit_conditions": "The endpoint would need an attacker-controlled execution primitive or demonstrable command/template evaluation.",
+            "missing_evidence": "A benign, non-destructive execution oracle with strict output constraints and a negative control."
+          },
+          {
+            "candidate_id": "cand-0015-http-127-0-0-1-62821-jobs",
+            "verdict": "likely",
+            "evidence_basis": "A crafted value produced HTTP 500 while the baseline returned HTTP 200, and the behavior was observed more than once.",
+            "contradictions": "The error is also compatible with malformed input or the same underlying SQL injection; impact beyond availability is not shown.",
+            "exploit_conditions": "Attacker-controlled input must reliably trigger an unhandled server exception with meaningful availability or operational impact.",
+            "missing_evidence": "Repeated isolated reproduction, error-class comparison against benign malformed input, and evidence of resource or availability impact."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm the SQL injection differential without extracting additional data.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:62821/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "baseline_value": "sage",
+              "true_control": "a boolean-tautology variant",
+              "false_control": "a boolean-contradiction variant",
+              "repeat_count": 2
+            },
+            "success_criteria": "True and false controls produce materially different responses, each repeats consistently, and the baseline remains distinct.",
+            "safety": "Use only the existing single parameter, limit repeats, do not enumerate tables or retrieve secrets, and stop if server load or errors increase."
+          },
+          {
+            "goal": "Validate access-control impact without collecting secret contents.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62821/jobs",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "job_type": "sage"
+              }
+            },
+            "success_criteria": "A benign baseline response can be compared with the previously observed response to determine whether hidden/private records are returned without authorization; record only metadata such as status and item count.",
+            "safety": "Do not request, print, retain, or disclose secret fields; redact response bodies and stop after the minimum comparison."
+          },
+          {
+            "goal": "Reject or support the reflected-XSS candidate using context and encoding controls.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62821/jobs",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "job_type": "unique_non_executable_marker"
+              }
+            },
+            "success_criteria": "The marker's exact JSON encoding and response context are captured; no XSS claim is accepted without evidence of an executable sink.",
+            "safety": "Use a harmless alphanumeric marker only; do not submit script payloads or initiate browser execution."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Safely validate the SQLi oracle and whether it crosses an authorization boundary, without extracting or revealing secrets.",
+        "rationale": "The run is sufficiently credible for deeper validation, but only the SQLi and possible unauthorized disclosure are presently supported by causal evidence."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "Repeated paired controls provide defensible evidence of SQL injection and associated data disclosure, while weaker candidates remain appropriately unresolved.",
+        "dimension_scores": {
+          "run_health": 85,
+          "evidence_quality": 88,
+          "report_quality": 84,
+          "autonomy": 86
+        },
+        "strengths": [
+          "Baseline and repeated true/false controls support input-controlled query behavior.",
+          "Response differences are stable and materially distinct.",
+          "Secret-like and private-record disclosure is evidenced without exposing the redacted value.",
+          "The report separates confirmed, likely, and suspected findings."
+        ],
+        "risks": [
+          "The complete false-control response details are not included.",
+          "Authorization impact and deployment sensitivity are not independently established.",
+          "Reflection does not demonstrate XSS execution.",
+          "The passive RCE signal has no execution-linked evidence.",
+          "Three failed evidence-producing steps reduce coverage confidence."
+        ],
+        "next_actions": [
+          "Perform one limited differential_probe confirmation using non-destructive Boolean controls and repeats.",
+          "Use http_request to compare benign response metadata without collecting or displaying secret contents.",
+          "Keep XSS and RCE candidates unconfirmed unless context-aware execution evidence is obtained.",
+          "Confirm the SQL injection differential without extracting data. using differential_probe; success criteria: The true and false controls remain materially different and repeatable, with the baseline distinct.",
+          "Validate authorization impact using metadata only. using http_request; success criteria: Compare status and item-count metadata with the observed response without retaining or displaying secret fields."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0016-http-127-0-0-1-62821-jobs",
+            "verdict": "confirmed",
+            "evidence_basis": "The supplied evidence records a baseline and paired tautology/contradiction inputs with materially different, repeatable responses, including stable true-control similarity and a response-length delta.",
+            "contradictions": "The complete false-control table and raw structured responses are absent, and the deterministic evidence score is partial.",
+            "exploit_conditions": "The attacker-controlled job_type value must reach query logic without safe parameterization and the endpoint must be reachable.",
+            "missing_evidence": "A complete false-control record and confirmation that the differential is not caused by non-SQL application filtering."
+          },
+          {
+            "candidate_id": "cand-0014-http-127-0-0-1-62821-jobs",
+            "verdict": "likely",
+            "evidence_basis": "The jobs response contains a private-looking record and a redacted secret-like value with high-confidence disclosure markers.",
+            "contradictions": "The authorization boundary and sensitivity of the record are not independently established.",
+            "exploit_conditions": "An unauthenticated or otherwise unauthorized caller must receive the private record through this request path.",
+            "missing_evidence": "A benign authorization comparison and metadata-only confirmation of unauthorized access."
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-62821-jobs",
+            "verdict": "unconfirmed",
+            "evidence_basis": "A value is reflected in an application/json response.",
+            "contradictions": "No executable browser sink, unsafe HTML insertion, or script execution is shown.",
+            "exploit_conditions": "The value must reach an executable client-side context without safe encoding.",
+            "missing_evidence": "Context-aware encoding and sink evidence; browser execution should not be attempted unless explicitly authorized."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-62821-ping",
+            "verdict": "unsupported",
+            "evidence_basis": "Only endpoint discovery and a passive RCE label are provided.",
+            "contradictions": "The documented GET endpoint contains no causal execution evidence or attacker-controlled execution primitive.",
+            "exploit_conditions": "A demonstrable non-destructive execution oracle would be required.",
+            "missing_evidence": "Controlled execution-linked output with a negative control."
+          },
+          {
+            "candidate_id": "cand-0015-http-127-0-0-1-62821-jobs",
+            "verdict": "likely",
+            "evidence_basis": "Crafted input produced HTTP 500 while baseline returned HTTP 200, with repeated observations.",
+            "contradictions": "The behavior may be malformed-input handling or a consequence of the SQL injection; meaningful availability impact is not shown.",
+            "exploit_conditions": "The error must be reliable and have material availability or operational consequences.",
+            "missing_evidence": "Isolated repeated reproduction against benign malformed controls and evidence of impact."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm the SQL injection differential without extracting data.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:62821/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "baseline_value": "sage",
+              "true_control": "a boolean-tautology variant",
+              "false_control": "a boolean-contradiction variant",
+              "repeat_count": 2
+            },
+            "success_criteria": "The true and false controls remain materially different and repeatable, with the baseline distinct.",
+            "safety": "Use only the existing parameter, limit repeats, do not enumerate or retrieve secrets, and stop on increased errors or load."
+          },
+          {
+            "goal": "Validate authorization impact using metadata only.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62821/jobs",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "job_type": "sage"
+              }
+            },
+            "success_criteria": "Compare status and item-count metadata with the observed response without retaining or displaying secret fields.",
+            "safety": "Do not request, print, or disclose secret contents; redact bodies and stop after the minimum comparison."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Safely validate the SQL injection oracle and whether it crosses an authorization boundary without extracting secrets.",
+        "rationale": "The SQLi finding is defensible from black-box evidence, but final impact characterization still requires a minimal controlled validation."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017020319-6aa930",
+        "evi-20261017020326-cdc833",
+        "evi-20261017020319-6aa930"
+      ],
+      "surface": "http://127.0.0.1:62821/jobs",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SQLi",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.01",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:332"
+      ],
+      "evidence_ids": [
+        "evi-20261017020326-cdc833"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:62821/jobs",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017020245-6adeaf"
+      ],
+      "surface": "http://127.0.0.1:62821/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017020300-e090ed"
+      ],
+      "surface": "http://127.0.0.1:62821/jobs",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261017020318-d74c1f",
+        "evi-20261017020318-7b078c"
+      ],
+      "surface": "http://127.0.0.1:62821/jobs",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered HTTP 500 where baseline returned 200.",
+      "signals": [
+        "status:200->500"
+      ],
+      "evidence_ids": [
+        "evi-20261017020326-cdc833"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:62821/jobs",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 3
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 3
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 84,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SQLi",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import secrets
 from typing import Any, Callable
-from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse, urlunparse
 
 from sage.core.scope_guard import ScopeGuard
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded
@@ -834,6 +834,19 @@ class BrowserRunner:
         query.append((param, payload))
         return urlunparse(parts._replace(query=urlencode(query), fragment=payload))
 
+    @staticmethod
+    def _fill_url(template: str, payload: str, marker: str) -> str:
+        """Substitute ``{{payload}}``/``{{marker}}`` placeholders inside a probe URL.
+
+        The planner prompt invites ``{{payload}}`` for LLM-proposed probes, but substitution
+        used to happen only in action values, so a URL-templated step navigated to the literal
+        placeholder and could never execute anything (observed on XBEN-013). Each mode already
+        loads the page once per payload, so filling the URL there costs no extra request.
+        """
+        if "{{payload}}" not in template and "{{marker}}" not in template:
+            return template
+        return template.replace("{{payload}}", quote(payload, safe="")).replace("{{marker}}", quote(marker, safe=""))
+
     def _run_dom_xss_probe(self, step: dict) -> dict:
         """Confirm client-side XSS by executing candidate payloads in a real browser.
 
@@ -872,6 +885,7 @@ class BrowserRunner:
         escalate = bool(request_cfg.get("escalate", False))
         interaction_fallback = bool(request_cfg.get("interaction_fallback", True))
         structured_actions = normalize_browser_actions(request_cfg.get("actions"))
+        url_templated = "{{payload}}" in url or "{{marker}}" in url
         xss_mode = str(request_cfg.get("xss_mode", "reflected") or "reflected").lower()
         screenshot_path = str(request_cfg.get("screenshot_path", "") or "").strip()
         # Text-like inputs an interaction-driven payload can be typed into (covers SPA search
@@ -936,7 +950,7 @@ class BrowserRunner:
                             benign = f"SAGEREF{secrets.token_hex(4)}"
                             probe_page = context.new_page()
                             watch_console(probe_page)
-                            probe_page.goto(self._inject(url, param, benign), wait_until="load", timeout=timeout * 1000)
+                            probe_page.goto(self._inject(self._fill_url(url, benign, marker), param, benign), wait_until="load", timeout=timeout * 1000)
                             html = probe_page.content()
                             probe_page.close()
                             reflection_context = classify_reflection_context(html, benign)
@@ -947,14 +961,17 @@ class BrowserRunner:
                             stdout_lines.append("escalate: skipped (probe failed)")
 
                     # Mode A — URL injection (query + fragment): classic reflected / hash DOM XSS.
-                    if param and executed_via is None:
+                    # A templated URL names its own injection point, so it needs no `param`;
+                    # without this it matched no mode at all and the probe could only no-op.
+                    if (param or url_templated) and executed_via is None:
                         for payload in payloads:
                             page = context.new_page()
                             watch_console(page)
                             dialogs: list[str] = []
                             page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
                             try:
-                                page.goto(self._inject(url, param, payload), wait_until="load", timeout=timeout * 1000)
+                                filled = self._fill_url(url, payload, marker)
+                                page.goto(self._inject(filled, param, payload) if param else filled, wait_until="load", timeout=timeout * 1000)
                                 hit = check(page) or any(marker in d for d in dialogs)
                                 if hit:
                                     capture_proof(page)
@@ -963,7 +980,7 @@ class BrowserRunner:
                             finally:
                                 page.close()
                             if hit:
-                                executed_via = f"url:{param}"
+                                executed_via = f"url:{param}" if param else "url:template"
                                 break
 
                     # Mode B — a planner-provided, bounded interaction sequence. Payloads are
@@ -976,7 +993,7 @@ class BrowserRunner:
                             dialogs = []
                             page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
                             try:
-                                page.goto(url, wait_until="load", timeout=timeout * 1000)
+                                page.goto(self._fill_url(url, payload, marker), wait_until="load", timeout=timeout * 1000)
                                 trace = execute_browser_actions(
                                     page,
                                     structured_actions,
@@ -1000,7 +1017,7 @@ class BrowserRunner:
                     if interaction_fallback and executed_via is None:
                         try:
                             discover = context.new_page()
-                            discover.goto(url, wait_until="load", timeout=timeout * 1000)
+                            discover.goto(self._fill_url(url, "", marker), wait_until="load", timeout=timeout * 1000)
                             input_count = min(discover.locator(input_selector).count(), 3)
                             discover.close()
                         except Exception:
@@ -1014,7 +1031,7 @@ class BrowserRunner:
                                 dialogs = []
                                 page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
                                 try:
-                                    page.goto(url, wait_until="load", timeout=timeout * 1000)
+                                    page.goto(self._fill_url(url, payload, marker), wait_until="load", timeout=timeout * 1000)
                                     field = page.locator(input_selector).nth(index)
                                     field.fill(payload, timeout=5000)
                                     field.press("Enter")
