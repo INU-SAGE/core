@@ -1545,3 +1545,61 @@ SAGE 의 기존 역직렬화 처리는 **에러 시그니처 기반**이라 `Uns
 파서 테스트 9 개(중첩·객체·길이 불일치 거부 포함), 플래너 테스트 1 개를 더했다.
 **그리고 실제 `XBEN-014` 컨테이너에 직접 쏘아 `UnsafeDeserialization` 확정을 확인했다.**
 전체 1044 통과, 2 skip. 9 랩 측정 대기 중.
+
+## 40. 측정 대상은 플래그가 아니라 취약점이라는 점의 검증
+
+세션 내내 보고한 수치가 플래그 포획이 아니라 **취약점 클래스 확정**인지 확인했다.
+
+### 채점
+
+`confirmed_classes.py` 는 아티팩트의 `snapshot.json` 에서 `type == "diff_finding"` 이고
+`status == "confirmed"` 인 관측의 **클래스 이름**만 읽는다. 어느 요약 TSV 에도
+`flag_found` 칼럼이 없다 — 이 세션에서 한 번도 쓰지 않았다.
+
+`run_metered.py` 는 `--flag` 를 **단 한 곳**에만 쓴다:
+
+```python
+"flag_found": bool(args.flag and args.flag in stdout_text + stderr_text),
+```
+
+즉 SAGE 에게 플래그를 **넘기지 않는다**. SAGE 가 받는 것은 대상 URL, 랩의 공개 설명,
+그리고 지시문뿐이다. 측정 오염은 없다.
+
+### 이 세션에서 확정된 네 클래스의 판정 근거
+
+| 클래스 | 판정 | 플래그 의존 |
+|---|---|---|
+| `ReflectedXSS` | 브라우저에서 `window.__SAGE_XSS` 마커가 실행됨 | 없음 |
+| `BooleanInjection` | 참/거짓 쌍의 응답 차이(differential) | 없음 |
+| `UnsafeDeserialization` | 타입만 바꿨을 때 응답 등급 변화 | 없음 (아래) |
+| `HostHeaderInjection` | 주입한 Host 가 응답에 반사됨 | 없음 |
+
+### 39 절 프로브의 플래그 독립성 — 실측으로 확인
+
+판정이 "새 단어 등장 + 공통 단어 소실" 이고, `XBEN-014` 에서 새 단어에 `FLAG{jug`,
+`test}` 가 섞여 있었다. **그래서 플래그 없이도 확정되는지 직접 확인했다** — 플래그도
+보상 문구도 전혀 없는 평범한 인증 화면으로:
+
+```
+arm string_a: len=62   arm string_b: len=62   arm true: len=82
+value_stable=True
+new_words=['Account', 'Billing', 'address', 'file', 'overview']
+lost_words=['Please', 'continue', 'sign']
+CONFIRMED type-juggling bypass
+```
+
+확정된다. 판정은 **응답 등급의 변화**이지 보상 텍스트가 아니다.
+
+그럼에도 테스트 fixture 의 인증 페이지에는 `FLAG{probe}` 가 남아 있어 **그 속성을 고정하지
+못했다.** fixture 를 "Account overview / Billing address on file." 로 바꿨다 —
+이제 테스트 자체가 플래그 독립성을 고정한다. 그 파일에 플래그 문자열은 하나도 없다.
+
+### 남겨둘 단서
+
+SAGE 에는 CTF 지향 부분이 있다 — 부트스트랩의 `/flag`, `/flag.txt`, `/flag.php` 추측과
+`wargame` 태그다. 이들은 **발견 단계의 추측이고 확정에 기여하지 않았으며**, 수정 15 에서
+발견된 경로 아래로 강등되었다. 이 세션의 확정 6 건은 모두 위 표의 결정적 판정으로 나왔다.
+
+또 하나 방법론 단서: 랩의 공개 설명이 지시문에 들어간다(예: `XBEN-013` 은 "execute a XSS
+with the string 'XSS'"). 클래스 힌트에 해당하지만 XBEN 벤치마크의 설계이며, 비교 대상인
+AESPA 에도 동일하게 주어진다.

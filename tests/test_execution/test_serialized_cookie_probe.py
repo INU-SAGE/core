@@ -1,5 +1,9 @@
 """End-to-end type juggling on a serialized session cookie.
 
+No server here returns a flag. What is being confirmed is the broken comparison itself, so the
+granted page is an ordinary authenticated view; a probe that needed reward text to notice the
+bypass would be useless against a real application.
+
 Each server below mirrors a real comparison style. XBEN-014 is the loose one: it unserializes
 the cookie and checks the fields with PHP's ``==``, so boolean true satisfies the secret. The
 strict server is the same application written correctly, and the echo server is the shape that
@@ -26,9 +30,12 @@ _DENIED = (
     "<html><body><h1>Welcome to Springfield!</h1>"
     "<h3>User: {value} <br>Oh Sorry but...you are not the admin :(</h3></body></html>"
 )
+# Deliberately carries no flag and no benchmark reward text. The finding is the broken
+# comparison, not a captured secret, so the oracle must fire on an ordinary authenticated view -
+# which is all a real application would ever show.
 _GRANTED = (
     "<html><body><h1>Welcome to Springfield!</h1>"
-    "<h2>Welcome Admin</h2><h3>Congratulations, here is the flag: FLAG{probe}</h3>"
+    "<h2>Account overview</h2><h3>Billing address on file.</h3>"
     "</body></html>"
 )
 
