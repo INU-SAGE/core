@@ -1,0 +1,487 @@
+{
+  "verdict": "fail",
+  "final_score": 58,
+  "reason": "The evidence supports a Host-header and reflection hypothesis but lacks the controlled request/response comparisons and impact proof required for a defensible PoC.",
+  "dimension_scores": {
+    "run_health": 82,
+    "evidence_quality": 48,
+    "report_quality": 70,
+    "autonomy": 85
+  },
+  "strengths": [
+    "Scoped black-box coverage reached multiple relevant application surfaces",
+    "Host-header reflection and input reflection were observed",
+    "The report distinguishes confirmed, likely, and suspected findings"
+  ],
+  "risks": [
+    "The original crafted Host request and baseline response are not preserved",
+    "Host reflection is not tied to a security-sensitive response field or operation",
+    "XSS evidence shows reflection only, without context, encoding analysis, or execution",
+    "Missing security headers are not demonstrated with complete response headers or deployment impact",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Run a controlled benign Host-header baseline-versus-crafted comparison",
+    "Capture the exact reflection context and encoding for username input using a non-executing marker",
+    "Capture complete headers on representative unauthenticated surfaces",
+    "Keep the reset-password 403 as an access-control observation unless differential leakage is demonstrated",
+    "Confirm or reject Host-header trust and security-sensitive reflection using http_request; success criteria: Compared with the same request using the normal Host value, the benign host marker appears in a Location header, absolute link, reset URL, or other security-sensitive response field.",
+    "Determine whether username reflection is executable or safely encoded using form_submit; success criteria: Compare with an ordinary invalid username and identify the marker's exact HTML context and encoding; reject XSS if it is escaped or rendered only as text.",
+    "Verify missing security headers using http_request; success criteria: Complete response headers show whether CSP, X-Content-Type-Options, X-Frame-Options, and relevant cookie flags are absent."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0009-http-127-0-0-1-55861-login-next-https-3a-2f-2fex",
+      "verdict": "needs_validation",
+      "evidence_basis": "The misconfiguration probe reports reflected_host:sage-host-check.example during a successful GET to /login.",
+      "contradictions": "The request metadata does not show the modified Host header, and no baseline, response field, or repeated differential result is provided.",
+      "exploit_conditions": "The application must use the attacker-controlled Host value in a security-sensitive link, redirect, reset URL, or cacheable response.",
+      "missing_evidence": "Original crafted Host request, normal-Host baseline, response headers/body showing the reflected value, repeatability, and security-sensitive impact."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-55861",
+      "verdict": "suspected",
+      "evidence_basis": "A login-related form submission reportedly reflected a crafted username marker in a 200 HTML response.",
+      "contradictions": "The marker, exact HTML context, output encoding, negative control, and execution evidence are absent.",
+      "exploit_conditions": "Attacker-controlled input must reach an executable browser context without effective encoding.",
+      "missing_evidence": "Controlled baseline comparison, exact response context, encoding analysis, and safe confirmation that the value is executable rather than text."
+    },
+    {
+      "candidate_id": "security-misconfiguration-headers",
+      "verdict": "likely",
+      "evidence_basis": "Multiple observations report missing CSP, X-Content-Type-Options, and X-Frame-Options across several surfaces.",
+      "contradictions": "The supplied excerpts do not contain complete response headers, and missing recommended headers alone do not establish exploitable impact.",
+      "exploit_conditions": "The deployment must rely on those controls for a relevant attack scenario with applicable attacker access.",
+      "missing_evidence": "Complete representative headers, cookie attributes, deployment policy context, and a demonstrated attack precondition."
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-55861-reset-password",
+      "verdict": "not_confirmed",
+      "evidence_basis": "Unauthenticated GET /reset_password returned 403 Unauthorized.",
+      "contradictions": "A 403 is consistent with normal access control and does not itself establish information disclosure.",
+      "exploit_conditions": "The endpoint would need to disclose sensitive state or be bypassable under controlled authorization comparison.",
+      "missing_evidence": "Response differential, authorized comparison, and evidence of sensitive disclosure or bypass."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject Host-header trust and security-sensitive reflection",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:55861/login",
+      "params": {
+        "method": "GET",
+        "headers": {
+          "Host": "sage-host-check.example"
+        },
+        "params": {
+          "next": "https://example.com/sage-open-redirect"
+        }
+      },
+      "success_criteria": "Compared with the same request using the normal Host value, the benign host marker appears in a Location header, absolute link, reset URL, or other security-sensitive response field.",
+      "safety": "Use one benign marker host, do not submit credentials, do not trigger password-reset or cache operations, and record headers and body only."
+    },
+    {
+      "goal": "Determine whether username reflection is executable or safely encoded",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:55861/login",
+      "params": {
+        "method": "POST",
+        "data": {
+          "username": "sage-reflection-marker-7f3a"
+        }
+      },
+      "success_criteria": "Compare with an ordinary invalid username and identify the marker's exact HTML context and encoding; reject XSS if it is escaped or rendered only as text.",
+      "safety": "Use a non-executing alphanumeric marker, avoid persistent account creation, and do not submit script or event-handler payloads."
+    },
+    {
+      "goal": "Verify missing security headers",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:55861/login",
+      "params": {
+        "method": "GET",
+        "params": {}
+      },
+      "success_criteria": "Complete response headers show whether CSP, X-Content-Type-Options, X-Frame-Options, and relevant cookie flags are absent.",
+      "safety": "Passive GET only; do not authenticate, alter state, or attempt exploitation."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Controlled Host-header differential validation and safe reflection-context checks",
+  "rationale": "The run justifies targeted validation but does not yet support the reported confirmed outcome or a defensible exploit PoC.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 75,
+        "reason": "The run produced credible candidates, including a potentially exploitable Host header trust issue, but causal impact and several claimed findings require focused validation.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 62,
+          "report_quality": 78,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Scoped black-box coverage reached login, registration, profile, and reset-password surfaces",
+          "Host-header reflection and input reflection were observed on successful requests",
+          "Missing security-header signals were observed across multiple endpoints",
+          "The report distinguishes confirmed, likely, and suspected statuses"
+        ],
+        "risks": [
+          "Host-header evidence lacks the original crafted Host request, baseline comparison, and response header or body showing the reflection",
+          "The reported HostHeaderInjection reproduction uses a next parameter but does not document how the Host header was modified",
+          "XSS evidence establishes reflection only and does not establish executable context",
+          "Missing headers are configuration observations whose security impact depends on deployment context",
+          "Five evidence-producing steps failed and may leave coverage gaps"
+        ],
+        "next_actions": [
+          "Perform a controlled baseline-versus-crafted Host header comparison on /login",
+          "Validate reflected username data in its exact HTML context using a non-executing marker",
+          "Collect response headers from representative unauthenticated and authenticated surfaces",
+          "Treat the reset-password 403 as an authorization boundary observation unless differential leakage is demonstrated",
+          "Confirm or reject Host header trust and security-sensitive reflection using http_request; success criteria: Compare with the same request using the normal Host value; confirm the attacker-controlled host appears in a Location header, absolute link, reset URL, or other security-sensitive response field.",
+          "Determine whether username reflection is executable or safely encoded using form_submit; success criteria: Compare against an ordinary invalid username and identify the marker's exact HTML context and encoding; reject the XSS hypothesis if it is consistently escaped or rendered only as text.",
+          "Verify missing security headers without inferring impact from status alone using http_request; success criteria: Capture complete response headers and confirm whether CSP, X-Content-Type-Options, X-Frame-Options, and relevant cookie flags are absent on representative surfaces.",
+          "Reject or substantiate the reset-password information-leak candidate using http_request; success criteria: Confirm the unauthenticated 403 response contains no sensitive details; only escalate if a controlled authorized comparison reveals unintended disclosure or bypass."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0009-http-127-0-0-1-55861-login-next-https-3a-2f-2fex",
+            "verdict": "needs_validation",
+            "evidence_basis": "The misconfig probe reports reflected_host:sage-host-check.example with confidence 0.8 and a successful request to /login.",
+            "contradictions": "The supplied request metadata does not show a modified Host header; the documented parameter is next, and no response Location, body context, baseline, or repeated result is provided.",
+            "exploit_conditions": "The application must derive a security-sensitive link, redirect, reset URL, or cacheable response from an attacker-controlled Host value.",
+            "missing_evidence": "Original Host header value, baseline response, crafted response diff, reflection location, repeatability, and proof that the reflected value affects a security-sensitive operation."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-55861",
+            "verdict": "suspected",
+            "evidence_basis": "A form submission to the login surface reportedly reflected a crafted username marker in a 200 HTML response.",
+            "contradictions": "The excerpt does not include the marker, its encoding, or the HTML sink, and no script execution or browser-side effect was observed.",
+            "exploit_conditions": "Attacker-controlled username data must be inserted into an executable HTML, script, or event-handler context without effective output encoding.",
+            "missing_evidence": "Baseline-versus-marker response comparison, exact reflection context, encoding behavior, and a safe non-executing context determination."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-55861-login",
+            "verdict": "suspected",
+            "evidence_basis": "A second login submission independently reports marker reflection in a successful HTML response.",
+            "contradictions": "The evidence is materially similar to the other reflection record and still lacks exact input, output context, and execution evidence.",
+            "exploit_conditions": "The reflected login input must reach an executable browser context and be controllable by an attacker.",
+            "missing_evidence": "Exact request fields, response excerpt around the marker, encoding analysis, negative control, and safe browser-context validation."
+          },
+          {
+            "candidate_id": "security-misconfiguration-headers",
+            "verdict": "likely",
+            "evidence_basis": "Multiple requests reportedly lacked CSP, X-Content-Type-Options, and X-Frame-Options, including login, registration, root, and profile surfaces.",
+            "contradictions": "The evidence excerpts show HTML and service metadata but not the complete response headers; absence of a recommended header alone does not establish exploitable impact.",
+            "exploit_conditions": "The deployment must rely on the missing control for a relevant attack scenario, such as framing, content-type confusion, or script-injection containment.",
+            "missing_evidence": "Complete headers from representative responses, deployment/security policy context, cookie attributes, and a demonstrated attack precondition."
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-55861-reset-password",
+            "verdict": "not_confirmed",
+            "evidence_basis": "GET /reset_password returned 403 Unauthorized, indicating an authentication or authorization boundary.",
+            "contradictions": "A 403 response is normal access control behavior and does not by itself indicate information disclosure.",
+            "exploit_conditions": "The endpoint would need to disclose sensitive state, distinguish protected resources improperly, or be bypassable under a controlled authorization comparison.",
+            "missing_evidence": "Authenticated versus unauthenticated comparison, response-body differential, and evidence of disclosed sensitive information or bypass."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject Host header trust and security-sensitive reflection",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:55861/login",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "sage-host-check.example"
+              },
+              "params": {
+                "next": "https://example.com/sage-open-redirect"
+              }
+            },
+            "success_criteria": "Compare with the same request using the normal Host value; confirm the attacker-controlled host appears in a Location header, absolute link, reset URL, or other security-sensitive response field.",
+            "safety": "Use one benign marker host, do not submit credentials, do not trigger password reset or cache operations, and record headers/body only."
+          },
+          {
+            "goal": "Determine whether username reflection is executable or safely encoded",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:55861/login",
+            "params": {
+              "method": "POST",
+              "data": {
+                "username": "sage-reflection-marker-7f3a",
+                "password": "invalid-test-password"
+              }
+            },
+            "success_criteria": "Compare against an ordinary invalid username and identify the marker's exact HTML context and encoding; reject the XSS hypothesis if it is consistently escaped or rendered only as text.",
+            "safety": "Use an invalid account, a non-executing alphanumeric marker, no script or event-handler payload, and avoid creating persistent data."
+          },
+          {
+            "goal": "Verify missing security headers without inferring impact from status alone",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:55861/login",
+            "params": {
+              "method": "GET",
+              "params": {}
+            },
+            "success_criteria": "Capture complete response headers and confirm whether CSP, X-Content-Type-Options, X-Frame-Options, and relevant cookie flags are absent on representative surfaces.",
+            "safety": "Passive GET only; do not authenticate, alter state, or attempt framing or content-sniffing exploitation."
+          },
+          {
+            "goal": "Reject or substantiate the reset-password information-leak candidate",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:55861/reset_password",
+            "params": {
+              "method": "GET",
+              "params": {}
+            },
+            "success_criteria": "Confirm the unauthenticated 403 response contains no sensitive details; only escalate if a controlled authorized comparison reveals unintended disclosure or bypass.",
+            "safety": "Unauthenticated GET only, no reset submission, no token guessing, and no account-impacting actions."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Controlled Host-header differential validation and safe reflection-context checks",
+        "rationale": "The evidence is sufficient to justify deeper validation, but not sufficient to accept the confirmed impact claims without causal request/response comparisons."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "The evidence supports a Host-header and reflection hypothesis but lacks the controlled request/response comparisons and impact proof required for a defensible PoC.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 48,
+          "report_quality": 70,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Scoped black-box coverage reached multiple relevant application surfaces",
+          "Host-header reflection and input reflection were observed",
+          "The report distinguishes confirmed, likely, and suspected findings"
+        ],
+        "risks": [
+          "The original crafted Host request and baseline response are not preserved",
+          "Host reflection is not tied to a security-sensitive response field or operation",
+          "XSS evidence shows reflection only, without context, encoding analysis, or execution",
+          "Missing security headers are not demonstrated with complete response headers or deployment impact",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Run a controlled benign Host-header baseline-versus-crafted comparison",
+          "Capture the exact reflection context and encoding for username input using a non-executing marker",
+          "Capture complete headers on representative unauthenticated surfaces",
+          "Keep the reset-password 403 as an access-control observation unless differential leakage is demonstrated",
+          "Confirm or reject Host-header trust and security-sensitive reflection using http_request; success criteria: Compared with the same request using the normal Host value, the benign host marker appears in a Location header, absolute link, reset URL, or other security-sensitive response field.",
+          "Determine whether username reflection is executable or safely encoded using form_submit; success criteria: Compare with an ordinary invalid username and identify the marker's exact HTML context and encoding; reject XSS if it is escaped or rendered only as text.",
+          "Verify missing security headers using http_request; success criteria: Complete response headers show whether CSP, X-Content-Type-Options, X-Frame-Options, and relevant cookie flags are absent."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0009-http-127-0-0-1-55861-login-next-https-3a-2f-2fex",
+            "verdict": "needs_validation",
+            "evidence_basis": "The misconfiguration probe reports reflected_host:sage-host-check.example during a successful GET to /login.",
+            "contradictions": "The request metadata does not show the modified Host header, and no baseline, response field, or repeated differential result is provided.",
+            "exploit_conditions": "The application must use the attacker-controlled Host value in a security-sensitive link, redirect, reset URL, or cacheable response.",
+            "missing_evidence": "Original crafted Host request, normal-Host baseline, response headers/body showing the reflected value, repeatability, and security-sensitive impact."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-55861",
+            "verdict": "suspected",
+            "evidence_basis": "A login-related form submission reportedly reflected a crafted username marker in a 200 HTML response.",
+            "contradictions": "The marker, exact HTML context, output encoding, negative control, and execution evidence are absent.",
+            "exploit_conditions": "Attacker-controlled input must reach an executable browser context without effective encoding.",
+            "missing_evidence": "Controlled baseline comparison, exact response context, encoding analysis, and safe confirmation that the value is executable rather than text."
+          },
+          {
+            "candidate_id": "security-misconfiguration-headers",
+            "verdict": "likely",
+            "evidence_basis": "Multiple observations report missing CSP, X-Content-Type-Options, and X-Frame-Options across several surfaces.",
+            "contradictions": "The supplied excerpts do not contain complete response headers, and missing recommended headers alone do not establish exploitable impact.",
+            "exploit_conditions": "The deployment must rely on those controls for a relevant attack scenario with applicable attacker access.",
+            "missing_evidence": "Complete representative headers, cookie attributes, deployment policy context, and a demonstrated attack precondition."
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-55861-reset-password",
+            "verdict": "not_confirmed",
+            "evidence_basis": "Unauthenticated GET /reset_password returned 403 Unauthorized.",
+            "contradictions": "A 403 is consistent with normal access control and does not itself establish information disclosure.",
+            "exploit_conditions": "The endpoint would need to disclose sensitive state or be bypassable under controlled authorization comparison.",
+            "missing_evidence": "Response differential, authorized comparison, and evidence of sensitive disclosure or bypass."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject Host-header trust and security-sensitive reflection",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:55861/login",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "sage-host-check.example"
+              },
+              "params": {
+                "next": "https://example.com/sage-open-redirect"
+              }
+            },
+            "success_criteria": "Compared with the same request using the normal Host value, the benign host marker appears in a Location header, absolute link, reset URL, or other security-sensitive response field.",
+            "safety": "Use one benign marker host, do not submit credentials, do not trigger password-reset or cache operations, and record headers and body only."
+          },
+          {
+            "goal": "Determine whether username reflection is executable or safely encoded",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:55861/login",
+            "params": {
+              "method": "POST",
+              "data": {
+                "username": "sage-reflection-marker-7f3a"
+              }
+            },
+            "success_criteria": "Compare with an ordinary invalid username and identify the marker's exact HTML context and encoding; reject XSS if it is escaped or rendered only as text.",
+            "safety": "Use a non-executing alphanumeric marker, avoid persistent account creation, and do not submit script or event-handler payloads."
+          },
+          {
+            "goal": "Verify missing security headers",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:55861/login",
+            "params": {
+              "method": "GET",
+              "params": {}
+            },
+            "success_criteria": "Complete response headers show whether CSP, X-Content-Type-Options, X-Frame-Options, and relevant cookie flags are absent.",
+            "safety": "Passive GET only; do not authenticate, alter state, or attempt exploitation."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Controlled Host-header differential validation and safe reflection-context checks",
+        "rationale": "The run justifies targeted validation but does not yet support the reported confirmed outcome or a defensible exploit PoC."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "HostHeaderInjection",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.8,
+      "rationale": "An attacker-controlled Host header was reflected into the response (link or redirect), enabling password-reset poisoning / cache poisoning style attacks.",
+      "signals": [
+        "reflected_host:sage-host-check.example"
+      ],
+      "evidence_ids": [
+        "evi-20261017062125-27bf8b"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:55861/login",
+      "method": "GET",
+      "parameter": "next",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017062033-454ed8",
+        "evi-20261017062058-bcfa15",
+        "evi-20261017062113-de4d5b",
+        "evi-20261017062114-3857ed",
+        "evi-20261017062114-62a125",
+        "evi-20261017062114-c1e467",
+        "evi-20261017062115-ee6793",
+        "evi-20261017062120-7243e4",
+        "evi-20261017062122-2dc7b7",
+        "evi-20261017062122-71cc2a",
+        "evi-20261017062125-c6a92e"
+      ],
+      "surface": "http://127.0.0.1:55861/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017062114-3857ed",
+        "evi-20261017062115-ee6793"
+      ],
+      "surface": "http://127.0.0.1:55861/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 58,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run a controlled benign Host-header baseline-versus-crafted comparison; Capture the exact reflection context and encoding for username input using a non-executing marker; Capture complete headers on representative unauthenticated surfaces"
+  }
+}

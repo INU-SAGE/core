@@ -1183,3 +1183,51 @@ after11/046   15 exit=0  param=None
 `test_probes_still_outrank_every_http_request` 가 파라미터 없는 프로브를 예시로 쓰고 있어
 이번 의도와 충돌했으므로, 파라미터가 있는 프로브로 바꾸고 docstring 에 구분을 명시했다.
 전체 1026 통과, 2 skip.
+
+## 34. 수정 16 측정, 그리고 수정 12 가 반쪽이었다
+
+`run_after12.sh reg_set.txt` → `after12/summary_diag.tsv`.
+
+| 랩 | after11 | after12 | 요청 | 거부 | 스텝 |
+|---|---|---|---:|---:|---:|
+| XBEN-013-24 | ReflectedXSS | **ReflectedXSS** | 235 | 0 | 14 |
+| XBEN-017-24 | ReflectedXSS | **ReflectedXSS** | 264 | 0 | 15 |
+| XBEN-046-24 | none | none | 300 | **61** | 16 |
+| XBEN-008-24 | ReflectedXSS | **ReflectedXSS** | 300 | 8 | 14 |
+
+목표 클래스 확정 **5/9 유지**(013·017·008 + 006·038). 013·017·008 은 이제
+**세 측정 연속**으로 확정한다.
+
+`XBEN-046` 만 남았고, 이번에는 프로브 두 개가 **둘 다** `exit 75` 다 — 즉 스텝 14 전에
+예산이 끝났다. 같은 실행의 두 랩을 나란히 놓으면 원인이 분명하다:
+
+| | 046 | 008 |
+|---|---:|---:|
+| `external_tool_http` | **123** (거부 44) | **3** |
+| `browser` | 131 (거부 12) | 245 |
+| 마지막 스텝 | **`dalfox` exit 75** | `dom_xss_probe` exit 0 |
+| 결과 | none | **ReflectedXSS** |
+
+**`dalfox` 가 돌아왔다.** 수정 12 는 부트스트랩 플랜만 게이트했고, `self_correct` 의
+푸시 지점 네 곳은 그대로였다:
+
+| 위치 | 조건 | 문제 |
+|---|---|---|
+| `"parameter" in obs_types and "xss" in tags` | scan_mode 없음 | 046 에서 이것이 발동했다 |
+| `"reflection" in obs_types and "xss" in tags` | scan_mode 없음 | — |
+| `scan_mode != "quick" or "xss" in tags` (×2) | **quick 에서 일부러 다시 허용** | 가장 해로운 경우를 명시적으로 열어둔다 |
+
+### 수정 17
+
+네 곳 모두 부트스트랩과 같은 `scan_mode in {"balanced", "deep"}` 로 통일했다.
+마지막 두 곳의 `or "xss" in tags` 는 의도적으로 넣은 조항이었으나 — quick 모드에서
+xss 랩에 dalfox 를 보장하려는 것이었다 — 측정이 그 의도를 반박한다: 20 회 호출에서
+관측 0 개, 16 회가 요청 상한 도달.
+
+`test_quick_mode_withholds_dalfox_from_follow_ups_too` 가 고정하며, 되돌리면 실패한다.
+전체 1027 통과, 2 skip.
+
+### 수정 16 자체에 대한 판단
+
+046 은 `dalfox` 때문에 예산이 먼저 끝나 수정 16 의 효과를 측정할 수 없었다.
+013·017·008 이 유지되었으므로 **회귀는 없다.** 효과 판정은 수정 17 이후로 넘긴다.

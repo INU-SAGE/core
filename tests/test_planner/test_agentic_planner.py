@@ -713,3 +713,39 @@ def test_quick_mode_withholds_dalfox_like_sqlmap():
     balanced = planner.bootstrap_plan("http://example.com", scan_mode="balanced", instruction=instruction, profile="exploit")
     assert "dalfox" not in {str(item.get("tool")) for item in quick}
     assert "dalfox" in {str(item.get("tool")) for item in balanced}
+
+
+def test_quick_mode_withholds_dalfox_from_follow_ups_too():
+    """Gating only the bootstrap plan left four self_correct pushes re-admitting dalfox.
+
+    One of them fired on XBEN-046 in after12: 123 of 300 requests went to external tools with
+    44 denied and its `param=name` probe exited 75, while XBEN-008 in the same run had no
+    dalfox, 3 external requests, and confirmed ReflectedXSS.
+    """
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "http_request", "target": "http://example.com/page", "params": {"method": "GET", "url": "http://example.com/page"}}
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/page?name=hi", "confidence": 0.8},
+        {"type": "parameter", "value": "name", "confidence": 0.8},
+        {"type": "reflection", "value": "hi", "confidence": 0.85},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+
+    def tools(scan_mode):
+        return {
+            str(item.get("tool"))
+            for item in planner.self_correct(
+                step,
+                {"exit_code": 0},
+                observations=observations,
+                profile="exploit",
+                completed_tools=set(),
+                pending_tools=set(),
+                scan_mode=scan_mode,
+                instruction="find the xss here",
+            )
+        }
+
+    assert "dalfox" not in tools("quick")
+    assert "dalfox" in tools("balanced")

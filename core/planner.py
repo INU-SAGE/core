@@ -1437,7 +1437,12 @@ class AdaptivePlannerSelfCorrection:
                         "capture_safe_forms": "form" in obs_types,
                     },
                 )
-            if "parameter" in obs_types and "xss" in tags:
+            # Quick mode withholds dalfox here for the same reason the bootstrap plan does: it
+            # takes whatever HTTP budget is left and starves the probes that can confirm.
+            # Measured on after12 - XBEN-046 spent 123 of 300 requests on external tools with 44
+            # denied and its `param=name` probe exited 75, while XBEN-008 in the same run had no
+            # dalfox, 3 external requests, and confirmed ReflectedXSS.
+            if "parameter" in obs_types and "xss" in tags and scan_mode in {"balanced", "deep"}:
                 _push(next_steps, "dalfox", web_target)
             if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
                 _push(next_steps, "sqlmap", web_target)
@@ -1720,7 +1725,7 @@ class AdaptivePlannerSelfCorrection:
             ):
                 for path in self._wargame_probe_paths()[:3]:
                     _push_http(next_steps, web_target, {"method": "GET", "path": path, "params": {"_sage_auth_probe": "1"}})
-            if "reflection" in obs_types and "xss" in tags:
+            if "reflection" in obs_types and "xss" in tags and scan_mode in {"balanced", "deep"}:
                 _push(next_steps, "dalfox", web_target)
             if "parameter" in obs_types and "sqli" in tags and profile in {"normal", "exploit"}:
                 _push(next_steps, "sqlmap", web_target)
@@ -1842,7 +1847,10 @@ class AdaptivePlannerSelfCorrection:
             endpoints = planner_text.extract_endpoints(observations)
             if "endpoint" in obs_types:
                 _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
-                if scan_mode != "quick" or "xss" in tags:
+                # The `or "xss" in tags` clause here used to re-admit dalfox in quick mode,
+                # which is where it does the most damage; across 20 invocations it produced no
+                # observations at all and hit the request cap in 16 of them.
+                if scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "dalfox", web_target)
                 if scan_mode == "deep":
                     _push(next_steps, "tplmap", web_target)
@@ -1850,7 +1858,10 @@ class AdaptivePlannerSelfCorrection:
             endpoints = planner_text.extract_endpoints(observations)
             if "endpoint" in obs_types:
                 _endpoint_followups(next_steps, endpoints, limit=2 if scan_mode == "quick" else 4)
-                if scan_mode != "quick" or "xss" in tags:
+                # The `or "xss" in tags` clause here used to re-admit dalfox in quick mode,
+                # which is where it does the most damage; across 20 invocations it produced no
+                # observations at all and hit the request cap in 16 of them.
+                if scan_mode in {"balanced", "deep"}:
                     _push(next_steps, "dalfox", web_target)
                 if scan_mode == "deep":
                     _push(next_steps, "tplmap", web_target)
