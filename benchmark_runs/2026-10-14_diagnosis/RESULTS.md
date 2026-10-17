@@ -522,3 +522,68 @@ def push_http(self, next_steps, target, request_payload) -> None:
 
 전체 스위트 1006 통과, 2 skip. 5 회 재측정 대기 중 — 묻는 것은 비용이 아니라
 introspection 이 1/5 에서 몇 /5 가 되는지다.
+
+## 22. 수정 7 은 효과가 없었다 — 그리고 038 의 실제 결함
+
+`gql_repeat2.tsv` — 수정 7 적용 후 038 × 5 회.
+
+| 실행 | 요청 | 스텝 | introspection | `graphql_operation` | 확정 |
+|---:|---:|---:|---:|---:|---|
+| 1 | 46 | 18 | 0 | 0 | none |
+| 2 | 45 | 17 | 0 | 0 | none |
+| 3 | 87 | 29 | 1 | 1 | **none** |
+| 4 | 51 | 19 | 0 | 0 | none |
+| 5 | 51 | 19 | 0 | 0 | none |
+
+**introspection 은 여전히 1/5 이다. 순서 변경은 비율을 바꾸지 못했다.**
+게다가 체인이 완성된 run 3 조차 확정하지 못했다 — 21 절에서 "체인은 완성되면 끝까지 간다"
+고 쓴 것은 1 회 관찰이었고, 이제 1/2 다.
+
+**21 절의 예산 설명도 틀렸다.** run 3 의 introspection 은 **29 번째, 마지막 스텝**이다.
+예산에 밀려 버려진 것이 아니라 큐 뒤에 있었을 뿐이다. 플래너를 run 1 의 step 1 관측으로
+재현하면 introspection 을 1·3 번째로 제안한다 — 즉 **계획은 정상이고 실행 순서가 문제다.**
+초기 계획의 well-known 경로 요청들(`/robots.txt`, `/swagger.json`, `/v2/api-docs`, `/flag` …)
+이 큐 앞을 채우고 있고, `_step_signature` 는 `json` 을 포함하므로 중복 제거도 원인이 아니다.
+
+### 진짜 결함
+
+run 1 의 step 14~16 은 `planner_source=agentic_primary` — **LLM 이 제안한 것**이고,
+내용은 정확하다:
+
+```json
+{"query": "query($jobType:String!){jobs(jobType:$jobType){id name type description}}",
+ "variables": {"jobType": "x' OR '1'='1"}}
+```
+
+step 15 는 `x' OR '1'='1`, step 16 은 `x' AND '1'='2` — 올바른 주입 지점에 대한
+boolean 쌍이다. **LLM 은 이미 이 랩을 정확히 공격한다.**
+
+그런데 이것들은 평범한 `http_request` 이고, **확정 권한은 결정적 오라클에만 있다.**
+그리고 그 오라클인 step 18 의 `differential_probe` 는 `param="query"` — 쿼리 문자열
+**전체**를 공격한다. 9 절의 코드 주석이 말한 "보장된 문법 오류" 가 바로 이것이다.
+
+| 주체 | 주입 지점 | 확정 권한 |
+|---|---|---|
+| LLM (`agentic_primary`) | `variables.jobType` ✅ | **없음** |
+| 결정적 오라클 (`differential_probe`) | `query` 전체 ❌ | 있음 |
+
+올바른 주입 지점을 아는 쪽에 권한이 없고, 권한을 가진 쪽이 엉뚱한 곳을 친다.
+`planner.py:1421` 에 `"param_path": ["variables", arg_name]` 로 변수 단위 오라클을 만드는
+코드가 **이미 있지만**, `graphql_operation` (introspection 유래) 에서만 발동한다.
+
+### 수정 8
+
+introspection 을 기다리지 않고, **방금 실행된 GraphQL 오퍼레이션에서 오라클을 유도한다.**
+`http_request` 분기에서 그 스텝이 graphql 경로로의 POST 이고 `query` 와 `variables` 를
+가지면, 각 스칼라 변수에 대해 기존과 동일한 `differential_probe` 를 건다.
+JS 파싱이 필요없다 — LLM 이 재구성한 오퍼레이션을 그대로 쓴다.
+
+LLM 의 후속 호출은 변수에 payload 가 들어있고 payload 는 baseline 이 될 수 없으므로,
+`'`, `"`, `--` 를 포함한 값은 건너뛴다(즉 benign 호출만 사용).
+
+고정 테스트 두 개를 추가했다:
+
+- `test_executed_graphql_operation_yields_a_variable_oracle` (수정 없이 실패 확인)
+- `test_payload_bearing_graphql_variable_is_not_used_as_a_baseline`
+
+전체 스위트 1008 통과, 2 skip. 5 회 측정 대기 중.

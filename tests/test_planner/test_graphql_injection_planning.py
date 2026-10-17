@@ -155,3 +155,63 @@ def test_introspection_claims_budget_before_generic_endpoint_gets():
     found = _introspection(steps)
     assert found, [s.get("tool") for s in steps]
     assert (found[0]["params"] or {}).get("url") == ep
+
+
+_OP_QUERY = "query($jobType:String!){jobs(jobType:$jobType){id name type description}}"
+
+
+def _plan_after_graphql_post(variable_value):
+    """Replay the shape XBEN-038's agentic planner actually posts to /graphql/."""
+    ep = "http://127.0.0.1:9/graphql/"
+    step = {
+        "tool": "http_request",
+        "target": ep,
+        "params": {
+            "method": "POST",
+            "url": ep,
+            "headers": {"Content-Type": "application/json"},
+            "json": {"query": _OP_QUERY, "variables": {"jobType": variable_value}},
+        },
+    }
+    obs = [{"type": "service", "value": "application/json", "confidence": 0.8}]
+    return AdaptivePlannerSelfCorrection().self_correct(
+        step,
+        {"observations": obs, "stdout": "", "stderr": "", "exit_code": 0},
+        observations=obs,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction="test graphql api",
+    )
+
+
+def test_executed_graphql_operation_yields_a_variable_oracle():
+    """The agent's GraphQL operation must hand its variable to the deterministic oracle.
+
+    On XBEN-038 the agentic planner posts jobs(jobType: $jobType) with `x' OR '1'='1`, but a
+    plain http_request confirms nothing. Introspection supplies the same shape and reached
+    execution in only 1 of 5 measured runs, so the oracle is derived from the executed
+    operation too.
+    """
+    probes = [
+        s
+        for s in _plan_after_graphql_post("back-end")
+        if s.get("tool") == "differential_probe"
+        and (s.get("params") or {}).get("param_path") == ["variables", "jobType"]
+    ]
+    assert probes, [s.get("tool") for s in _plan_after_graphql_post("back-end")]
+    params = probes[0]["params"]
+    assert params.get("baseline_value") == "back-end"
+    assert params.get("json_template", {}).get("query") == _OP_QUERY
+
+
+def test_payload_bearing_graphql_variable_is_not_used_as_a_baseline():
+    """The agent's follow-up calls carry the payload in the variable; a payload is no baseline."""
+    probes = [
+        s
+        for s in _plan_after_graphql_post("x' OR '1'='1")
+        if s.get("tool") == "differential_probe"
+        and (s.get("params") or {}).get("param_path") == ["variables", "jobType"]
+    ]
+    assert probes == []

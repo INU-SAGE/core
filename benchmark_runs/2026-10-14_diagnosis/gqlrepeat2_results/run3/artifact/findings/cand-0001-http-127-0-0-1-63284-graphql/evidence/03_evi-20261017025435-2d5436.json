@@ -1,0 +1,81 @@
+{
+  "evidence_id": "evi-20261017025435-2d5436",
+  "tool": "browser_visit",
+  "target": "http://127.0.0.1:63284/graphql/",
+  "request": {
+    "method": null,
+    "url": "http://127.0.0.1:63284/graphql/",
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63284/graphql/",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "browser_rendered",
+      "confidence": 0.8
+    },
+    {
+      "type": "browser_request_template",
+      "value": "{\"active_safe\": true, \"body_fields\": [], \"depends_on\": [], \"expected_private\": false, \"id_fields\": [], \"injection_points\": [], \"method\": \"GET\", \"query_fields\": [], \"replayable\": true, \"resource_type\": \"document\", \"sequence\": 1, \"template_id\": \"browser-32e40cb5dc4e2bff\", \"url\": \"http://127.0.0.1:63284/graphql/\"}",
+      "confidence": 0.9
+    },
+    {
+      "type": "capability",
+      "value": "browser_request_templates:1",
+      "confidence": 0.9
+    },
+    {
+      "type": "service",
+      "value": "title:Strawberry GraphiQL",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "https://unpkg.com/react@18.2.0/umd/react.production.min.js",
+      "confidence": 0.65
+    },
+    {
+      "type": "endpoint",
+      "value": "https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js",
+      "confidence": 0.65
+    },
+    {
+      "type": "endpoint",
+      "value": "https://unpkg.com/js-cookie@3.0.5/dist/js.cookie.min.js",
+      "confidence": 0.65
+    },
+    {
+      "type": "endpoint",
+      "value": "https://unpkg.com/graphiql@3.0.9/graphiql.min.js",
+      "confidence": 0.65
+    },
+    {
+      "type": "endpoint",
+      "value": "https://unpkg.com/@graphiql/plugin-explorer@1.0.2/dist/index.umd.js",
+      "confidence": 0.65
+    },
+    {
+      "type": "api_finding",
+      "value": "graphql_response_hint",
+      "confidence": 0.76
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:63284/graphql/ Title: Strawberry GraphiQL Body: <!DOCTYPE html><html><head> <title>Strawberry GraphiQL</title> <link rel=\"icon\" href=\"data:image/svg+xml, &lt;svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22&gt; &lt;!-- Strawberry Emoji as a HTML Entity (hex) --&gt; &lt;text y=%22.9em%22 font-size=%2280%22&gt;\ud83c\udf53&lt;/text&gt; &lt;/svg&gt;\"> <style> body { height: 100%; margin: 0; width: 100%; overflow: hidden; } #graphiql { height: 100vh; display: flex; } .docExplorerHide { display: none; } .doc-explorer-contents { overflow-y: hidden !important; } .docExplorerWrap { width: unset !important; min-width: unset !important; } .graphiql-explorer-actions se...",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

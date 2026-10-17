@@ -1326,6 +1326,61 @@ class AdaptivePlannerSelfCorrection:
                     )
                 _push(next_steps, "inql", web_target)
                 _push(next_steps, "clairvoyance", web_target)
+            # The agentic planner reliably rebuilds the page's own GraphQL operation and injects
+            # into its variable - on XBEN-038 it posts `jobs(jobType: $jobType)` with
+            # `x' OR '1'='1`. Those are plain http_request steps, so nothing confirms them:
+            # confirmation authority belongs to the deterministic oracle. Introspection supplies
+            # the same operation shape to the block below, but reached execution in only 1 of 5
+            # measured runs, so derive the oracle from the operation that just ran as well.
+            if active_validation and not passive_only and profile in {"normal", "exploit"}:
+                step_params = step.get("params") if isinstance(step.get("params"), dict) else {}
+                step_params = step_params or {}
+                step_json = step_params.get("json") if isinstance(step_params.get("json"), dict) else {}
+                step_json = step_json or {}
+                step_url = str(step_params.get("url", "") or "")
+                step_variables = (
+                    step_json.get("variables") if isinstance(step_json.get("variables"), dict) else {}
+                ) or {}
+                if (
+                    str(step_params.get("method", "")).upper() == "POST"
+                    and "graphql" in urlparse(step_url).path.lower()
+                    and str(step_json.get("query", "") or "")
+                    and step_variables
+                    and _same_origin(step_url)
+                ):
+                    for arg_name in list(step_variables)[:3]:
+                        baseline = step_variables[arg_name]
+                        if not isinstance(baseline, (str, int, float)) or isinstance(baseline, bool):
+                            continue
+                        # The agent's own follow-up calls carry the payload in the variable, and
+                        # a payload makes a useless baseline, so keep to the benign operation.
+                        if any(token in str(baseline) for token in ("'", '"', "--")):
+                            continue
+                        gql_step = planner_steps.render_step(
+                            "differential_probe",
+                            step_url,
+                            {
+                                "method": "POST",
+                                "url": step_url,
+                                "location": "json",
+                                "param": arg_name,
+                                "param_path": ["variables", arg_name],
+                                "json_template": step_json,
+                                "baseline_value": str(baseline),
+                                "headers": {"Content-Type": "application/json"},
+                                "adaptive_sql": True,
+                                "marker": planner_payloads.DIFF_MARKER,
+                            },
+                        )
+                        gql_step["planner_source"] = "heuristic"
+                        gql_step["planner_rationale"] = (
+                            f"GraphQL variable injection on '{arg_name}' from the executed operation"
+                        )
+                        gql_signature = _step_signature(gql_step)
+                        if gql_signature in completed or gql_signature in pending:
+                            continue
+                        next_steps.append(gql_step)
+                        pending.add(gql_signature)
             _endpoint_followups(next_steps, endpoints, limit=http_budget_limit)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
             # JSON record schema becomes POST-body injection points (see core.api_schema).
