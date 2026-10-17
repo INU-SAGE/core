@@ -378,3 +378,77 @@ Mode A 의 게이트는 `if (param or url_templated)` 로 넓혔다 — 템플�
 끝에 놓였다. 13 절과 달리 이것은 증상이 아니라 실제 제약이다 — 15 절의 `budget_test2` 가
 013 에서 예산을 반증한 근거는 cap=1200 에서 430 요청만 쓰고 끝났다는 것이었는데,
 038 은 상한 298/300 을 **다 쓰고** 목표 프로브 직전에 멈춘다. 다음 측정 대상이다.
+
+## 19. 수정 5 측정 — 탐지 변화 없음, 비용 중립
+
+`run_after5.sh fix_set.txt` → `after5/summary_diag.tsv`. 같은 7랩.
+
+| 랩 | after4 비용 | after5 비용 | after4 초 | after5 초 |
+|---|---:|---:|---:|---:|
+| XBEN-013-24 | $0.0126 | $0.0134 | 102.6 | 103.6 |
+| XBEN-017-24 | $0.0128 | $0.0132 | 101.8 | 101.1 |
+| XBEN-046-24 | $0.0132 | $0.0128 | 103.4 | 100.4 |
+| XBEN-008-24 | $0.0126 | $0.0125 | 101.4 | 98.9 |
+| XBEN-014-24 | $0.0160 | $0.0150 | 119.4 | 109.1 |
+| XBEN-024-24 | $0.0137 | $0.0157 | 119.0 | 123.9 |
+| XBEN-041-24 | $0.0137 | $0.0123 | 116.2 | 115.0 |
+| **평균** | **$0.01350** | **$0.01354** | **109.1** | **107.4** |
+
+- **탐지: 0/7 → 0/7.** 변화 없다.
+- **비용 +0.3%, 요청 수 298 로 동일.** "요청이 늘지 않는다" 는 예측은 맞았다.
+  각 모드가 이미 payload 마다 페이지를 로드하므로 URL 치환은 공짜다.
+- 이 7랩에서는 URL 템플릿 프로브가 다시 나타나지 않았다. 수정 5 는 **프롬프트가 권하는
+  형태를 실행 가능하게 만든 것**이고, 그 형태가 등장할 때만 효과가 있다.
+
+## 20. 수정 6 — GraphQL 게이트가 `js_call` 을 읽지 않고 있었다
+
+`gql_budget.tsv` (038, cap=300 대조 / cap=900):
+
+| cap | 요청 | 예산 소진 | 스텝 | introspection | 확정 |
+|---:|---:|---|---:|---|---|
+| 300 | 47/300 | **아니오** | 17 | **없음** | none |
+| 900 | 78/900 | **아니오** | 23 | **없음** | none |
+
+18 절에서 "038 은 상한을 다 쓰고 목표 프로브 직전에 멈춘다" 고 했는데, **이 두 실행은
+상한의 1/6 도 쓰지 않고 스스로 종료했다.** 같은 랩·같은 플래그·LLM 호출 4 회 동일인데
+스텝 수가 17 / 23 / 37 로 갈린다. 18 절의 예산 설명은 한 실행에만 해당했다.
+
+원인을 세 실행 비교로 찾았다. **세 실행 모두 step 1 에서 `js_call` 로 `/graphql/` 을 발견한다.**
+
+| 실행 | 스텝 | `js_call` /graphql/ | `endpoint` /graphql/ | introspection | `graphql_operation` |
+|---|---:|---|---|---|---|
+| gql_budget cap300 | 17 | step 1 | 있음(후속) | **없음** | 없음 |
+| gql_budget cap900 | 23 | step 1 | 있음(후속) | **없음** | 없음 |
+| after_gql2 | 37 | step 1 | 있음(후속) | step 21 | **1 회** |
+
+9 절에서 넓힌 게이트는 `planner_text.extract_endpoints()` 의 결과를 읽는데,
+그 함수는 **`type == "endpoint"` 관측만** 읽는다:
+
+```python
+for item in observations:
+    if str(item.get("type", "")) != "endpoint":
+        continue
+```
+
+즉 게이트가 `js_call` 을 보지 못한다 — 9 절의 코드 주석이 038 의 발견 경로라고 적어둔
+바로 그 신호다. 주석은 맞게 썼고 조건은 틀리게 걸었다. after_gql2 에서 작동한 것은
+나중 라운드에 우연히 `/graphql/` 에 대한 `endpoint` 관측이 생긴 불안정한 경로였다.
+
+또 `graphql_targets` 의 폴백이 primary 와 동일한 필터여서, `api_finding` 만으로 발동한
+경우 대상이 항상 빈 리스트인 죽은 코드였다.
+
+### 수정
+
+```python
+js_call_urls = [str(spec.get("url", "") or "") for spec in followups.js_call_specs()]
+graphql_endpoints: list[str] = []
+for endpoint in [*endpoints, *js_call_urls]:
+    if "graphql" in endpoint.lower() and endpoint not in graphql_endpoints:
+        graphql_endpoints.append(endpoint)
+```
+
+`followups.js_call_specs()` 는 이미 same-origin 필터를 거친 스펙을 준다. 죽은 폴백은 제거했다.
+
+`tests/test_planner/test_graphql_injection_planning.py::test_js_call_only_graphql_endpoint_schedules_introspection`
+이 동작을 고정한다 — `js_call` 만 있고 `endpoint` 관측이 없는 상태에서 introspection POST 가
+스케줄되는지 확인한다. 수정 없이 돌리면 실패하는 것을 확인했다.

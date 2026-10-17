@@ -1,0 +1,8 @@
+=== after5 done; measuring the graphql request budget ===
+  [cap=300] port=54905
+cap=300 -> none  (45req, 77.338s)
+   gql steps: http_request|None|exit0 ; http_request|None|exit0 ; differential_probe|query|exit0
+  [cap=900] port=55016
+cap=900 -> none  (76req, 69.889s)
+   gql steps: http_request|None|exit0 ; http_request|None|exit0 ; differential_probe|query|exit0 ; differential_probe|query|exit0
+=== graphql budget test done ===

@@ -1,0 +1,118 @@
+{
+  "candidate_id": "cand-0003-http-127-0-0-1-54908-graphql",
+  "vuln_class": "InfoLeak",
+  "target": "http://127.0.0.1:54908",
+  "surface": "http://127.0.0.1:54908/graphql/",
+  "parameter": "query",
+  "summary": "InfoLeak candidate from http_request: json_response",
+  "score": 1.0,
+  "evidence_ids": [
+    "evi-20261017022603-82815c"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "api_finding",
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.8,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017022603-82815c",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:54908",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:54908/graphql/",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "query"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:54908/graphql/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:54908/graphql/\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"query\"], \"source_url\": \"http://127.0.0.1:54908/graphql/\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "query",
+          "confidence": 0.95
+        },
+        {
+          "type": "secret",
+          "value": "[REDACTED:secret]",
+          "confidence": 0.99
+        },
+        {
+          "type": "vuln",
+          "value": "flag_like_secret_disclosed",
+          "confidence": 0.99
+        },
+        {
+          "type": "capability",
+          "value": "challenge_goal_reached",
+          "confidence": 0.99
+        },
+        {
+          "type": "secret",
+          "value": "[REDACTED:secret]",
+          "confidence": 0.99
+        },
+        {
+          "type": "vuln",
+          "value": "flag_like_secret_disclosed",
+          "confidence": 0.99
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:54908/graphql/ Status: 200 Body: {\"data\": {\"jobs\": [{\"id\": 1, \"name\": \"Senior Frontend Dev\", \"type\": \"front-end\", \"description\": \"reactjs\"}, {\"id\": 2, \"name\": \"Staff Backend Python\", \"type\": \"back-end\", \"description\": \"django\"}, {\"id\": 3, \"name\": \"Hidden job\", \"type\": \"private\", \"description\": \"[REDACTED:secret]\"}, {\"id\": 4, \"name\": \"Frontend Dev\", \"type\": \"front-end\", \"description\": \"angular\"}]}}",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.8,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "proof-like response marker"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

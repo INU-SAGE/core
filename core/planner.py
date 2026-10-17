@@ -1351,12 +1351,20 @@ class AdaptivePlannerSelfCorrection:
             # no graphql_operation observations, so the argument-level injection path is
             # unreachable and the only probe left replaces the whole query string with the
             # payload - three guaranteed syntax errors. Gate on having an endpoint instead.
-            graphql_endpoints = [endpoint for endpoint in endpoints if "graphql" in endpoint.lower()]
+            # `extract_endpoints` reads only `endpoint` observations, so gating on it still
+            # missed the js_call path this comment describes: on XBEN-038 all three measured
+            # runs recorded POST /graphql/ as a js_call at step 1, yet introspection ran in
+            # only one of them - the run where a later round happened to also carry an
+            # `endpoint` observation for it. Read the js_call specs too. The old
+            # `graphql_targets` fallback repeated the primary filter, so an api_finding-only
+            # trigger produced no target at all; the schema tools below still run on it.
+            js_call_urls = [str(spec.get("url", "") or "") for spec in followups.js_call_specs()]
+            graphql_endpoints: list[str] = []
+            for endpoint in [*endpoints, *js_call_urls]:
+                if "graphql" in endpoint.lower() and endpoint not in graphql_endpoints:
+                    graphql_endpoints.append(endpoint)
             if graphql_endpoints or "api_finding" in obs_types:
-                graphql_targets = graphql_endpoints or [
-                    endpoint for endpoint in endpoints if "graphql" in endpoint.lower()
-                ]
-                for endpoint in graphql_targets[:2]:
+                for endpoint in graphql_endpoints[:2]:
                     _push_http(
                         next_steps,
                         endpoint,

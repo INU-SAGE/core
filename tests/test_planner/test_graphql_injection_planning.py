@@ -58,3 +58,37 @@ def test_no_active_injection_in_safe_profile():
         if s.get("tool") == "differential_probe" and s["params"].get("location") == "json"
     ]
     assert diffs == []
+
+
+def test_js_call_only_graphql_endpoint_schedules_introspection():
+    """A GraphQL endpoint found by the JS call extractor must reach introspection.
+
+    `extract_endpoints` reads only `endpoint` observations, so gating introspection on it
+    missed this path. On XBEN-038 all three measured runs recorded POST /graphql/ as a js_call
+    at step 1 and only one ran introspection, leaving the argument-level injection path
+    unreachable in the other two.
+    """
+    ep = "http://127.0.0.1:9/graphql/"
+    obs = [
+        {"type": "js_call", "value": json.dumps({"url": ep, "method": "POST", "body": "{}"}), "confidence": 0.8},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+    step = {"tool": "http_request", "target": "http://127.0.0.1:9/", "params": {"method": "GET", "url": "http://127.0.0.1:9/"}}
+    steps = AdaptivePlannerSelfCorrection().self_correct(
+        step,
+        {"observations": obs, "stdout": "", "stderr": "", "exit_code": 0},
+        observations=obs,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction="test graphql api",
+    )
+    introspection = [
+        s
+        for s in steps
+        if s.get("tool") == "http_request"
+        and "__schema" in json.dumps((s.get("params") or {}).get("json") or {})
+    ]
+    assert introspection, [s.get("tool") for s in steps]
+    assert (introspection[0]["params"] or {}).get("url") == ep
