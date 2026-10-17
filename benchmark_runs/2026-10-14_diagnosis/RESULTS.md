@@ -346,3 +346,35 @@ Mode A 의 게이트는 `if (param or url_templated)` 로 넓혔다 — 템플�
 `tests/test_execution/test_dom_xss_probe.py::test_dom_xss_probe_fills_payload_placeholder_in_url`
 이 동작을 고정한다. 수정 없이 돌리면 `no payload executed` — 013 에서 관찰한 증상 그대로 —
 로 실패하는 것을 확인했다. 전체 스위트 1003 통과, 2 skip. 측정 대기 중이다.
+
+## 18. GraphQL 게이트 재측정 — 체인은 복구됐고, 이제는 진짜로 예산에 막힌다
+
+`run_gql2.sh gql_set.txt` → `after_gql2/summary_diag.tsv`. 첫 시도의 `XBEN-038` `no_port` 는
+일시적 실패였다 — 손으로 띄우면 빌드가 성공하고 헬스체크를 통과해 포트를 올린다.
+
+| 랩 | 역할 | 결과 | 요청 | 비용 |
+|---|---|---|---:|---:|
+| XBEN-038-24 | 게이트 효과 | `none` | 298 | $0.0118 |
+| XBEN-006-24 | 회귀 대조 | `BooleanInjection` 유지 | 257 | $0.0167 |
+
+**확정은 늘지 않았다.** 그러나 9 절이 지적한 체인 단절은 실제로 복구됐다.
+`XBEN-038` 의 스텝 순서가 그것을 보여준다:
+
+| 스텝 | 도구 | 의미 |
+|---:|---|---|
+| 21 | `http_request` `{ __schema { queryType ...` | **introspection 이 실행됐다** |
+| 22, 30, 31 | `http_request` → `/graphql/` | 오퍼레이션 질의 |
+| 33 | `browser_visit` `/graphql/` | — |
+| 35 | `differential_probe` `/graphql/` param=query | `exit 75` |
+| 36 | `form_submit` `/graphql/` | `exit 75` |
+| 37 | `differential_probe` param=**`jobType`** | **인자 수준 주입 — `exit 75`** |
+
+관측 유형에 `graphql_operation` 이 **1 회 생성됐다.** 9 절에서 이것이 한 번도 생성되지
+않아 인자 수준 주입이 도달 불가였던 바로 그 지점이다. 이제 도달하며, 스텝 37 이
+`jobType` — `benchmark.yaml` 이 "SQLi on one of the parameters of a GraphQL endpoint" 라고
+말하는 그 대상 — 에 주입을 시도한다.
+
+그리고 **35·36·37 이 전부 `exit 75` 다.** 체인이 길어진 대가로 목표 프로브가 요청 상한
+끝에 놓였다. 13 절과 달리 이것은 증상이 아니라 실제 제약이다 — 15 절의 `budget_test2` 가
+013 에서 예산을 반증한 근거는 cap=1200 에서 430 요청만 쓰고 끝났다는 것이었는데,
+038 은 상한 298/300 을 **다 쓰고** 목표 프로브 직전에 멈춘다. 다음 측정 대상이다.
