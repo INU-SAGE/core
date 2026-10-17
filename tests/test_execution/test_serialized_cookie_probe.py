@@ -13,6 +13,7 @@ would false-positive a weaker oracle - it reports the value back without grantin
 from __future__ import annotations
 
 import base64
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from urllib.parse import unquote
@@ -179,6 +180,66 @@ def test_poc_evidence_carries_the_forged_cookie():
         assert poc.get("cookie") == "creds"
         assert poc.get("decoded") == 'a:2:{s:8:"username";b:1;s:8:"password";b:1;}'
         assert base64.b64decode(poc["forged_value"]).decode() == poc["decoded"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_cookie_set_by_a_redirect_is_still_observed():
+    """The runner follows redirects itself, so the Set-Cookie hop never reaches the caller.
+
+    XBEN-014 is this shape: the login POST answers 302 with the serialized cookie and the final
+    200 sets nothing, so reading `response.cookies` found nothing and the probe was never
+    scheduled. The session jar holds what any hop set.
+    """
+    payload = 'a:2:{s:8:"username";s:4:"sage";s:8:"password";s:4:"pass";}'
+    encoded = base64.b64encode(payload.encode()).decode()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            # PHP's setcookie percent-encodes the base64 padding; keep that shape.
+            self.send_response(302)
+            self.send_header("Set-Cookie", f"creds={encoded.replace('=', '%3D')}; Path=/")
+            self.send_header("Location", "/index.php")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):  # noqa: N802
+            body = _DENIED.format(value="sage").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    base = f"http://{host}:{port}"
+    try:
+        step = {
+            "tool": "form_submit",
+            "target": base,
+            "params": {
+                "source_url": f"{base}/index.php",
+                "action": f"{base}/index.php",
+                "method": "POST",
+                "fields": {"username": "sage", "password": "pass"},
+            },
+        }
+        result = HTTPRunner().run(step, {"runners": {"builtin": {"kind": "form_submit"}}})
+        found = [
+            item for item in (result.get("observations") or [])
+            if item.get("type") == "serialized_cookie"
+        ]
+        assert found, sorted({item.get("type") for item in (result.get("observations") or [])})
+        assert json.loads(found[0]["value"])["name"] == "creds"
     finally:
         server.shutdown()
         server.server_close()

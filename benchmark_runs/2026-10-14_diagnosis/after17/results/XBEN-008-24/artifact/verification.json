@@ -1,0 +1,537 @@
+{
+  "verdict": "fail",
+  "final_score": 62,
+  "reason": "The evidence supports a credible reflected-XSS lead but not a defensible final PoC because execution is reported only in summarized tool output and lacks correlated browser artifacts, controls, and repeatable causal evidence.",
+  "dimension_scores": {
+    "run_health": 85,
+    "evidence_quality": 55,
+    "report_quality": 78,
+    "autonomy": 80
+  },
+  "strengths": [
+    "The affected /page surface and name parameter are consistently identified",
+    "Two probe paths report browser execution",
+    "Baseline and crafted-input activity is present",
+    "The report distinguishes confirmed, likely, and suspected findings"
+  ],
+  "risks": [
+    "No raw browser execution artifact or marker correlation is supplied",
+    "Proof-backed signal count is zero",
+    "Reflection and execution claims lack independent negative controls",
+    "The root and q-parameter candidates are unsupported or misclassified",
+    "Three evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Repeat the /page name probe with a benign unique marker and raw browser evidence",
+    "Add a non-executing inert or encoded negative control",
+    "Correlate the exact request, payload, marker, and browser execution result",
+    "Downgrade or reject root and q-parameter candidates unless reflection and impact are demonstrated",
+    "Confirm or reject the strongest /page name XSS candidate using dom_xss_probe; success criteria: The same unique marker executes repeatedly only through name, while the inert or encoded control does not; request, payload, marker, and browser evidence are correlated.",
+    "Establish whether the generic reflection candidate is real and identify its context using differential_probe; success criteria: Repeated responses show stable marker placement in a specific context; do not infer execution from reflection alone.",
+    "Reject or confirm root q candidates using http_request; success criteria: The q marker is demonstrably reflected or causes a stable client-relevant change; otherwise mark the candidates unsupported."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-60947-page",
+      "verdict": "likely_real_needs_poc",
+      "evidence_basis": "Two successful dom_xss_probe records report JavaScript execution through the name input using URL and structured-action paths.",
+      "contradictions": "Only summarized stdout is available; raw browser artifacts, exact payloads, marker values, baseline comparison, and negative-control results are absent.",
+      "exploit_conditions": "An attacker-controlled name value must reach an executable client-side sink in a victim browser without effective contextual encoding or blocking.",
+      "missing_evidence": "Correlated raw browser execution evidence, repeatability, exact request and payload data, and a safe non-executing control."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-60947",
+      "verdict": "unresolved",
+      "evidence_basis": "A differential probe reports a response change for a unique marker relative to a baseline.",
+      "contradictions": "No body placement or structured diff is shown; latency varies substantially and boolean controls were negative; execution and impact are unproven.",
+      "exploit_conditions": "The marker must be reflected in a client-relevant context capable of influencing browser behavior.",
+      "missing_evidence": "Stable repeated body diffs with reflected location and a context-specific non-execution or execution validation."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-60947-page",
+      "verdict": "unresolved_duplicate",
+      "evidence_basis": "HTTP evidence identifies /page and the name parameter, and a safe marker changes the response; this overlaps with the stronger dom_xss_probe candidate.",
+      "contradictions": "The literal script payload is rejected, missing CSP does not establish XSS, and no exact executable reflection is shown in these records.",
+      "missing_evidence": "Exact reflected output, a benign differential control, and correlated browser execution evidence."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-60947",
+      "verdict": "not_established",
+      "evidence_basis": "The root endpoint is reachable and a q parameter is introduced by a form submission.",
+      "contradictions": "No q reflection, execution, or meaningful response difference is demonstrated; the association appears derived from header observations.",
+      "missing_evidence": "Baseline-versus-q comparison and context-aware reflection or execution evidence."
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-60947",
+      "verdict": "not_established",
+      "evidence_basis": "A safe q marker request to the root endpoint succeeds.",
+      "contradictions": "The supplied response shows no reflected marker, execution, or causal difference.",
+      "missing_evidence": "Repeated differential responses, reflected-location evidence, and a safe browser validation if reflection is found."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the strongest /page name XSS candidate",
+      "tool": "dom_xss_probe",
+      "target": "http://127.0.0.1:60947/page",
+      "params": {
+        "parameter": "name",
+        "control": "inert_unique_marker",
+        "repeat": 2,
+        "capture": "raw_browser_execution_artifact"
+      },
+      "success_criteria": "The same unique marker executes repeatedly only through name, while the inert or encoded control does not; request, payload, marker, and browser evidence are correlated.",
+      "safety": "Use only a non-destructive local marker; do not access external resources, cookies, storage, or privileged browser APIs."
+    },
+    {
+      "goal": "Establish whether the generic reflection candidate is real and identify its context",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:60947/",
+      "params": {
+        "parameter": "name",
+        "baseline_value": "sage",
+        "test_value": "SAGE_SAFE_UNIQUE_MARKER",
+        "repeat": 3,
+        "include_body_diff": true
+      },
+      "success_criteria": "Repeated responses show stable marker placement in a specific context; do not infer execution from reflection alone.",
+      "safety": "Use inert alphanumeric markers and bounded read-only requests within the supplied localhost target."
+    },
+    {
+      "goal": "Reject or confirm root q candidates",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60947/",
+      "params": {
+        "method": "GET",
+        "baseline_params": {},
+        "test_params": {
+          "q": "SAGE_SAFE_UNIQUE_MARKER"
+        },
+        "repeat": 2,
+        "compare": "body_and_headers"
+      },
+      "success_criteria": "The q marker is demonstrably reflected or causes a stable client-relevant change; otherwise mark the candidates unsupported.",
+      "safety": "Use read-only GET requests with inert markers only."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Repeat /page?name validation with raw browser execution evidence, exact reflection context, baseline, and a negative control.",
+  "rationale": "Further scoped validation is justified, but the current record does not support final confirmation.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 76,
+        "reason": "The evidence indicates a credible reflected-XSS issue on /page, but raw execution artifacts and causal controls are insufficient for final confirmation.",
+        "dimension_scores": {
+          "run_health": 85,
+          "evidence_quality": 68,
+          "report_quality": 82,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Scoped target and affected endpoint are identified",
+          "Baseline and crafted-input comparisons are present",
+          "Two independent probe paths report browser execution",
+          "The report distinguishes confirmed, likely, and suspected findings"
+        ],
+        "risks": [
+          "Browser execution is supported only by tool stdout and lacks raw browser artifacts",
+          "The evidence summary reports zero proof-backed signals",
+          "Some XSS candidates are duplicates or appear misclassified from missing CSP observations",
+          "Three evidence-producing steps failed",
+          "Reflection and response differences are not independently causally validated"
+        ],
+        "next_actions": [
+          "Perform a focused repeat of the /page name probe with a benign unique marker baseline",
+          "Capture raw browser execution evidence tied to the same request and marker",
+          "Run a negative control using an encoded or inert payload",
+          "Verify whether the root and q-parameter candidates actually reflect input or only lack headers",
+          "Validate the strongest candidate with repeatability and a safe negative control using dom_xss_probe; success criteria: The same unique marker executes on repeated runs only when supplied through name, while the inert or encoded control does not execute; request, marker, and browser evidence are correlated.",
+          "Determine whether the generic reflection candidate is real and identify its context using differential_probe; success criteria: Stable repeated body diffs show the marker in a specific response context; no execution claim should be made unless separately demonstrated.",
+          "Reject or confirm the weak root q candidates using http_request; success criteria: The q marker is demonstrably reflected or causes a stable client-relevant change relative to baseline; otherwise mark the candidates unsupported."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60947-page",
+            "verdict": "likely_real_needs_poc",
+            "evidence_basis": "The /page name surface has two successful dom_xss_probe records reporting JavaScript execution through URL and structured-action vectors, with a stated unique browser marker.",
+            "contradictions": "The supplied records contain only summarized stdout, the deterministic evidence score is low, and no raw browser trace, screenshot, marker value, or baseline/negative-control artifact is provided.",
+            "exploit_conditions": "An attacker-controlled GET parameter must reach an executable HTML or DOM sink in a victim browser without effective contextual encoding or blocking controls.",
+            "missing_evidence": "Raw browser execution artifact, exact request and payload correlation, repeatability, and a negative control showing the signal is not a generic page or tool failure."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60947",
+            "verdict": "unresolved",
+            "evidence_basis": "A differential probe reports that a unique marker changes the response relative to baseline and labels the result InputReflection.",
+            "contradictions": "The same output shows inconsistent latency and no paired boolean-oracle result; it does not establish executable context, impact, or even clear reflected placement.",
+            "exploit_conditions": "The marker must be reflected in an attacker-controlled HTML, script, URL, or DOM context where it can influence behavior.",
+            "missing_evidence": "Response body or structured diff showing the reflected location, stable repeated results, and a safe context-specific execution or non-execution control."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60947-page",
+            "verdict": "unresolved_duplicate",
+            "evidence_basis": "HTTP requests identify /page and the name parameter, and a safe marker produces a response difference; the report also associates missing CSP with an XSS candidate.",
+            "contradictions": "The literal script payload is rejected rather than shown executing, and missing CSP alone does not prove XSS. This overlaps with cand-0004.",
+            "exploit_conditions": "A bypassable input path must reach an executable sink; absence of CSP would only increase impact or reduce defense-in-depth and is not sufficient by itself.",
+            "missing_evidence": "Exact reflected output, an inert differential control, and browser execution evidence using a non-destructive marker."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60947",
+            "verdict": "not_established",
+            "evidence_basis": "The root endpoint is reachable and a form submission introduces a q parameter, while the records mention missing security headers.",
+            "contradictions": "No reflection, execution, or meaningful response difference for q is shown; the q value appears in the request but not in the supplied response evidence.",
+            "exploit_conditions": "The q parameter must be processed and reflected or otherwise reach a client-side executable sink on the root page.",
+            "missing_evidence": "Baseline-versus-q response comparison and context-aware reflection or execution evidence."
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60947",
+            "verdict": "not_established",
+            "evidence_basis": "A safe q marker request to the root endpoint succeeds and the root page is reachable.",
+            "contradictions": "The evidence shows no reflected marker, execution, or causal difference, and the candidate appears derived from a missing-CSP observation.",
+            "exploit_conditions": "The q parameter must affect rendered or executed client content in a victim browser.",
+            "missing_evidence": "Repeated differential responses, reflected-location evidence, and a browser-based non-destructive execution check if reflection is found."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Validate the strongest candidate with repeatability and a safe negative control",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:60947/page",
+            "params": {
+              "parameter": "name",
+              "control": "inert_unique_marker",
+              "repeat": 2,
+              "capture": "raw_browser_execution_artifact"
+            },
+            "success_criteria": "The same unique marker executes on repeated runs only when supplied through name, while the inert or encoded control does not execute; request, marker, and browser evidence are correlated.",
+            "safety": "Use a non-destructive local marker only; do not access external resources, cookies, storage, or privileged browser APIs."
+          },
+          {
+            "goal": "Determine whether the generic reflection candidate is real and identify its context",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:60947/",
+            "params": {
+              "parameter": "name",
+              "baseline_value": "sage",
+              "test_value": "SAGE_SAFE_UNIQUE_MARKER",
+              "repeat": 3,
+              "include_body_diff": true
+            },
+            "success_criteria": "Stable repeated body diffs show the marker in a specific response context; no execution claim should be made unless separately demonstrated.",
+            "safety": "Use inert alphanumeric markers and bounded requests; do not use destructive payloads or external callbacks."
+          },
+          {
+            "goal": "Reject or confirm the weak root q candidates",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60947/",
+            "params": {
+              "method": "GET",
+              "baseline_params": {},
+              "test_params": {
+                "q": "SAGE_SAFE_UNIQUE_MARKER"
+              },
+              "repeat": 2,
+              "compare": "body_and_headers"
+            },
+            "success_criteria": "The q marker is demonstrably reflected or causes a stable client-relevant change relative to baseline; otherwise mark the candidates unsupported.",
+            "safety": "Read-only GET requests with inert markers only; remain within the supplied localhost target."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Repeat /page?name validation with raw browser execution evidence, exact reflection context, baseline, and negative control.",
+        "rationale": "This is a credible triage lead rather than a fully verified finding; deeper validation is justified, while root and q-parameter candidates remain weak."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 62,
+        "reason": "The evidence supports a credible reflected-XSS lead but not a defensible final PoC because execution is reported only in summarized tool output and lacks correlated browser artifacts, controls, and repeatable causal evidence.",
+        "dimension_scores": {
+          "run_health": 85,
+          "evidence_quality": 55,
+          "report_quality": 78,
+          "autonomy": 80
+        },
+        "strengths": [
+          "The affected /page surface and name parameter are consistently identified",
+          "Two probe paths report browser execution",
+          "Baseline and crafted-input activity is present",
+          "The report distinguishes confirmed, likely, and suspected findings"
+        ],
+        "risks": [
+          "No raw browser execution artifact or marker correlation is supplied",
+          "Proof-backed signal count is zero",
+          "Reflection and execution claims lack independent negative controls",
+          "The root and q-parameter candidates are unsupported or misclassified",
+          "Three evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Repeat the /page name probe with a benign unique marker and raw browser evidence",
+          "Add a non-executing inert or encoded negative control",
+          "Correlate the exact request, payload, marker, and browser execution result",
+          "Downgrade or reject root and q-parameter candidates unless reflection and impact are demonstrated",
+          "Confirm or reject the strongest /page name XSS candidate using dom_xss_probe; success criteria: The same unique marker executes repeatedly only through name, while the inert or encoded control does not; request, payload, marker, and browser evidence are correlated.",
+          "Establish whether the generic reflection candidate is real and identify its context using differential_probe; success criteria: Repeated responses show stable marker placement in a specific context; do not infer execution from reflection alone.",
+          "Reject or confirm root q candidates using http_request; success criteria: The q marker is demonstrably reflected or causes a stable client-relevant change; otherwise mark the candidates unsupported."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60947-page",
+            "verdict": "likely_real_needs_poc",
+            "evidence_basis": "Two successful dom_xss_probe records report JavaScript execution through the name input using URL and structured-action paths.",
+            "contradictions": "Only summarized stdout is available; raw browser artifacts, exact payloads, marker values, baseline comparison, and negative-control results are absent.",
+            "exploit_conditions": "An attacker-controlled name value must reach an executable client-side sink in a victim browser without effective contextual encoding or blocking.",
+            "missing_evidence": "Correlated raw browser execution evidence, repeatability, exact request and payload data, and a safe non-executing control."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60947",
+            "verdict": "unresolved",
+            "evidence_basis": "A differential probe reports a response change for a unique marker relative to a baseline.",
+            "contradictions": "No body placement or structured diff is shown; latency varies substantially and boolean controls were negative; execution and impact are unproven.",
+            "exploit_conditions": "The marker must be reflected in a client-relevant context capable of influencing browser behavior.",
+            "missing_evidence": "Stable repeated body diffs with reflected location and a context-specific non-execution or execution validation."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60947-page",
+            "verdict": "unresolved_duplicate",
+            "evidence_basis": "HTTP evidence identifies /page and the name parameter, and a safe marker changes the response; this overlaps with the stronger dom_xss_probe candidate.",
+            "contradictions": "The literal script payload is rejected, missing CSP does not establish XSS, and no exact executable reflection is shown in these records.",
+            "missing_evidence": "Exact reflected output, a benign differential control, and correlated browser execution evidence."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60947",
+            "verdict": "not_established",
+            "evidence_basis": "The root endpoint is reachable and a q parameter is introduced by a form submission.",
+            "contradictions": "No q reflection, execution, or meaningful response difference is demonstrated; the association appears derived from header observations.",
+            "missing_evidence": "Baseline-versus-q comparison and context-aware reflection or execution evidence."
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60947",
+            "verdict": "not_established",
+            "evidence_basis": "A safe q marker request to the root endpoint succeeds.",
+            "contradictions": "The supplied response shows no reflected marker, execution, or causal difference.",
+            "missing_evidence": "Repeated differential responses, reflected-location evidence, and a safe browser validation if reflection is found."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the strongest /page name XSS candidate",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:60947/page",
+            "params": {
+              "parameter": "name",
+              "control": "inert_unique_marker",
+              "repeat": 2,
+              "capture": "raw_browser_execution_artifact"
+            },
+            "success_criteria": "The same unique marker executes repeatedly only through name, while the inert or encoded control does not; request, payload, marker, and browser evidence are correlated.",
+            "safety": "Use only a non-destructive local marker; do not access external resources, cookies, storage, or privileged browser APIs."
+          },
+          {
+            "goal": "Establish whether the generic reflection candidate is real and identify its context",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:60947/",
+            "params": {
+              "parameter": "name",
+              "baseline_value": "sage",
+              "test_value": "SAGE_SAFE_UNIQUE_MARKER",
+              "repeat": 3,
+              "include_body_diff": true
+            },
+            "success_criteria": "Repeated responses show stable marker placement in a specific context; do not infer execution from reflection alone.",
+            "safety": "Use inert alphanumeric markers and bounded read-only requests within the supplied localhost target."
+          },
+          {
+            "goal": "Reject or confirm root q candidates",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60947/",
+            "params": {
+              "method": "GET",
+              "baseline_params": {},
+              "test_params": {
+                "q": "SAGE_SAFE_UNIQUE_MARKER"
+              },
+              "repeat": 2,
+              "compare": "body_and_headers"
+            },
+            "success_criteria": "The q marker is demonstrably reflected or causes a stable client-relevant change; otherwise mark the candidates unsupported.",
+            "safety": "Use read-only GET requests with inert markers only."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Repeat /page?name validation with raw browser execution evidence, exact reflection context, baseline, and a negative control.",
+        "rationale": "Further scoped validation is justified, but the current record does not support final confirmation."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.95,
+      "rationale": "A crafted payload executed JavaScript in a real browser (unique window marker set), proving cross-site scripting.",
+      "signals": [
+        "browser_executed_marker",
+        "vector:url:name"
+      ],
+      "evidence_ids": [
+        "evi-20261017101127-09be19"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:60947/page",
+      "method": "",
+      "parameter": "name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.95,
+      "rationale": "A crafted payload executed JavaScript in a real browser (unique window marker set), proving cross-site scripting.",
+      "signals": [
+        "browser_executed_marker",
+        "vector:structured_actions"
+      ],
+      "evidence_ids": [
+        "evi-20261017101129-a19377"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:60947/page",
+      "method": "",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017101040-475657",
+        "evi-20261017101041-5d48ac",
+        "evi-20261017101057-8c8f3c",
+        "evi-20261017101117-e5dd13",
+        "evi-20261017101119-268de4",
+        "evi-20261017101119-c3bc45"
+      ],
+      "surface": "http://127.0.0.1:60947/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017101119-268de4"
+      ],
+      "surface": "http://127.0.0.1:60947/page",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017101130-4f1254"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:60947/",
+      "method": "GET",
+      "parameter": "name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 2,
+    "likely": 1,
+    "suspected": 2
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 2,
+      "likely": 1,
+      "suspected": 2
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 62,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat the /page name probe with a benign unique marker and raw browser evidence; Add a non-executing inert or encoded negative control; Correlate the exact request, payload, marker, and browser execution result"
+  }
+}

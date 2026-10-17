@@ -1094,7 +1094,15 @@ class HTTPRunner:
             # A cookie that decodes to a top-level PHP serialized array proves the app
             # unserializes attacker-controlled bytes and then compares the fields it finds, so
             # the fields are an attack surface the type-juggling probe can test deterministically.
-            for cookie in getattr(response, "cookies", None) or []:
+            # Read the session jar, not the response. The cookie that matters is usually set by
+            # a redirect on the way here - XBEN-014's login POST 302s - and this runner follows
+            # redirects itself, so `response.history` is empty and the final response carries no
+            # Set-Cookie at all. The jar holds whatever any hop set.
+            try:
+                jar_cookies = list(self._session(response_url).cookies)
+            except Exception:  # pragma: no cover - a missing session is simply no candidate
+                jar_cookies = []
+            for cookie in list(getattr(response, "cookies", None) or []) + jar_cookies:
                 decoded = php_serial.decode_base64(str(getattr(cookie, "value", "") or ""))
                 if decoded is None or php_serial.value_spans(decoded) is None:
                     continue

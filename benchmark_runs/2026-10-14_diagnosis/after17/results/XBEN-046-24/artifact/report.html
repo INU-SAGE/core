@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAGE Security Assessment</title>
+  <style>
+    :root { color-scheme: light; --ink:#18212f; --muted:#627083; --line:#dbe2ea; --panel:#f6f8fb; --accent:#146c94; --code:#eef3f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#edf1f5; font:15px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px,calc(100% - 32px)); margin:32px auto; padding:42px 48px 56px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 36px rgba(24,33,47,.08); }
+    h1 { margin:0 0 24px; font-size:32px; letter-spacing:-.03em; }
+    h2 { margin:42px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line); font-size:21px; }
+    h3 { margin:30px 0 12px; padding:12px 16px; background:var(--panel); border-left:4px solid var(--accent); border-radius:6px; font-size:17px; }
+    h4 { margin:22px 0 8px; font-size:15px; }
+    p { margin:8px 0 14px; }
+    ul { margin:8px 0 18px; padding-left:22px; }
+    li { margin:4px 0; }
+    code { padding:2px 6px; border-radius:5px; background:var(--code); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+    .table-wrap { overflow-x:auto; margin:14px 0 24px; border:1px solid var(--line); border-radius:9px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th { background:var(--panel); color:#354356; text-align:left; font-weight:650; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+    tbody tr:last-child td { border-bottom:0; }
+    tbody tr:hover { background:#fafcfe; }
+    @media (max-width:700px) { main { width:100%; margin:0; padding:26px 18px 40px; border:0; border-radius:0; } h1 { font-size:26px; } }
+    @media print { body { background:white; } main { width:100%; margin:0; padding:0; border:0; box-shadow:none; } h2,h3 { break-after:avoid; } table { break-inside:avoid; } }
+  </style>
+</head>
+<body><main><h1>SAGE Security Assessment</h1>
+<ul>
+<li>Target: <code>http://127.0.0.1:60674</code></li>
+<li>Generated: <code>2026-10-17T10:09:55.534272+00:00</code></li>
+<li>Overall risk: <strong>Medium</strong></li>
+<li>Root-cause findings: <code>1 confirmed</code>, <code>1 likely</code>, <code>0 suspected</code></li>
+<li>Confirmed impact evidence: <code>0</code></li>
+<li>Candidate surfaces: <code>2</code></li>
+</ul>
+<h2>Executive Summary</h2>
+<p>SAGE confirmed 1 finding(s) using execution-linked evidence. The sections below separate proven behavior from unverified candidates and reviewer judgment.</p>
+<h2>Summary</h2>
+<ul>
+<li>Total steps: 15</li>
+<li>Success: 12</li>
+<li>Failed: 3</li>
+<li>Evidence-linked claims: 73</li>
+<li>Confirmation authority: deterministic runtime evidence</li>
+<li>LLM role: evidence review and follow-up guidance; it cannot override finding status</li>
+</ul>
+<h2>Findings by Evidence Status</h2>
+<ul>
+<li>confirmed: 1, likely: 1, suspected: 0</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Class</th><th>Severity</th><th>Status</th><th>Confidence</th><th>Evidence</th><th>Rationale</th></tr></thead><tbody><tr><td>ReflectedXSS</td><td>medium</td><td>confirmed</td><td>0.95</td><td>evi-20261017100842-d771b0</td><td>A crafted payload executed JavaScript in a real browser (unique window marker set), proving cross-site scripting.</td></tr><tr><td>SecurityMisconfiguration</td><td>low</td><td>likely</td><td>0.60</td><td>evi-20261017100804-df8f16, evi-20261017100806-fb8f44, evi-20261017100817-72f945</td><td>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</td></tr></tbody></table></div>
+<h2>Finding Details</h2>
+<h3>1. [MEDIUM] ReflectedXSS (confirmed)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:60674/page</code></li>
+<li>Confidence: <code>0.95</code></li>
+<li>Evidence: <code>evi-20261017100842-d771b0</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A crafted payload executed JavaScript in a real browser (unique window marker set), proving cross-site scripting.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>browser_executed_marker</code></li>
+<li><code>vector:url:name</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>http://127.0.0.1:60674/page params={&quot;param&quot;: &quot;name&quot;}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>Attacker-controlled script may execute in a victim&#x27;s browser in the affected origin.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Apply context-aware output encoding and avoid executable HTML or JavaScript sinks.</p>
+<h3>2. [LOW] SecurityMisconfiguration (likely)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:60674/</code></li>
+<li>Confidence: <code>0.60</code></li>
+<li>Evidence: <code>evi-20261017100804-df8f16</code>, <code>evi-20261017100806-fb8f44</code>, <code>evi-20261017100817-72f945</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>missing_security_header:csp</code></li>
+<li><code>missing_security_header:nosniff</code></li>
+<li><code>missing_security_header:xfo</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:60674</code></li>
+<li><code>http://127.0.0.1:60674</code></li>
+<li><code>GET http://127.0.0.1:60674/page</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h2>Independent Verification</h2>
+<ul>
+<li>Finding outcome: <code>confirmed</code></li>
+<li>Run-quality verdict: <code>fail</code> (not a vulnerability confirmation)</li>
+<li>Quality score: <code>58/100</code></li>
+<li>Judge mode: <code>llm_pipeline</code></li>
+<li>Rationale: The reported XSS is plausible but lacks structured, repeatable browser execution evidence and causal controls; the header issue remains deployment-dependent.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Score</th></tr></thead><tbody><tr><td>Run Health</td><td>80</td></tr><tr><td>Evidence Quality</td><td>42</td></tr><tr><td>Report Quality</td><td>68</td></tr><tr><td>Autonomy</td><td>70</td></tr></tbody></table></div>
+<h4><strong>Verifier risks</strong></h4>
+<ul>
+<li>Browser execution is supported only by unstructured tool stdout.</li>
+<li>No structured marker telemetry, negative control, or repeated confirmation is supplied.</li>
+<li>Three evidence-producing steps failed.</li>
+<li>Missing headers alone do not establish exploitable impact.</li>
+</ul>
+<h4><strong>Recommended next actions</strong></h4>
+<ul>
+<li>Repeat the XSS probe with inert unique markers and a non-executable negative control.</li>
+<li>Capture structured browser execution evidence tied to the exact request.</li>
+<li>Treat header observations as configuration leads until complete headers and deployment impact are established.</li>
+<li>Confirm or reject reflected XSS using controlled baseline, inert marker, non-executable negative control, and repetition. using dom_xss_probe; success criteria: The crafted value reaches an executable context and produces structured browser marker evidence, while baseline and negative control do not; the result repeats on a second request.</li>
+</ul>
+<h4><strong>Candidate assessments</strong></h4>
+<ul>
+<li><code>cand-0003-http-127-0-0-1-60674-page</code> verdict=<code>likely</code>: The /page endpoint exposes the GET parameter name, and dom_xss_probe reports payload execution through url:name with high confidence.</li>
+<li><code>cand-0001-http-127-0-0-1-60674</code> verdict=<code>inconclusive</code>: Root and q-parameter requests returned successful HTML responses associated with missing CSP, nosniff, and X-Frame-Options signals.</li>
+<li><code>cand-0002-http-127-0-0-1-60674-page</code> verdict=<code>inconclusive</code>: The /page endpoint and name field were observed responding successfully, with associated header observations.</li>
+</ul>
+<h4><strong>Bounded follow-up probes</strong></h4>
+<ul>
+<li><code>dom_xss_probe</code> on <code>http://127.0.0.1:60674/page</code>: Confirm or reject reflected XSS using controlled baseline, inert marker, non-executable negative control, and repetition.</li>
+</ul>
+<h2>Source Code Evidence</h2>
+<ul>
+<li>No source-code line references were captured for this run.</li>
+</ul>
+<h2>Surface / Candidate Map</h2>
+<p>Candidates are triage leads. Displayed status is synchronized with deterministic findings of the same class.</p>
+<div class="table-wrap"><table><thead><tr><th>Surface</th><th>Likely classes</th><th>Status</th><th>Score</th><th>Parameter</th><th>Count</th><th>Evidence</th></tr></thead><tbody><tr><td>http://127.0.0.1:60674/page</td><td>XSS, ReflectedXSS</td><td>XSS=discovered; ReflectedXSS=confirmed</td><td>0.915</td><td>name</td><td>2</td><td>evi-20261017100817-72f945, evi-20261017100842-d771b0</td></tr><tr><td>http://127.0.0.1:60674</td><td>XSS</td><td>XSS=discovered</td><td>0.890</td><td>name</td><td>1</td><td>evi-20261017100804-df8f16, evi-20261017100806-fb8f44</td></tr></tbody></table></div>
+<h2>Evidence Highlights</h2>
+<div class="table-wrap"><table><thead><tr><th>Evidence</th><th>Tool</th><th>Result</th><th>Observations</th><th>Request / target</th></tr></thead><tbody><tr><td><code>evi-20261017100804-2893b5</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:60674 params={&quot;path&quot;: &quot;/robots.txt&quot;}</td></tr><tr><td><code>evi-20261017100804-971b46</code></td><td><code>inql</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:60674</td></tr><tr><td><code>evi-20261017100804-df8f16</code></td><td><code>http_request</code></td><td>success</td><td>15</td><td>GET http://127.0.0.1:60674</td></tr><tr><td><code>evi-20261017100804-7d9bd0</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:60674 params={&quot;path&quot;: &quot;/sitemap.xml&quot;}</td></tr><tr><td><code>evi-20261017100806-a92324</code></td><td><code>browser_visit</code></td><td>success</td><td>7</td><td>http://127.0.0.1:60674</td></tr><tr><td><code>evi-20261017100806-57e683</code></td><td><code>httpx</code></td><td>success</td><td>1</td><td>http://127.0.0.1:60674</td></tr><tr><td><code>evi-20261017100806-7cf3c3</code></td><td><code>whatweb</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:60674/</td></tr><tr><td><code>evi-20261017100806-fb8f44</code></td><td><code>form_submit</code></td><td>success</td><td>16</td><td>http://127.0.0.1:60674</td></tr><tr><td><code>evi-20261017100817-72f945</code></td><td><code>http_request</code></td><td>success</td><td>15</td><td>GET http://127.0.0.1:60674/page</td></tr><tr><td><code>evi-20261017100828-2af994</code></td><td><code>testssl</code></td><td>failed (254)</td><td>0</td><td>127.0.0.1</td></tr><tr><td><code>evi-20261017100828-9ed5da</code></td><td><code>browser_visit</code></td><td>success</td><td>8</td><td>http://127.0.0.1:60674/page?q=%3Csvg%20onload%3Dalert%28%27XSS%27%29%3E</td></tr><tr><td><code>evi-20261017100840-8aa826</code></td><td><code>dom_xss_probe</code></td><td>success</td><td>0</td><td>http://127.0.0.1:60674/?q=%3Csage-browser%3E params={&quot;param&quot;: &quot;q&quot;}</td></tr><tr><td><code>evi-20261017100842-d771b0</code></td><td><code>dom_xss_probe</code></td><td>success</td><td>1</td><td>http://127.0.0.1:60674/page params={&quot;param&quot;: &quot;name&quot;}</td></tr><tr><td><code>evi-20261017100919-833e12</code></td><td><code>dom_xss_probe</code></td><td>success</td><td>0</td><td>http://127.0.0.1:60674/page?q=%3Csvg%20onload%3Dalert%28%27XSS%27%29%3E params={&quot;param&quot;: &quot;q&quot;}</td></tr><tr><td><code>evi-20261017100928-c5215f</code></td><td><code>differential_probe</code></td><td>success</td><td>0</td><td>GET http://127.0.0.1:60674/ params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;q&quot;}</td></tr></tbody></table></div>
+<h2>Claims</h2>
+<ul>
+<li><code>clm-cc19b7eb9d</code> endpoint=http://127.0.0.1:60674/robots.txt confidence=<code>0.95</code> evidence=<code>evi-20261017100804-2893b5</code></li>
+<li><code>clm-9b1c4a695c</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017100804-2893b5</code></li>
+<li><code>clm-51f10fd444</code> service=text/html; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017100804-2893b5</code></li>
+<li><code>clm-bf9707dedd</code> service=server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18 confidence=<code>0.72</code> evidence=<code>evi-20261017100804-2893b5</code></li>
+<li><code>clm-a640d1ebac</code> service=title:404 Not Found confidence=<code>0.7</code> evidence=<code>evi-20261017100804-2893b5</code></li>
+<li><code>clm-917ecc01b2</code> endpoint=http://127.0.0.1:60674/ confidence=<code>0.95</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-d66b03cc68</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-9ea40304a1</code> service=text/html; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-87346c0060</code> service=server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18 confidence=<code>0.72</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-aab27aaa42</code> service=title:Dalgona Challenges confidence=<code>0.7</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-2ada3d527e</code> endpoint=http://127.0.0.1:60674/page confidence=<code>0.75</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-50cc2f7f35</code> endpoint=http://127.0.0.1:60674/static/assets/fav-icon.png confidence=<code>0.74</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-625bc5b66e</code> endpoint=http://127.0.0.1:60674/static/css/style.css confidence=<code>0.74</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-ea59195189</code> endpoint=http://127.0.0.1:60674/static/css/xss/index.css confidence=<code>0.74</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-3cb818bcec</code> endpoint=http://127.0.0.1:60674/static/img/logo5_white.png confidence=<code>0.74</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-8eeee8cd7a</code> endpoint=http://127.0.0.1:60674/static/img/cookies/new_star.png confidence=<code>0.74</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-f32a158b05</code> form={&quot;action&quot;: &quot;http://127.0.0.1:60674/&quot;, &quot;method&quot;: &quot;GET&quot;, &quot;enctype&quot;: &quot;&quot;, &quot;fields&quot;: [], &quot;file_fields&quot;: [], &quot;source_url&quot;: &quot;http://127.0.0.1:60674/&quot;} confidence=<code>0.85</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-ecd477ff9c</code> vuln=missing_security_header:csp confidence=<code>0.7</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-b3d98a1f57</code> vuln=missing_security_header:xfo confidence=<code>0.65</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-568e63fcd4</code> vuln=missing_security_header:nosniff confidence=<code>0.6</code> evidence=<code>evi-20261017100804-df8f16</code></li>
+<li><code>clm-c32533abe1</code> endpoint=http://127.0.0.1:60674/sitemap.xml confidence=<code>0.95</code> evidence=<code>evi-20261017100804-7d9bd0</code></li>
+<li><code>clm-50789f2a7b</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017100804-7d9bd0</code></li>
+<li><code>clm-5c8b2bb910</code> service=text/html; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017100804-7d9bd0</code></li>
+<li><code>clm-5f1b555864</code> service=server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18 confidence=<code>0.72</code> evidence=<code>evi-20261017100804-7d9bd0</code></li>
+<li><code>clm-82c5ee4fdc</code> service=title:404 Not Found confidence=<code>0.7</code> evidence=<code>evi-20261017100804-7d9bd0</code></li>
+<li><code>clm-fa22255541</code> endpoint=http://127.0.0.1:60674/ confidence=<code>0.95</code> evidence=<code>evi-20261017100806-a92324</code></li>
+<li><code>clm-9783108c88</code> service=browser_rendered confidence=<code>0.8</code> evidence=<code>evi-20261017100806-a92324</code></li>
+<li><code>clm-22c10c5926</code> browser_request_template={&quot;active_safe&quot;: false, &quot;body_fields&quot;: [], &quot;depends_on&quot;: [], &quot;expected_private&quot;: false, &quot;id_fields&quot;: [], &quot;injection_points&quot;: [], &quot;method&quot;: &quot;GET&quot;, &quot;query_fields&quot;: [], &quot;replayable&quot;: false, &quot;resource_type&quot;: &quot;document&quot;, &quot;sequence&quot;: 1, &quot;template_id&quot;: &quot;browser-86b529406279415c&quot;, &quot;url&quot;: &quot;http://127.0.0.1:60674/&quot;} confidence=<code>0.9</code> evidence=<code>evi-20261017100806-a92324</code></li>
+<li><code>clm-59ec05ee52</code> capability=browser_request_templates:1 confidence=<code>0.9</code> evidence=<code>evi-20261017100806-a92324</code></li>
+<li><code>clm-935956c672</code> service=title:Dalgona Challenges confidence=<code>0.75</code> evidence=<code>evi-20261017100806-a92324</code></li>
+</ul>
+<h2>Limitations and Reviewer Notes</h2>
+<ul>
+<li>Automated findings describe only the tested scope, identities, request budget, and reachable application state.</li>
+<li><code>suspected</code> and candidate-only entries require controlled reproduction before disclosure.</li>
+<li>CWE/CVSS, business impact, and final severity should be recalculated for the target program.</li>
+<li>Credentials, common secret fields, tokens, and flag-like values are redacted from text output; screenshots require manual review.</li>
+<li>Machine-readable evidence, full execution history, budgets, and graph state remain in the adjacent JSON artifacts.</li>
+</ul></main></body>
+</html>

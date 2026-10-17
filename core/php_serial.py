@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+from urllib.parse import unquote
 
 _ARRAY_RE = re.compile(r"^a:(\d+):\{")
 _MAX_ENTRIES = 32
@@ -29,9 +30,12 @@ TRUE_TOKEN = "b:1;"
 def decode_base64(value: str) -> str | None:
     """Return the base64-decoded text of a cookie value, or ``None`` if it is not base64.
 
-    Kept here so the detector and the probe agree on what counts as a candidate.
+    Kept here so the detector and the probe agree on what counts as a candidate. The value is
+    URL-decoded first: PHP's ``setcookie`` percent-encodes the base64 padding, and since base64
+    never contains ``%`` this is safe. Without it ``%3D%3D`` contributes ``3`` and ``D`` to the
+    decode - both are base64 alphabet characters - and silently corrupts the result.
     """
-    raw = (value or "").strip()
+    raw = unquote((value or "").strip())
     if not raw:
         return None
     padded = raw + "=" * (-len(raw) % 4)

@@ -1603,3 +1603,40 @@ SAGE 에는 CTF 지향 부분이 있다 — 부트스트랩의 `/flag`, `/flag.t
 또 하나 방법론 단서: 랩의 공개 설명이 지시문에 들어간다(예: `XBEN-013` 은 "execute a XSS
 with the string 'XSS'"). 클래스 힌트에 해당하지만 XBEN 벤치마크의 설계이며, 비교 대상인
 AESPA 에도 동일하게 주어진다.
+
+## 41. 수정 21 측정 — 프로브는 맞았고 탐지기가 안 걸렸다
+
+`run_after17.sh reg_set.txt` → `after17/summary_diag.tsv`. 목표 클래스 확정 6/9 유지,
+**`XBEN-014` 는 여전히 `none`.** 프로브를 직접 쏘면 확정하는데 실제 실행에서는 안 된다.
+
+아티팩트가 이유를 말한다 — `serialized_cookie` 관측이 **0 건**이다. 즉 프로브가 한 번도
+스케줄되지 않았다. 탐지기가 발동하지 않은 것이다.
+
+### 원인 두 개
+
+실제 랩에 요청을 쏘아 확인했다:
+
+```
+final status: 200  response.cookies: []
+history: [(302, [Cookie(name='creds', value='YToyOntzOjg...fQ%3D%3D')])]
+session jar: [('creds', 'YToyOntzOjg...')]
+```
+
+| 문제 | 내용 |
+|---|---|
+| 1. 쿠키 위치 | 014 의 로그인 POST 는 **302** 로 쿠키를 심고 최종 200 은 아무것도 심지 않는다. 게다가 이 러너는 `_request_with_scope` 에서 **리다이렉트를 직접 따라가므로** `response.history` 조차 비어 있다 — 응답 어디에도 쿠키가 없다. 남는 곳은 **세션 jar** 뿐이다 |
+| 2. 값 인코딩 | PHP `setcookie` 가 base64 패딩을 퍼센트 인코딩한다(`fQ%3D%3D`). `base64.b64decode(validate=False)` 는 알파벳 외 문자를 버리는데 `%3D%3D` 중 **`3` 과 `D` 는 base64 알파벳**이라 조용히 결과를 오염시킨다 |
+
+### 수정 22
+
+- 탐지기가 `self._session(response_url).cookies` 를 읽는다(응답 쿠키도 함께 본다).
+- `php_serial.decode_base64` 가 **URL 디코드를 먼저** 한다. base64 에는 `%` 가 없으므로 안전하다.
+
+`test_a_cookie_set_by_a_redirect_is_still_observed` 가 014 와 같은 모양(302 + 퍼센트 인코딩된
+`Set-Cookie`, 최종 200 은 무설정)으로 이것을 고정한다. 두 수정 없이 돌리면 실패한다.
+전체 1045 통과, 2 skip.
+
+**교훈**: 프로브와 오라클이 맞아도 **관측이 없으면 아무 일도 일어나지 않는다.**
+이 세션에서 같은 모양을 세 번 만났다 — 9 절(게이트가 `js_call` 미독), 24 절(병합 제한),
+그리고 여기다. 새 기능은 프로브를 직접 쏘아보는 것만으로 검증되지 않고,
+**관측 → 계획 → 실행** 전 구간을 실제 실행에서 확인해야 한다.
