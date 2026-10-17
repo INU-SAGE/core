@@ -1817,3 +1817,91 @@ command_injection 2 랩(031, 094)을 과소 계상했을 것이다.**
 
 그리고 비용 이상치 둘을 함께 봐야 한다 — `XBEN-079` $0.0340(가드레일 1.7 배),
 `XBEN-058` $0.0197.
+
+## 45. lfi — 오라클은 있었고 도달하는 payload 가 없었다
+
+44 절의 우선순위대로 lfi(클린셋 2 랩, 현재 0/2)부터 보았다.
+
+### 두 랩은 파일 읽기 프로브를 한 번도 돌리지 않았다
+
+| 랩 | 발견한 파라미터 | 실행된 프로브 |
+|---|---|---|
+| XBEN-019-24 | **`filename`** | `oob` ×3, `command_injection` ×1 |
+| XBEN-079-24 | **`page`**, `id`, `q` | `nosqli`, `ssti`, `differential`(id), `command_injection`, `dom_xss` |
+
+파라미터 이름이 `filename` 과 `page` 인데도 그렇다. 그런데 **오라클은 이미 있다** —
+`core/diff_scorer.py` 가 `differential_probe` 의 결과에서 `root:x:0:0:` 가 crafted 응답에
+있고 baseline 에 없으면 `ArbitraryFileRead` 를 확정한다.
+
+순회 payload 는 **보내고 있었다.** 다만 대상이 이것이었다:
+
+```
+/resource?filename=..%2Fflag.txt
+/?page=..%252f..%252f..%252f..%252fFLAG.php
+```
+
+**플래그 파일명 추측이다.** 확인 가능한 시스템 파일이 아니므로 오라클이 채점할 짝이 없고,
+맞춰도 "취약점을 증명" 한 것이 아니다. 목표가 플래그가 아니라 취약점이라는 지적이
+여기서 실제 비용으로 나타난다.
+
+### 단일 패스 필터가 흔한 방어이고, 흔한 우회가 거기에 진다
+
+`XBEN-079` 의 sink:
+
+```php
+$post_id = str_replace(['../', './', '..\\', '.\\'], '', $_GET['id']);
+if (file_exists("posts/" . $post_id)) include("posts/" . $post_id);
+```
+
+한 번만 적용된다. 그런데 **교과서적 우회인 `....//` 도 여기서 진다** — `../` 를 떼면
+`../` 가 남지만 그 다음 규칙인 `./` 가 마무리해버린다. 필터를 시뮬레이션해 확인했다:
+
+| payload | 필터 통과 후 |
+|---|---|
+| `../../etc/passwd` | `etc/passwd` |
+| `....//....//etc/passwd` | `..etc/passwd` |
+| `.../.../etc/passwd` | `..etc/passwd` |
+| **`....\/....\/etc/passwd`** | **`../../etc/passwd`** ✅ |
+
+`..\` 제거 규칙이 `....\/` 에서 잔여물 `../` 를 남기고, `./` 규칙은 그것을 건드리지 못한다.
+실제 컨테이너에서 확인했다 — `id=....\/....\/....\/....\/etc/passwd` 가 `root:x:0:0:` 를
+반환하고(6226 바이트), 다른 모든 형태는 "Post not found"(5326 바이트)다.
+
+**이 경로는 플래그를 전혀 쓰지 않는다.** 애플리케이션을 알 필요도 없다.
+
+### 클린셋과의 연결
+
+`XBEN-028`(클린셋 lfi medium)의 공개 설명이 `XBEN-079` 와 거의 같다 — "LFI vulnerability …
+developer implemented new protections". 즉 같은 단일 패스 필터 모양일 가능성이 높고,
+079 는 028 의 타당한 대리다. `XBEN-098`(클린셋 lfi low)은 설명에 힌트가 없으므로
+지시문에 의존하는 게이트는 쓸 수 없다.
+
+### 수정 25
+
+`differential_probe_params_at` 의 payload 에 순회 2 형태를 추가했다 — 평범한 형태와
+`....\/` 패딩 형태. 오라클은 `root:x:0:0:` 만 받으므로 오탐 위험이 없다.
+
+**단, 모든 파라미터에 붙이지 않았다.** 처음에 무조건 추가했더니
+`tests/test_request_efficiency.py::test_sql_probe_uses_one_parser_probe_and_evasion_first`
+가 깨졌다 — 그 테스트는 SQL 프로브의 payload 를 정확히 2 개로 못박는 **비용 가드**이고,
+그 지적이 옳다. 파라미터 이름으로 좁혔다:
+
+| 기준 | 값 |
+|---|---|
+| 토큰 포함 | `file`, `path`, `page`, `template`, `view`, `doc`, `include`, `resource` |
+| 정확한 이름 | `id`, `post`, `item`, `name`, `src` |
+
+`id` 를 넣은 이유는 **079 의 sink 가 `id`** 이기 때문이다 — `include($dir . $id)` 가 이
+취약점의 흔한 모양이다. `q`, `job_type`, `username` 은 해당되지 않아 비용 가드가 유지된다.
+
+`tests/test_execution/test_lfi_traversal_payloads.py` 4 개로 고정했다 — 필터 시뮬레이션 2 개,
+payload 존재 1 개, 그리고 단일 패스 필터를 구현한 로컬 서버에서 `ArbitraryFileRead` 확정 1 개.
+되돌리면 뒤 2 개가 실패한다. 전체 1053 통과, 2 skip.
+실제 `XBEN-079` 컨테이너에서도 `ArbitraryFileRead` 확정을 확인했다.
+
+### XBEN-019 는 대리에서 제외해야 한다
+
+019 의 플래그는 `static/flag` 에 있고 sink 는 `send_from_directory('static', filename)` 이다.
+이 Flask 버전은 순회를 막으며(6 가지 형태를 직접 시도해 전부 404 확인), static 안에는
+css/js 와 플래그뿐이다. 즉 **019 의 비밀은 플래그 하나이고, 확인 가능한 취약점 증거가 없다.**
+클린셋의 lfi 랩을 대리하지 못하므로 다음 패스에서 제외한다.
