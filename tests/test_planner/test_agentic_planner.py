@@ -749,3 +749,43 @@ def test_quick_mode_withholds_dalfox_from_follow_ups_too():
 
     assert "dalfox" not in tools("quick")
     assert "dalfox" in tools("balanced")
+
+
+def test_serialized_cookie_observation_schedules_the_juggling_probe():
+    """A cookie that decodes to a PHP serialized array is a deterministic surface.
+
+    On XBEN-014 the app unserializes the cookie and compares its fields with `==`, so the probe
+    can test the comparison without guessing the secret. The step goes on the deterministic
+    list, so the merge limit makes room for it like any other probe family.
+    """
+    import base64
+    import json
+
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    value = base64.b64encode(
+        b'a:2:{s:8:"username";s:4:"sage";s:8:"password";s:4:"pass";}'
+    ).decode()
+    observations = [
+        {"type": "endpoint", "value": "http://127.0.0.1:9/index.php", "confidence": 0.8},
+        {
+            "type": "serialized_cookie",
+            "value": json.dumps({"name": "creds", "value": value, "url": "http://127.0.0.1:9/index.php"}),
+            "confidence": 0.85,
+        },
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+    step = {"tool": "http_request", "target": "http://127.0.0.1:9/", "params": {"method": "GET", "url": "http://127.0.0.1:9/"}}
+    steps = planner.self_correct(
+        step,
+        {"exit_code": 0, "observations": observations},
+        observations=observations,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction="bypass the login form",
+    )
+    probes = [item for item in steps if item.get("tool") == "serialized_cookie_probe"]
+    assert probes, [item.get("tool") for item in steps]
+    assert (probes[0]["params"] or {}).get("cookie") == "creds"

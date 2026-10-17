@@ -300,6 +300,23 @@ tools:
         field: "value"
         confidence: 0.85
 
+  serialized_cookie_probe:
+    category: agent
+    summary: "Type-juggle a serialized session cookie: confirm a loose-comparison auth bypass without guessing any secret"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "serialized_cookie_probe"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.9
+
   xss_exfil_probe:
     category: agent
     summary: "Weaponize a confirmed XSS: submit a cookie-exfiltration payload to a victim-bot endpoint and capture the beaconed secret/flag via OOB"

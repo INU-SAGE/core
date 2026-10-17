@@ -19,6 +19,7 @@ from sage.core.csp_analyzer import analyze_csp
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded, HTTPRequestLease
 from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
 from sage.core.openapi_ingest import ingest_openapi_text
+from sage.core import php_serial
 from sage.core.graphql_ingest import ingest_graphql_text, operation_from_template
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.access_control import anonymous_access_signal
@@ -1090,6 +1091,23 @@ class HTTPRunner:
                 )
             )
             observations.extend(http_hygiene.cookie_hints(self._cookie_flags(response), is_https=is_https))
+            # A cookie that decodes to a top-level PHP serialized array proves the app
+            # unserializes attacker-controlled bytes and then compares the fields it finds, so
+            # the fields are an attack surface the type-juggling probe can test deterministically.
+            for cookie in getattr(response, "cookies", None) or []:
+                decoded = php_serial.decode_base64(str(getattr(cookie, "value", "") or ""))
+                if decoded is None or php_serial.value_spans(decoded) is None:
+                    continue
+                observations.append(
+                    {
+                        "type": "serialized_cookie",
+                        "value": json.dumps(
+                            {"name": str(cookie.name), "value": str(cookie.value), "url": response_url},
+                            ensure_ascii=True,
+                        ),
+                        "confidence": 0.85,
+                    }
+                )
             observations.extend(http_hygiene.secret_leak_hints(body))
             observations.extend(http_hygiene.exposed_content_hints(response_url, body, content_type))
 

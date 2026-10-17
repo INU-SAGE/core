@@ -17,6 +17,7 @@ from sage.execution.probes import (  # noqa: E402,F401
     misconfig,
     nosqli,
     oob,
+    serialized_cookie,
     ssti,
     xss_exfil,
     xxe,

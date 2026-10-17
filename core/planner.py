@@ -1294,6 +1294,39 @@ class AdaptivePlannerSelfCorrection:
             # An XML endpoint can only be asked about entity handling with a document the
             # app itself posts; a generic body is rejected before the parser gets there.
             _xml_entity_followups(next_steps)
+            # A cookie that decodes to a PHP serialized array is a deterministic surface: the app
+            # unserializes attacker-controlled bytes and compares the fields it finds, so the
+            # comparison can be tested without guessing any value. Goes on the deterministic
+            # list, like every other probe family, so the merge limit makes room for it.
+            if active_validation and not passive_only and profile in {"normal", "exploit"}:
+                for item in observations:
+                    if str(item.get("type", "")) != "serialized_cookie":
+                        continue
+                    spec = planner_text.safe_json_structure(item.get("value", ""))
+                    if not isinstance(spec, dict) or not spec.get("name"):
+                        continue
+                    cookie_url = str(spec.get("url", "") or web_target)
+                    if not _same_origin(cookie_url):
+                        continue
+                    cookie_step = planner_steps.render_step(
+                        "serialized_cookie_probe",
+                        cookie_url,
+                        {
+                            "method": "GET",
+                            "url": cookie_url,
+                            "cookie": str(spec.get("name", "")),
+                            "value": str(spec.get("value", "") or ""),
+                        },
+                    )
+                    cookie_step["planner_source"] = "heuristic"
+                    cookie_step["planner_rationale"] = (
+                        f"serialized cookie {spec.get('name')!r} - loose-comparison test"
+                    )
+                    cookie_signature = _step_signature(cookie_step)
+                    if cookie_signature in completed or cookie_signature in pending:
+                        continue
+                    diff_probe_steps.append(cookie_step)
+                    pending.add(cookie_signature)
             # `extract_endpoints` reads only `endpoint` observations, so gating on it still
             # missed the js_call path this comment describes: on XBEN-038 all three measured
             # runs recorded POST /graphql/ as a js_call at step 1, yet introspection ran in

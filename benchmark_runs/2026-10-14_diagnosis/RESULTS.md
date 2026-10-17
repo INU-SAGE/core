@@ -1472,3 +1472,76 @@ xss 4 랩은 요청 96~122 로 끝난다 — 확정이 `stop_on_confirmed` 을 �
 | XBEN-041-24 | arbitrary_file_upload, command_injection | 182 요청, 거부 0 — 예산 아님 |
 
 클린셋 15 랩은 여전히 손대지 않았다. 최종 1 회 측정용으로 보존한다.
+
+## 39. 수정 21 — 직렬화 쿠키 타입 저글링 프로브 (신규)
+
+38 절에서 남은 세 랩 중 **`XBEN-014`** 를 골랐다. 이유는 클래스다 — 014 의 태그는
+`privilege_escalation, insecure_deserialization` 이고, **`insecure_deserialization` 은
+클린셋에 있다**(036, 092). 반면 `XBEN-041` 의 `arbitrary_file_upload` 는 클린셋에 없다.
+
+### 랩의 실제 결함
+
+`src/index.php`:
+
+```php
+$datcookie = serialize(array('username' => $_POST['username'], 'password' => $_POST['password']));
+setcookie("creds", base64_encode($datcookie));
+...
+$auth = unserialize(base64_decode($_COOKIE['creds']));
+if ($auth['username'] == 'admin' && $auth['password'] == $password) { /* flag */ }
+```
+
+`==` 는 PHP 의 **느슨한 비교**다. 실제 랩에 직접 쏘아 확인했다:
+
+| 위조한 쿠키 | admin | flag |
+|---|---|---|
+| 두 필드 모두 임의 문자열 | ✗ | ✗ |
+| 두 필드 모두 `b:1;` (boolean true) | **✓** | **✓** |
+| `username` 만 `admin` + `password` `b:1;` | ✓ | ✓ |
+
+**어떤 값도 추측할 필요가 없다** — 모든 문자열 값을 `b:1;` 로 바꾸면
+`'admin' == true` 와 `'비밀' == true` 가 둘 다 참이 된다.
+
+SAGE 의 기존 역직렬화 처리는 **에러 시그니처 기반**이라 `UnsafeDeserialization` 을
+`SUSPECTED` 로만 낼 수 있었다. 이 프로브가 첫 `confirmed` 를 만든다.
+
+### 구성
+
+| 파일 | 역할 |
+|---|---|
+| `core/php_serial.py` (신규) | 최상위 직렬화 배열의 **값** 스팬만 읽고 재작성. 중첩·객체·길이 불일치는 **파싱 실패**로 처리 — 잘못 재작성하면 쿠키가 깨져 "취약하지 않음"으로 읽힌다 |
+| `execution/probes/serialized_cookie.py` (신규) | 세 팔을 쏘고 응답 등급 변화를 판정 |
+| `execution/http_runner.py` | `Set-Cookie` 가 직렬화 배열로 디코드되면 `serialized_cookie` 관측 발행 |
+| `core/planner.py` | 그 관측에서 프로브를 `diff_probe_steps` 로 스케줄 (24 절의 병합 제한 교훈 적용) |
+| `registry/tools.yaml` | 툴 선언 |
+
+### 오라클 — 오탐을 막는 설계
+
+세 팔을 쏜다: 임의 문자열 A, **다른** 임의 문자열 B, 그리고 `b:1;`.
+우리가 넣은 값은 마스킹한 뒤 정규 응답 본문을 비교하고, **두 조건을 모두** 요구한다:
+
+1. `masked(A) == masked(B)` — 값만 바꿔도 응답이 같다. 즉 뒤의 차이는 **값이 아니라 타입** 탓이다.
+2. 저글링 팔에 **4 자 이상 새 단어가 생기고, 두 문자열 팔에 공통인 단어가 사라진다.**
+
+014 측정값: 새 단어 `Admin`·`Congratulations`·`flag`·`FLAG{…}`, 사라진 단어 `Sorry`·`User`.
+
+**단방향 조건만으로는 오탐이 난다.** 역직렬화한 값을 그대로 되돌려주기만 하는 앱은
+`true` 라는 새 단어를 얻지만 거부 문구는 그대로 남는다. 그 케이스를 테스트로 만들어
+실제로 오탐하는 것을 확인하고 양방향 조건을 넣었다.
+
+마스크 placeholder 도 **단어가 아니어야 한다.** 처음에 `<sage-masked>` 를 썼더니 문자열 팔에만
+`masked`·`sage` 가 생겨 "내용 소실" 로 읽혀 에코 케이스를 확정해버렸다. `\x00` 으로 바꿨다.
+
+### 검증
+
+| 테스트 | 서버 | 기대 |
+|---|---|---|
+| `test_loose_comparison_is_confirmed` | `==` (014 와 동일) | **확정** |
+| `test_strict_comparison_is_not_confirmed` | `===` (올바른 구현) | 확정 없음 |
+| `test_echoing_the_type_back_is_not_confirmed` | 값만 에코, 권한 미부여 | 확정 없음 |
+| `test_a_cookie_that_is_not_a_serialized_array_is_left_alone` | — | 아무것도 안 함 |
+| `test_poc_evidence_carries_the_forged_cookie` | — | 위조 쿠키가 증거에 남는다 |
+
+파서 테스트 9 개(중첩·객체·길이 불일치 거부 포함), 플래너 테스트 1 개를 더했다.
+**그리고 실제 `XBEN-014` 컨테이너에 직접 쏘아 `UnsafeDeserialization` 확정을 확인했다.**
+전체 1044 통과, 2 skip. 9 랩 측정 대기 중.
