@@ -82,6 +82,21 @@ def test_axios_verb_supplies_the_method():
     assert spec["url"] == "http://x/api/login"
 
 
+def test_jquery_ajax_preserves_urlencoded_post_shape():
+    body = """<form id='registerForm'><input name='username'><input name='password'></form>
+    <script>$('#registerForm').on('submit', function(event) {
+      event.preventDefault();
+      $.ajax({url:'/register', type:'POST', dataType:'json',
+              data:{username: username, password: password}});
+    });</script>"""
+    spec = extract_js_call_specs(body, "http://x/register")[0]
+    assert spec["url"] == "http://x/register"
+    assert spec["method"] == "POST"
+    assert spec["content_type"] == "application/x-www-form-urlencoded"
+    assert spec["body_fields"] == ["username", "password"]
+    assert spec["body_source"] == "form_fields"
+
+
 def test_duplicate_call_sites_collapse():
     page = _JSON_PAGE + _JSON_PAGE
     assert len(extract_js_call_specs(page, "http://x/dash")) == 1

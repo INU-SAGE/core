@@ -1033,14 +1033,15 @@ class HTTPRunner:
                 fields = [str(field) for field in mapping if str(field).strip()]
                 if not fields:
                     continue
+                request_url = self._build_url(target, request_cfg)
                 replayed_form = {
-                    "action": response_url,
+                    "action": request_url,
                     "method": request_method,
                     "enctype": enctype,
                     "fields": fields,
-                    "source_url": response_url,
+                    "source_url": request_url,
                 }
-                known = self.known_forms.setdefault(response_url, [])
+                known = self.known_forms.setdefault(request_url, [])
                 if replayed_form not in known:
                     known.append(replayed_form)
                 observations.append(
@@ -1480,6 +1481,15 @@ class HTTPRunner:
             }
         action = str(form.get("action", "") or target)
         method = str(request_cfg.get("method") or form.get("method", "GET")).upper()
+        if method == "GET" and any(
+            token in str(name).lower()
+            for name in fields
+            for token in ("password", "passwd", "pwd", "secret", "token", "api_key", "apikey")
+        ):
+            return {
+                "observations": [], "stdout": "", "stderr": "sensitive form field in GET blocked",
+                "exit_code": 403, "runner": "builtin",
+            }
         if method == "GET" and fields:
             # HTML form actions can inherit the current page's query string. Replace fields
             # being submitted instead of appending duplicate keys on every adaptive pass,

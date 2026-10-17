@@ -121,6 +121,20 @@ def test_browser_form_observation_does_not_invent_q_submission(monkeypatch):
     assert any(s.get("tool") == "form_submit" and set(s.get("params", {}).get("fields", {})) == {"username", "password"} for s in steps)
 
 
+def test_auth_form_does_not_schedule_single_field_xxe_probe(monkeypatch):
+    monkeypatch.delenv("SAGE_PASSIVE_ONLY", raising=False)
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "form_submit", "target": "http://example.com/register", "params": {"method": "POST"}}
+    observations = [{"type": "form", "value": '{"action":"http://example.com/register","method":"POST","fields":["username","password"]}'}]
+    steps = planner.self_correct(
+        step=step, result={"exit_code": 0}, observations=observations, profile="exploit",
+        completed_tools=set(), pending_tools=set(), scan_mode="balanced",
+        instruction="find issues", force=True,
+    )
+    assert not any(s.get("tool") == "xxe_probe" and s.get("params", {}).get("field") == "username" for s in steps)
+
+
 def test_passive_only_skips_llm_free_form_suggestion_call_entirely(monkeypatch):
     # Real bug found live: the LLM planner can invent a payload-shaped marker inside an
     # otherwise-ordinary http_request suggestion (not just a recognizable active-probe tool

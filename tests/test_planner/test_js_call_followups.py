@@ -64,6 +64,19 @@ def test_json_api_is_entered_with_post_and_its_key_names(monkeypatch):
     assert call["observed_call_shape"] == "static_json"  # provenance kept on the step
 
 
+def test_jquery_form_call_replays_observed_post_fields(monkeypatch):
+    steps = _run(monkeypatch, [_js_call(
+        url="http://example.com/register",
+        content_type="application/x-www-form-urlencoded",
+        body_fields=["username", "password"],
+        body_source="form_fields",
+    )])
+    posted = [call for call in _http_steps(steps, "http://example.com/register") if call.get("method") == "POST"]
+    assert posted
+    assert set(posted[0]["data"]) == {"username", "password"}
+    assert "json" not in posted[0]
+
+
 def test_xml_body_is_replayed_verbatim(monkeypatch):
     xml = '<?xml version="1.0"?><soap:Envelope><getAccount><id>1</id></getAccount></soap:Envelope>'
     steps = _run(monkeypatch, [_js_call(

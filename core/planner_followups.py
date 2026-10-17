@@ -134,6 +134,10 @@ class WebFollowupBuilder:
                 request_payload["json"] = {
                     field: planner_payloads.baseline_value_for_field(field) for field in fields
                 }
+            elif body_source == "form_fields" and fields:
+                request_payload["data"] = {
+                    field: planner_payloads.baseline_value_for_field(field) for field in fields
+                }
             elif body_source == "static_literal" and str(spec.get("body_template", "")):
                 request_payload["data"] = str(spec.get("body_template", ""))
             elif method == "GET":
@@ -201,11 +205,13 @@ class WebFollowupBuilder:
             action = str(form.get("action", "") or "")
             if not action or not self.quick_focus(action):
                 continue
+            fields = [str(name) for name in (form.get("fields") or []) if str(name).strip()]
+            if any("password" in name.lower() for name in fields):
+                continue
             uploads = [str(name) for name in (form.get("file_fields") or []) if str(name).strip()]
             if uploads:
                 push_probe(action, {"method": "POST", "upload_field": uploads[0]})
                 continue
-            fields = [str(name) for name in (form.get("fields") or []) if str(name).strip()]
             if fields:
                 push_probe(action, {"method": "POST", "field": fields[0]})
 

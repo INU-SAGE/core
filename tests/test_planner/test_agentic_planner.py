@@ -82,6 +82,41 @@ def test_quick_does_not_replan_for_oob_request_shape_failure():
     assert llm.calls == []
 
 
+def test_quick_reserves_one_replan_for_successful_json_write():
+    llm = _SequenceLLM([{"rationale": "follow the created object", "next_steps": []}])
+    planner = AdaptivePlannerSelfCorrection(llm=llm)
+    planner._agent_replans = 2
+    kwargs = dict(
+        target="http://example.com/register",
+        step={"tool": "http_request", "params": {"method": "POST", "url": "http://example.com/register"}},
+        result={"exit_code": 0, "stdout": 'Body:\n{"userId":"abc123"}'},
+        observations=[{"type": "http_status", "value": "200"}, {"type": "api_finding", "value": "json_response"}],
+        completed_tools=set(), pending_tools=set(), profile="exploit", scan_mode="quick",
+        instruction="", force=False,
+    )
+    planner._llm_agent_next_steps(**kwargs)
+    planner._llm_agent_next_steps(**kwargs)
+    assert len(llm.calls) == 1
+    assert "abc123" in llm.calls[0][1]
+
+
+def test_quick_replans_once_after_authenticated_redirect():
+    llm = _SequenceLLM([{"rationale": "inspect the authenticated object", "next_steps": []}])
+    planner = AdaptivePlannerSelfCorrection(llm=llm)
+    planner._agent_replans = 3
+    kwargs = dict(
+        target="http://example.com/login",
+        step={"tool": "form_submit", "params": {"action": "http://example.com/login"}},
+        result={"exit_code": 0, "poc_evidence": {"request_url": "http://example.com/profile/abc123"}},
+        observations=[{"type": "http_status", "value": "200"}],
+        completed_tools=set(), pending_tools=set(), profile="exploit", scan_mode="quick",
+        instruction="", force=False,
+    )
+    planner._llm_agent_next_steps(**kwargs)
+    planner._llm_agent_next_steps(**kwargs)
+    assert len(llm.calls) == 1
+
+
 def test_agentic_self_correct_prefers_llm_suggestions():
     planner = AdaptivePlannerSelfCorrection(
         llm=_StubLLM(

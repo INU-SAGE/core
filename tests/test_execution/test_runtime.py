@@ -97,6 +97,20 @@ def test_file_form_rejects_llm_supplied_pickle_payload():
     assert result["exit_code"] == 403
 
 
+def test_get_form_does_not_put_password_in_query(monkeypatch):
+    runner = HTTPRunner()
+    runner.known_forms["http://example.com/register"] = [{
+        "action": "http://example.com/register", "method": "GET", "fields": ["username", "password"],
+    }]
+    monkeypatch.setattr(runner, "run", lambda *_: (_ for _ in ()).throw(AssertionError("network request sent")))
+    result = runner._run_form_submit(
+        {"tool": "form_submit", "target": "http://example.com/register"},
+        {"source_url": "http://example.com/register", "fields": {"username": "test", "password": "not-a-real-secret"}},
+    )
+    assert result["exit_code"] == 403
+    assert "not-a-real-secret" not in str(result)
+
+
 def test_runtime_fallbacks_to_container_after_local_not_found():
     runtime = ExecutionRuntime(local=_StubLocal(), container=_StubContainer(), remote=_StubRemote())
     manifest = {

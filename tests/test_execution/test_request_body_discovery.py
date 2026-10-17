@@ -78,3 +78,17 @@ def test_bad_request_can_still_reveal_accepted_json_field():
     )
     assert any(item["type"] == "form" and item.get("source") == "executed_request"
                for item in observations)
+
+
+def test_redirected_post_keeps_original_action_for_replay():
+    class RedirectedResponse(_Response):
+        url = "http://example.com/profile/abc123"
+
+    observations = HTTPRunner()._extract_observations(
+        "http://example.com/login",
+        {"method": "POST", "url": "http://example.com/login", "data": {"username": "user", "password": "secret"}},
+        RedirectedResponse(),
+    )
+    forms = [json.loads(item["value"]) for item in observations
+             if item["type"] == "form" and item.get("source") == "executed_request"]
+    assert forms[0]["action"] == "http://example.com/login"

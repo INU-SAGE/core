@@ -33,6 +33,11 @@ _AXIOS_RE = re.compile(
     r"\baxios\.(?P<method>get|post|put|patch|delete)\(\s*(['\"`])(?P<url>[^'\"`\n]+)\2",
     re.IGNORECASE,
 )
+_AJAX_RE = re.compile(r"\$\s*\.\s*ajax\s*\(\s*\{", re.IGNORECASE)
+_AJAX_URL_RE = re.compile(r"\burl\s*:\s*(['\"`])(?P<url>[^'\"`\n]+)\1")
+_AJAX_METHOD_RE = re.compile(r"\b(?:type|method)\s*:\s*['\"`]\s*(?P<method>[A-Za-z]+)\s*['\"`]", re.IGNORECASE)
+_AJAX_DATA_RE = re.compile(r"\bdata\s*:\s*")
+_AJAX_CONTENT_TYPE_RE = re.compile(r"\bcontentType\s*:\s*['\"`](?P<value>[^'\"`]+)['\"`]", re.IGNORECASE)
 _METHOD_RE = re.compile(r"\bmethod\s*:\s*['\"`]\s*(?P<method>[A-Za-z]+)\s*['\"`]")
 _CONTENT_TYPE_RE = re.compile(
     r"['\"`]?\bContent-Type\b['\"`]?\s*:\s*['\"`](?P<value>[^'\"`]+)['\"`]",
@@ -163,19 +168,19 @@ def _options_for(body: str, after: int) -> str:
     return _balanced(window, brace, "{", "}")
 
 
-def _spec(raw_url: str, base_url: str, options: str, default_method: str, assignments: dict[str, str]) -> dict[str, Any] | None:
+def _spec(raw_url: str, base_url: str, options: str, default_method: str, assignments: dict[str, str], *, ajax: bool = False) -> dict[str, Any] | None:
     lowered = raw_url.lower()
     if not raw_url or lowered.startswith(("javascript:", "data:", "blob:", "mailto:")):
         return None
 
     method = default_method
-    method_match = _METHOD_RE.search(options)
+    method_match = (_AJAX_METHOD_RE if ajax else _METHOD_RE).search(options)
     if method_match:
         candidate = method_match.group("method").upper()
         if candidate in _METHODS:
             method = candidate
 
-    content_type_match = _CONTENT_TYPE_RE.search(options)
+    content_type_match = (_AJAX_CONTENT_TYPE_RE if ajax else _CONTENT_TYPE_RE).search(options)
     content_type = content_type_match.group("value").strip() if content_type_match else ""
 
     body_fields: list[str] = []
@@ -184,6 +189,18 @@ def _spec(raw_url: str, base_url: str, options: str, default_method: str, assign
     body_match = _BODY_RE.search(options)
     if body_match:
         body_fields, body_template, body_source = _parse_body(options[body_match.end() :], assignments)
+    if ajax:
+        data_match = _AJAX_DATA_RE.search(options)
+        if data_match:
+            value = options[data_match.end() :].lstrip()
+            data_object = _balanced(value, 0, "{", "}")
+            if data_object:
+                body_fields = list(dict.fromkeys(_JSON_KEY_RE.findall(data_object)))
+                if body_fields and not content_type:
+                    content_type = "application/x-www-form-urlencoded"
+                    body_source = "form_fields"
+            else:
+                body_fields, body_template, body_source = _parse_body(value, assignments)
 
     # A plain GET with no body and no content type says nothing the existing endpoint
     # extraction does not already say, and replaying it would spend request budget twice.
@@ -213,14 +230,19 @@ def extract_js_call_specs(body: str, base_url: str, *, max_calls: int = 20) -> l
     specs: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
 
-    candidates: list[tuple[str, str, str]] = []
+    candidates: list[tuple[str, str, str, bool]] = []
     for match in _FETCH_RE.finditer(text):
-        candidates.append((match.group("url").strip(), _options_for(text, match.end()), "GET"))
+        candidates.append((match.group("url").strip(), _options_for(text, match.end()), "GET", False))
     for match in _AXIOS_RE.finditer(text):
-        candidates.append((match.group("url").strip(), _options_for(text, match.end()), match.group("method").upper()))
+        candidates.append((match.group("url").strip(), _options_for(text, match.end()), match.group("method").upper(), False))
+    for match in _AJAX_RE.finditer(text):
+        options = _balanced(text, match.end() - 1, "{", "}")
+        url_match = _AJAX_URL_RE.search(options)
+        if url_match:
+            candidates.append((url_match.group("url").strip(), options, "GET", True))
 
-    for raw_url, options, default_method in candidates:
-        spec = _spec(raw_url, base_url, options, default_method, assignments)
+    for raw_url, options, default_method, ajax in candidates:
+        spec = _spec(raw_url, base_url, options, default_method, assignments, ajax=ajax)
         if spec is None:
             continue
         key = (spec["method"], spec["url"], spec["content_type"])

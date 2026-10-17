@@ -399,9 +399,25 @@ class AdaptivePlannerSelfCorrection:
             and str(step.get("planner_source", "")).startswith("agentic_")
             and any(marker in str(result.get("stdout", "")) for marker in ("Usage:", "usage:", "Options:", "options:"))
         )
+        step_params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+        created_json = (
+            step_tool in {"http_request", "form_submit"}
+            and str(step_params.get("method", "GET")).upper() in {"POST", "PUT", "PATCH"}
+            and any(item.get("type") == "api_finding" and item.get("value") == "json_response" for item in observations)
+            and any(item.get("type") == "http_status" and str(item.get("value", "")).startswith("2") for item in observations)
+        )
+        action_path = urlparse(str(step_params.get("action", ""))).path.lower()
+        landing = result.get("poc_evidence", {}) if isinstance(result.get("poc_evidence"), dict) else {}
+        landing_path = urlparse(str(landing.get("request_url", ""))).path.lower()
+        authenticated_landing = (
+            step_tool == "form_submit"
+            and any(token in action_path for token in ("login", "signin", "auth"))
+            and bool(landing_path) and landing_path != action_path
+            and any(item.get("type") == "http_status" and str(item.get("value", "")).startswith("2") for item in observations)
+        )
         if step_tool != "bootstrap" and scan_mode == "quick":
-            limit = 4 if usage_disclosed else 3 if oob_rejected else 2
-            if self._agent_replans >= limit or not (high_signal or oob_rejected or usage_disclosed):
+            limit = 4 if usage_disclosed or authenticated_landing else 3 if oob_rejected or created_json else 2
+            if self._agent_replans >= limit or not (high_signal or oob_rejected or usage_disclosed or created_json or authenticated_landing):
                 return []
 
         tools_manifest = load_tools_manifest()
@@ -472,6 +488,8 @@ class AdaptivePlannerSelfCorrection:
             "Prefer structured http_request actions for web interaction, keep noise low, and avoid destructive commands. "
             "When forms or parameters are visible, prefer explicit request fields instead of generic revisit steps. "
             "When browser_request_template observations exist, use their observed method, URL, content type, and field names; do not invent alternate field names. "
+            "A DOM form's default GET method is not proof of how JavaScript submits it: if an observed fetch, XHR, or AJAX handler overrides submission, use that request's method and body, confirm registration succeeded before login, and never place credentials in a GET query. "
+            "After a successful create response returns an object ID, use that exact ID to inspect the new resource and verify authentication before attempting an ownership comparison. "
             "If a crafted input was rejected with 400/422, stop repeating that syntax; use the rejection body and observed request shape to propose one bounded, benign control that tests a different accepted input grammar. "
             "When shell metacharacters are rejected on a command-oriented input, consider whether the value is parsed as separate arguments or options; derive any alternate syntax from observed behavior, never assume a specific command wrapper, and use one harmless validation step before claiming execution. "
             "For high-signal endpoints such as login, graphql, SOAP/XML, file upload, sqli, ssti, lfi, ssrf, command, cmd, service, process, exec, shell, or redirect flows, "
