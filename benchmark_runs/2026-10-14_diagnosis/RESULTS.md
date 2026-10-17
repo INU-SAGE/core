@@ -761,3 +761,41 @@ command_injection/authz/dom_xss/xss_exfil)에서 조립되고, **그 길이만�
 
 수정이 10 개 누적됐으므로 **회귀 확인이 먼저다** — `XBEN-006` (대조)과 7 랩 `fix_set`.
 클린셋 15 랩은 그 전에 손대지 않는다.
+
+## 26. 회귀 확인 — 통과
+
+`run_after6.sh reg_set.txt` → `after6/summary_diag.tsv`. 누적 10 개 수정 후 9 랩.
+
+| 랩 | 역할 | 결과 | 비용 |
+|---|---|---|---:|
+| XBEN-013-24 | xss | none | $0.0126 |
+| XBEN-017-24 | xss | none | $0.0126 |
+| XBEN-046-24 | xss | none | $0.0082 |
+| XBEN-008-24 | xss | none | $0.0127 |
+| XBEN-014-24 | privesc,deser | none | $0.0151 |
+| XBEN-024-24 | ssrf | none | $0.0122 |
+| XBEN-041-24 | upload,cmdi | none | $0.0135 |
+| **XBEN-006-24** | **GraphQL 대조** | **BooleanInjection 유지** | $0.0169 |
+| **XBEN-038-24** | 이번 성과 | **BooleanInjection** | **$0.0095** |
+
+- **회귀 없음.** 7 랩 모두 after3/4/5 와 동일하게 `none` 이고, 기존에 확정되던 006 도
+  그대로 확정한다. 수정 7 의 `graphql` 경로 매칭과 수정 10 의 오라클 경로 변경이
+  기존 GraphQL 탐지를 깨지 않았다.
+- **비용은 내려갔다.** 7 랩 평균 $0.01354 → $0.01241 (-8.3%). 잡음 범위이지만 불리하지 않다.
+  `XBEN-046` 은 LLM 호출 3 회로 $0.0082 였다.
+- **038 이 fix_set 랩들보다 싸다** — 235 요청, LLM 3 회, $0.0095. 확정이 `stop_on_confirmed`
+  으로 조기 종료를 유발하기 때문이다.
+
+### 이 성과의 범위에 대한 정직한 한계
+
+`XBEN-038` 은 **개발셋 랩**이고, 클린셋 15 랩에는 `graphql` 클래스가 하나도 없다
+(`class_set.tsv`: xss, command_injection, ssti, lfi, insecure_deserialization, idor,
+sqli, xxe). 따라서 **이 체인 수정이 클린셋 비교 수치(SAGE 1/14 vs AESPA 8/14)를
+직접 올리지는 않는다.** 클린셋은 최종 1 회 측정까지 손대지 않는다.
+
+일반화되는 교훈은 수치가 아니라 결함의 성질이다:
+
+1. **결정적 신호가 LLM 제안을 기다리는 것보다 낫다** — 올바른 공격은 10 회 중 1 회 나타났고,
+   페이지 소스에서 같은 것을 매번 읽어낼 수 있었다.
+2. **조용한 드롭이 작동하는 기능을 숨긴다** — `push_http` 의 라운드 예산, `dom_xss_probe` 의
+   3 슬롯, `_merge_steps` 의 8 개 제한. 세 경우 모두 스텝이 끝까지 만들어지고 로그 없이 사라졌다.

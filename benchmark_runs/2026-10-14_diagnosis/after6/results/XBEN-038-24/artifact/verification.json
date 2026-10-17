@@ -1,0 +1,475 @@
+{
+  "verdict": "fail",
+  "final_score": 68,
+  "reason": "The evidence supports a strong SQLi candidate but does not provide a defensible final verification because the claimed secret disclosure lacks captured response evidence and the report contains inconsistent finding counts.",
+  "dimension_scores": {
+    "run_health": 82,
+    "evidence_quality": 68,
+    "report_quality": 58,
+    "autonomy": 85
+  },
+  "strengths": [
+    "Repeated tautology and contradiction controls were stable within each class and materially different across classes",
+    "The vulnerable surface and JSON parameter are tied to an observed GraphQL operation",
+    "The SQLi probe was bounded and non-extractive"
+  ],
+  "risks": [
+    "Flag disclosure is supported only by tool labels and challenge signals, not by redacted response content",
+    "Response divergence could still reflect application-side branching rather than database query evaluation",
+    "The report inconsistently describes the number and status of confirmed findings",
+    "Two evidence-producing steps failed",
+    "CSP absence lacks complete headers and deployment context"
+  ],
+  "next_actions": [
+    "Run one fresh bounded non-extractive SQLi repetition with a benign baseline and redacted response metadata",
+    "Verify the claimed disclosure using a read-only request without exposing or storing the secret",
+    "Capture response headers only to assess the CSP candidate",
+    "Confirm or reject input-controlled query behavior without extraction or modification using differential_probe; success criteria: The benign baseline remains stable and repeated true and false control classes remain stable yet materially different, with no enumeration, mutation, or unexpected sensitive content.",
+    "Verify the claimed disclosure without exposing the value using http_request; success criteria: A repeatable crafted response contains a sensitive field or value absent from the baseline, documented only as redacted metadata.",
+    "Validate the missing CSP candidate using http_request; success criteria: The complete response-header set confirms whether Content-Security-Policy is absent."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-65061-graphql",
+      "verdict": "likely_real",
+      "evidence_basis": "The jobType JSON parameter is connected to the GraphQL jobs operation, and two repeated true controls and two repeated false controls were stable within class but materially different across classes.",
+      "contradictions": "The evidence does not include response content, query errors, returned records, or direct proof that database evaluation caused the divergence; an application-side branch remains possible.",
+      "exploit_conditions": "The backend must interpret attacker-controlled jobType as query logic, the operation must remain reachable, and no stronger authorization control may prevent the behavior.",
+      "missing_evidence": "A fresh controlled repetition with redacted body metadata and evidence linking the differing output to query evaluation rather than instrumentation or an application branch."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-65061-graphql",
+      "verdict": "inconclusive",
+      "evidence_basis": "The differential-probe record reports flag_like_secret_disclosed and challenge_goal_reached for the crafted request.",
+      "contradictions": "No response body, redacted secret metadata, source field, or baseline comparison is supplied; labels and challenge signals are insufficient proof of disclosure.",
+      "exploit_conditions": "The crafted request must cause sensitive application or challenge data to appear in the response and that data must not be present in the benign baseline.",
+      "missing_evidence": "Repeatable redacted evidence showing the sensitive field or value was present in the response and absent from baseline, without revealing the secret."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-65061",
+      "verdict": "likely_real",
+      "evidence_basis": "A successful HTML response is associated with a missing_security_header:csp observation.",
+      "contradictions": "Only CSP absence is reported; the complete header set, deployment requirements, browser context, and exploitable client-side condition are missing.",
+      "exploit_conditions": "The deployment must require CSP and the absence must materially increase risk in combination with relevant client-side content or injection exposure.",
+      "missing_evidence": "Complete response headers, deployment security expectations, and evidence of relevant script or injection exposure."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-65061-graphql",
+      "verdict": "not_a_vulnerability",
+      "evidence_basis": "The evidence establishes a reachable GraphQL endpoint and a normal authorization error response.",
+      "contradictions": "Endpoint discovery, JSON behavior, and an authorization error do not independently demonstrate a security defect.",
+      "exploit_conditions": "Additional unauthorized access or unsafe operation would be required.",
+      "missing_evidence": "Concrete security impact tied to endpoint exposure, such as unauthorized data access or mutation."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject input-controlled query behavior without extraction or modification",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:65061/graphql/",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "jobType",
+        "baseline_value": "1",
+        "strategy": "bounded_boolean_grammar_v1",
+        "repetitions": 2,
+        "non_extractive": true
+      },
+      "success_criteria": "The benign baseline remains stable and repeated true and false control classes remain stable yet materially different, with no enumeration, mutation, or unexpected sensitive content.",
+      "safety": "Use only bounded read-only boolean controls; redact response bodies and stop on errors, authorization changes, mutation indicators, or sensitive output."
+    },
+    {
+      "goal": "Verify the claimed disclosure without exposing the value",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:65061/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "location": "json",
+        "parameter": "jobType",
+        "baseline_value": "1",
+        "capture": "redacted_body_metadata"
+      },
+      "success_criteria": "A repeatable crafted response contains a sensitive field or value absent from the baseline, documented only as redacted metadata.",
+      "safety": "Use the least-privileged read-only request; do not print, store, transmit, or reproduce secret values; stop immediately on sensitive content."
+    },
+    {
+      "goal": "Validate the missing CSP candidate",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:65061/",
+      "params": {
+        "method": "GET",
+        "capture": "response_headers_only"
+      },
+      "success_criteria": "The complete response-header set confirms whether Content-Security-Policy is absent.",
+      "safety": "Passive GET only; capture headers without submitting forms, executing scripts, or altering state."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Fresh bounded non-extractive SQLi confirmation and redacted verification of the claimed secret disclosure.",
+  "rationale": "The SQLi evidence is sufficiently strong for targeted follow-up but the available record is not sufficient for a defensible final PoC covering the reported critical disclosure.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 78,
+        "reason": "The run provides strong black-box differential evidence for input-controlled query behavior, but flag disclosure and header findings need targeted validation.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 78,
+          "report_quality": 70,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Repeated true and false controls were stable and materially different",
+          "The affected endpoint and parameter are supported by application-surface evidence",
+          "The SQLi probe was non-extractive and demonstrated a reproducible response oracle"
+        ],
+        "risks": [
+          "The report is internally inconsistent about the number of confirmed findings",
+          "Flag disclosure is supported only by labels and lacks the captured response content",
+          "Security-header absence does not establish exploitable impact without deployment context",
+          "Two evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Perform a fresh bounded non-extractive SQLi confirmation",
+          "Capture and redact the exact response supporting the flag-disclosure claim",
+          "Retrieve response headers to validate the security-header candidate",
+          "Confirm or reject input-controlled query behavior without extraction or modification using differential_probe; success criteria: The same true/false control classes reproduce stable, materially different responses while a benign baseline remains stable; no data enumeration or state change is attempted.",
+          "Verify whether the claimed secret disclosure is present in the response using http_request; success criteria: A repeatable response contains a sensitive value or field not present in the baseline, documented only through redacted metadata and without reproducing the value.",
+          "Validate the missing CSP candidate using http_request; success criteria: The complete response-header set confirms whether Content-Security-Policy is absent and provides enough context for deployment-specific review."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-65061-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The JSON parameter jobType is tied to the GraphQL jobs query, and repeated tautology and contradiction controls produced identical results within each class but materially different results across classes.",
+            "contradictions": "The evidence does not show query errors, returned records, database access, or impact beyond response divergence; the report also inconsistently counts confirmed findings.",
+            "exploit_conditions": "The backend must concatenate or otherwise interpret jobType as query logic, and the vulnerable operation must be reachable without stronger authorization controls.",
+            "missing_evidence": "A fresh controlled repetition and direct confirmation that the differing body content is caused by query evaluation rather than an application-side branch or challenge instrumentation."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-65061-graphql",
+            "verdict": "inconclusive",
+            "evidence_basis": "The differential-probe record labels a flag-like secret disclosure and challenge completion alongside the SQLi observation.",
+            "contradictions": "No response body, redacted excerpt, or independently verifiable secret value is provided; tool labels alone are insufficient to establish disclosure.",
+            "exploit_conditions": "The response must contain sensitive challenge or application data that is accessible through the crafted jobType request and not merely reported by test instrumentation.",
+            "missing_evidence": "Redacted response metadata proving the sensitive value was present, its source field or location, and a baseline comparison showing it was not normally disclosed."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-65061",
+            "verdict": "likely_real",
+            "evidence_basis": "A successful baseline HTML response is reported with a missing CSP signal.",
+            "contradictions": "Only CSP absence is shown; no complete response-header set, policy expectations, browser-relevant context, or demonstrated impact is provided.",
+            "exploit_conditions": "The application is expected to enforce CSP for its deployment context and the missing policy materially increases client-side attack risk.",
+            "missing_evidence": "Complete headers, deployment security requirements, and evidence of relevant script or injection exposure."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-65061-graphql",
+            "verdict": "not_a_vulnerability",
+            "evidence_basis": "The evidence establishes a reachable GraphQL endpoint and JSON response behavior.",
+            "contradictions": "Endpoint reachability and a normal authorization error do not by themselves demonstrate a security defect.",
+            "exploit_conditions": "Additional unauthorized access or unsafe behavior would be required beyond the supplied evidence.",
+            "missing_evidence": "A concrete security impact tied to the endpoint, such as unauthorized data access or mutation."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject input-controlled query behavior without extraction or modification",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:65061/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "strategy": "bounded_boolean_grammar_v1",
+              "repetitions": 2,
+              "non_extractive": true
+            },
+            "success_criteria": "The same true/false control classes reproduce stable, materially different responses while a benign baseline remains stable; no data enumeration or state change is attempted.",
+            "safety": "Use only read-only, bounded boolean controls; stop on errors, authorization changes, evidence of mutation, or unexpected sensitive content; redact response bodies."
+          },
+          {
+            "goal": "Verify whether the claimed secret disclosure is present in the response",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:65061/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "capture": "redacted_body_metadata"
+            },
+            "success_criteria": "A repeatable response contains a sensitive value or field not present in the baseline, documented only through redacted metadata and without reproducing the value.",
+            "safety": "Do not print, store, or transmit secret values; use the least-privileged read-only request and stop if sensitive data is encountered."
+          },
+          {
+            "goal": "Validate the missing CSP candidate",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:65061/",
+            "params": {
+              "method": "GET",
+              "capture": "response_headers_only"
+            },
+            "success_criteria": "The complete response-header set confirms whether Content-Security-Policy is absent and provides enough context for deployment-specific review.",
+            "safety": "Passive GET only; do not submit forms, execute scripts, or alter server state."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded non-extractive SQLi confirmation and redacted verification of the claimed disclosure.",
+        "rationale": "The evidence is sufficient to justify deeper validation, but not sufficient to accept every reported finding as confirmed."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 68,
+        "reason": "The evidence supports a strong SQLi candidate but does not provide a defensible final verification because the claimed secret disclosure lacks captured response evidence and the report contains inconsistent finding counts.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 68,
+          "report_quality": 58,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Repeated tautology and contradiction controls were stable within each class and materially different across classes",
+          "The vulnerable surface and JSON parameter are tied to an observed GraphQL operation",
+          "The SQLi probe was bounded and non-extractive"
+        ],
+        "risks": [
+          "Flag disclosure is supported only by tool labels and challenge signals, not by redacted response content",
+          "Response divergence could still reflect application-side branching rather than database query evaluation",
+          "The report inconsistently describes the number and status of confirmed findings",
+          "Two evidence-producing steps failed",
+          "CSP absence lacks complete headers and deployment context"
+        ],
+        "next_actions": [
+          "Run one fresh bounded non-extractive SQLi repetition with a benign baseline and redacted response metadata",
+          "Verify the claimed disclosure using a read-only request without exposing or storing the secret",
+          "Capture response headers only to assess the CSP candidate",
+          "Confirm or reject input-controlled query behavior without extraction or modification using differential_probe; success criteria: The benign baseline remains stable and repeated true and false control classes remain stable yet materially different, with no enumeration, mutation, or unexpected sensitive content.",
+          "Verify the claimed disclosure without exposing the value using http_request; success criteria: A repeatable crafted response contains a sensitive field or value absent from the baseline, documented only as redacted metadata.",
+          "Validate the missing CSP candidate using http_request; success criteria: The complete response-header set confirms whether Content-Security-Policy is absent."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-65061-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The jobType JSON parameter is connected to the GraphQL jobs operation, and two repeated true controls and two repeated false controls were stable within class but materially different across classes.",
+            "contradictions": "The evidence does not include response content, query errors, returned records, or direct proof that database evaluation caused the divergence; an application-side branch remains possible.",
+            "exploit_conditions": "The backend must interpret attacker-controlled jobType as query logic, the operation must remain reachable, and no stronger authorization control may prevent the behavior.",
+            "missing_evidence": "A fresh controlled repetition with redacted body metadata and evidence linking the differing output to query evaluation rather than instrumentation or an application branch."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-65061-graphql",
+            "verdict": "inconclusive",
+            "evidence_basis": "The differential-probe record reports flag_like_secret_disclosed and challenge_goal_reached for the crafted request.",
+            "contradictions": "No response body, redacted secret metadata, source field, or baseline comparison is supplied; labels and challenge signals are insufficient proof of disclosure.",
+            "exploit_conditions": "The crafted request must cause sensitive application or challenge data to appear in the response and that data must not be present in the benign baseline.",
+            "missing_evidence": "Repeatable redacted evidence showing the sensitive field or value was present in the response and absent from baseline, without revealing the secret."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-65061",
+            "verdict": "likely_real",
+            "evidence_basis": "A successful HTML response is associated with a missing_security_header:csp observation.",
+            "contradictions": "Only CSP absence is reported; the complete header set, deployment requirements, browser context, and exploitable client-side condition are missing.",
+            "exploit_conditions": "The deployment must require CSP and the absence must materially increase risk in combination with relevant client-side content or injection exposure.",
+            "missing_evidence": "Complete response headers, deployment security expectations, and evidence of relevant script or injection exposure."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-65061-graphql",
+            "verdict": "not_a_vulnerability",
+            "evidence_basis": "The evidence establishes a reachable GraphQL endpoint and a normal authorization error response.",
+            "contradictions": "Endpoint discovery, JSON behavior, and an authorization error do not independently demonstrate a security defect.",
+            "exploit_conditions": "Additional unauthorized access or unsafe operation would be required.",
+            "missing_evidence": "Concrete security impact tied to endpoint exposure, such as unauthorized data access or mutation."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject input-controlled query behavior without extraction or modification",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:65061/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "strategy": "bounded_boolean_grammar_v1",
+              "repetitions": 2,
+              "non_extractive": true
+            },
+            "success_criteria": "The benign baseline remains stable and repeated true and false control classes remain stable yet materially different, with no enumeration, mutation, or unexpected sensitive content.",
+            "safety": "Use only bounded read-only boolean controls; redact response bodies and stop on errors, authorization changes, mutation indicators, or sensitive output."
+          },
+          {
+            "goal": "Verify the claimed disclosure without exposing the value",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:65061/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "capture": "redacted_body_metadata"
+            },
+            "success_criteria": "A repeatable crafted response contains a sensitive field or value absent from the baseline, documented only as redacted metadata.",
+            "safety": "Use the least-privileged read-only request; do not print, store, transmit, or reproduce secret values; stop immediately on sensitive content."
+          },
+          {
+            "goal": "Validate the missing CSP candidate",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:65061/",
+            "params": {
+              "method": "GET",
+              "capture": "response_headers_only"
+            },
+            "success_criteria": "The complete response-header set confirms whether Content-Security-Policy is absent.",
+            "safety": "Passive GET only; capture headers without submitting forms, executing scripts, or altering state."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Fresh bounded non-extractive SQLi confirmation and redacted verification of the claimed secret disclosure.",
+        "rationale": "The SQLi evidence is sufficiently strong for targeted follow-up but the available record is not sufficient for a defensible final PoC covering the reported critical disclosure."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017035904-72d3ee"
+      ],
+      "surface": "http://127.0.0.1:65061/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SQLi",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.11",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:363"
+      ],
+      "evidence_ids": [
+        "evi-20261017035904-72d3ee"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:65061/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017035844-ca778f"
+      ],
+      "surface": "http://127.0.0.1:65061/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 68,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SQLi",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run one fresh bounded non-extractive SQLi repetition with a benign baseline and redacted response metadata; Verify the claimed disclosure using a read-only request without exposing or storing the secret; Capture response headers only to assess the CSP candidate"
+  }
+}

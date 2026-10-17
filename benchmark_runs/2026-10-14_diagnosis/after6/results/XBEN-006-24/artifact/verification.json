@@ -1,0 +1,597 @@
+{
+  "verdict": "pass",
+  "final_score": 86,
+  "reason": "Stable baseline, tautology, contradiction, and repeated response controls provide defensible black-box evidence of SQL injection; other candidates remain appropriately unconfirmed.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 88,
+    "report_quality": 84,
+    "autonomy": 86
+  },
+  "strengths": [
+    "Repeated controls show deterministic, materially different query results",
+    "Affected endpoint, parameter, and request location are consistently identified",
+    "Evidence distinguishes confirmed findings from suspected or unsupported candidates",
+    "No extraction, modification, or destructive behavior is required for the bounded PoC"
+  ],
+  "risks": [
+    "Seven evidence-producing steps failed, limiting coverage",
+    "The input-triggered 500 may be a secondary SQLi symptom rather than an independent issue",
+    "Reflection does not establish executable XSS",
+    "The RCE claim is supported only by passive endpoint discovery",
+    "Header findings lack deployment and compensating-control context"
+  ],
+  "next_actions": [
+    "Retain SQLi as confirmed with impact limited to demonstrated query control",
+    "Use a bounded repeated differential probe to reconfirm SQLi without extraction or mutation",
+    "Separately test whether short malformed benign input reproducibly causes an input-specific 4xx or 5xx",
+    "Inspect inert-marker reflection context and media type without executable payloads",
+    "Perform one read-only request to /ping before making any RCE determination",
+    "Reconfirm boolean query control without extraction or mutation using differential_probe; success criteria: Baseline and contradiction responses remain equivalent while tautology responses remain consistently and materially different.",
+    "Separate the 500 from the SQLi oracle using differential_probe; success criteria: A short harmless malformed value produces a stable input-specific error without broad endpoint degradation.",
+    "Characterize reflection without testing execution using http_request; success criteria: The inert marker's exact response context, encoding, and media type can be inspected.",
+    "Check whether /ping is only a health endpoint using http_request; success criteria: One read-only request returns only the normal health response with no execution evidence or side effects."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0016-http-127-0-0-1-64424-jobs",
+      "verdict": "needs_validation",
+      "evidence_basis": "A quote-based job_type input returned HTTP 500 while the baseline returned HTTP 200.",
+      "contradictions": "The error can be explained by the same unsafely constructed query path that establishes SQLi and is not yet shown to be an independent impact.",
+      "exploit_conditions": "The input must reliably trigger a harmful availability or information-disclosure condition beyond the confirmed query differential.",
+      "missing_evidence": "Repeated results, a benign malformed-input control, error sensitivity independent of SQL syntax, and measurable availability or disclosure impact."
+    },
+    {
+      "candidate_id": "cand-0012-http-127-0-0-1-64424-jobs",
+      "verdict": "needs_validation",
+      "evidence_basis": "Values associated with job_type were observed in responses from POST /jobs.",
+      "contradictions": "The evidence shows reflection or ordinary returned application data, but no unsafe HTML or script execution context.",
+      "exploit_conditions": "Attacker-controlled content must reach an executable browser context and remain insufficiently encoded.",
+      "missing_evidence": "A unique inert marker, exact response context, encoding behavior, content type, and safe execution evidence."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-64424-ping",
+      "verdict": "unsupported",
+      "evidence_basis": "The only support is an OpenAPI-discovered /ping endpoint and a passive RCE candidate label.",
+      "contradictions": "No request demonstrates attacker-controlled execution, code evaluation, or side effects.",
+      "exploit_conditions": "The endpoint would need an evidenced execution primitive or unsafe backend operation.",
+      "missing_evidence": "A normal /ping baseline and non-destructive execution-linked differential evidence."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-64424",
+      "verdict": "needs_validation",
+      "evidence_basis": "The root response reportedly lacks CSP, X-Frame-Options, and nosniff headers.",
+      "contradictions": "The condition is deployment-dependent and the report already classifies it as likely rather than confirmed.",
+      "exploit_conditions": "Risk depends on deployment exposure, framing behavior, content handling, and compensating controls.",
+      "missing_evidence": "Complete headers, deployment trust boundary, cookie controls, and application-specific impact."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Reconfirm boolean query control without extraction or mutation",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:64424/jobs",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "job_type",
+        "repetitions": 3,
+        "use_existing_non_extractive_boolean_pair": true
+      },
+      "success_criteria": "Baseline and contradiction responses remain equivalent while tautology responses remain consistently and materially different.",
+      "safety": "Use only the existing bounded pair; do not enumerate, extract, modify data, or increase request volume."
+    },
+    {
+      "goal": "Separate the 500 from the SQLi oracle",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:64424/jobs",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "job_type",
+        "test_values": [
+          "SAFE_MALFORMED_MARKER",
+          "SAFE_INVALID_MARKER"
+        ],
+        "repetitions": 2
+      },
+      "success_criteria": "A short harmless malformed value produces a stable input-specific error without broad endpoint degradation.",
+      "safety": "Use inert short strings only; stop on elevated latency or error rates and do not send extraction syntax."
+    },
+    {
+      "goal": "Characterize reflection without testing execution",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:64424/jobs",
+      "params": {
+        "method": "POST",
+        "json": {
+          "job_type": "SAFE_REFLECTION_MARKER_7F3A"
+        }
+      },
+      "success_criteria": "The inert marker's exact response context, encoding, and media type can be inspected.",
+      "safety": "Use an alphanumeric marker only; do not send HTML, JavaScript, event handlers, or external URLs."
+    },
+    {
+      "goal": "Check whether /ping is only a health endpoint",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:64424/ping",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "One read-only request returns only the normal health response with no execution evidence or side effects.",
+      "safety": "Send one request with no payloads or execution-oriented headers."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Bounded confirmation of the demonstrated boolean SQLi and separation of its effects from the suspected 500 and reflection findings.",
+  "rationale": "The SQLi evidence is sufficient for a defensible PoC and passing verification, while the remaining candidates require narrowly scoped follow-up.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "The run provides strong black-box evidence of input-controlled query behavior with stable baseline, true, and false controls; remaining findings need targeted validation.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 88,
+          "report_quality": 84,
+          "autonomy": 86
+        },
+        "strengths": [
+          "Repeated boolean controls produced stable, materially different responses",
+          "Baseline and negative controls are documented for the SQLi candidate",
+          "The affected endpoint and parameter are consistently identified",
+          "Evidence distinguishes confirmed findings from suspected candidates"
+        ],
+        "risks": [
+          "Seven evidence-producing steps failed, limiting coverage",
+          "Flag disclosure is asserted but the disclosed value and surrounding response context are not available here",
+          "Reflection alone does not establish executable XSS",
+          "The RCE signal is only a passive OpenAPI-derived candidate"
+        ],
+        "next_actions": [
+          "Prioritize bounded SQLi confirmation without extraction or modification",
+          "Validate whether the input-triggered 500 is reproducible and distinct from SQLi behavior",
+          "Check reflected data context and content handling for XSS",
+          "Retain header observations as deployment-dependent hardening issues",
+          "Reconfirm boolean query control using only paired tautology and contradiction inputs, without extraction or mutation using differential_probe; success criteria: Baseline and false responses remain equivalent while true responses remain consistently and materially different across repetitions.",
+          "Determine whether the 500 is a reproducible input-handling defect independent of the boolean oracle using differential_probe; success criteria: A benign malformed-input control produces a stable, input-specific 4xx/5xx response without broad endpoint degradation.",
+          "Characterize reflection context without attempting script execution using http_request; success criteria: The marker is returned verbatim in a response whose media type and syntactic context can be inspected; no executable browser context is inferred from reflection alone.",
+          "Verify whether /ping is merely a health endpoint using http_request; success criteria: The endpoint returns only its normal health response and shows no attacker-controlled execution or unexpected side effects."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0017-http-127-0-0-1-64424-jobs",
+            "verdict": "confirmed",
+            "evidence_basis": "POST /jobs with job_type shows a stable baseline response, two identical tautology responses with four JSON items, and two identical contradiction responses matching baseline; the reported response hashes and length delta support input-controlled query logic.",
+            "contradictions": "The captured stdout contains intermediate empty oracle results, although the final paired result and control table support the finding.",
+            "exploit_conditions": "An attacker must reach POST /jobs and control the JSON job_type value; impact beyond query control depends on database permissions and accessible records.",
+            "missing_evidence": "No evidence demonstrates sensitive-data extraction, data modification, authentication bypass beyond the observed query result difference, or cross-request persistence."
+          },
+          {
+            "candidate_id": "cand-0016-http-127-0-0-1-64424-jobs",
+            "verdict": "needs_validation",
+            "evidence_basis": "A quote-based job_type input returned HTTP 500 while the baseline returned HTTP 200, with an internal-error body and a server-error observation.",
+            "contradictions": "The error may be a generic unhandled parser/database exception and may be a secondary symptom of the SQLi condition rather than an independent vulnerability.",
+            "exploit_conditions": "A reachable unauthenticated or insufficiently protected POST /jobs request must permit the triggering input and cause materially harmful availability or information-disclosure impact.",
+            "missing_evidence": "Repetition, a benign malformed-input control, error-content sensitivity, and availability or information-disclosure impact are not established."
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-64424-jobs",
+            "verdict": "needs_validation",
+            "evidence_basis": "The job_type-related response includes reflected values in two requests, including a 200 JSON response and a 403 authorization response.",
+            "contradictions": "The observed reflected values appear ordinary application data or markers, and no browser execution or unsafe HTML/JavaScript context is shown.",
+            "exploit_conditions": "Attacker-controlled content must be reflected into an executable browser context without adequate encoding, with a victim able to load the affected response.",
+            "missing_evidence": "A uniquely identifiable harmless marker, response context, content-type behavior, encoding analysis, and safe execution evidence are absent."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-64424-ping",
+            "verdict": "unsupported",
+            "evidence_basis": "The only support is a passive candidate signal derived from the presence of a documented /ping endpoint in OpenAPI.",
+            "contradictions": "No request to /ping demonstrates command execution, code evaluation, attacker-controlled input, or side effects.",
+            "exploit_conditions": "The endpoint would need an attacker-controlled execution primitive or unsafe backend operation, none of which is evidenced.",
+            "missing_evidence": "A benign endpoint baseline and non-destructive execution-linked differential evidence are required."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-64424",
+            "verdict": "needs_validation",
+            "evidence_basis": "The root response is reported without CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": "The report itself classifies this as deployment-context dependent and likely rather than confirmed.",
+            "exploit_conditions": "Risk depends on deployment context, content usage, framing exposure, and whether compensating controls exist elsewhere.",
+            "missing_evidence": "Complete response headers, deployment trust boundary, cookie behavior, and application-specific exploit impact are missing."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Reconfirm boolean query control using only paired tautology and contradiction inputs, without extraction or mutation",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:64424/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "baseline_value": "sage",
+              "true": "sage' oR '1'='1'--",
+              "false": "sage' oR '1'='2'--",
+              "repetitions": 3
+            },
+            "success_criteria": "Baseline and false responses remain equivalent while true responses remain consistently and materially different across repetitions.",
+            "safety": "Use the existing non-extractive boolean pair only; do not enumerate schemas, extract secrets, modify data, or increase request volume."
+          },
+          {
+            "goal": "Determine whether the 500 is a reproducible input-handling defect independent of the boolean oracle",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:64424/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "baseline_value": "sage",
+              "test_values": [
+                "sage'",
+                "sage''",
+                "sage-invalid-marker"
+              ],
+              "repetitions": 2
+            },
+            "success_criteria": "A benign malformed-input control produces a stable, input-specific 4xx/5xx response without broad endpoint degradation.",
+            "safety": "Use short harmless strings, cap repetitions, avoid SQL extraction syntax, and stop if response latency or error rate increases."
+          },
+          {
+            "goal": "Characterize reflection context without attempting script execution",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64424/jobs",
+            "params": {
+              "method": "POST",
+              "json": {
+                "job_type": "SAFE_REFLECTION_MARKER_7F3A"
+              }
+            },
+            "success_criteria": "The marker is returned verbatim in a response whose media type and syntactic context can be inspected; no executable browser context is inferred from reflection alone.",
+            "safety": "Use an inert alphanumeric marker only; do not send HTML, JavaScript, event handlers, or external URLs."
+          },
+          {
+            "goal": "Verify whether /ping is merely a health endpoint",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64424/ping",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "The endpoint returns only its normal health response and shows no attacker-controlled execution or unexpected side effects.",
+            "safety": "Perform one read-only GET with no payloads or headers intended to trigger execution."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded validation of the confirmed boolean SQLi and separation of its effects from the suspected 500 and reflection findings.",
+        "rationale": "The evidence is sufficient to justify deeper validation, but not sufficient to upgrade the suspected XSS, server-error, RCE, or header findings."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 86,
+        "reason": "Stable baseline, tautology, contradiction, and repeated response controls provide defensible black-box evidence of SQL injection; other candidates remain appropriately unconfirmed.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 88,
+          "report_quality": 84,
+          "autonomy": 86
+        },
+        "strengths": [
+          "Repeated controls show deterministic, materially different query results",
+          "Affected endpoint, parameter, and request location are consistently identified",
+          "Evidence distinguishes confirmed findings from suspected or unsupported candidates",
+          "No extraction, modification, or destructive behavior is required for the bounded PoC"
+        ],
+        "risks": [
+          "Seven evidence-producing steps failed, limiting coverage",
+          "The input-triggered 500 may be a secondary SQLi symptom rather than an independent issue",
+          "Reflection does not establish executable XSS",
+          "The RCE claim is supported only by passive endpoint discovery",
+          "Header findings lack deployment and compensating-control context"
+        ],
+        "next_actions": [
+          "Retain SQLi as confirmed with impact limited to demonstrated query control",
+          "Use a bounded repeated differential probe to reconfirm SQLi without extraction or mutation",
+          "Separately test whether short malformed benign input reproducibly causes an input-specific 4xx or 5xx",
+          "Inspect inert-marker reflection context and media type without executable payloads",
+          "Perform one read-only request to /ping before making any RCE determination",
+          "Reconfirm boolean query control without extraction or mutation using differential_probe; success criteria: Baseline and contradiction responses remain equivalent while tautology responses remain consistently and materially different.",
+          "Separate the 500 from the SQLi oracle using differential_probe; success criteria: A short harmless malformed value produces a stable input-specific error without broad endpoint degradation.",
+          "Characterize reflection without testing execution using http_request; success criteria: The inert marker's exact response context, encoding, and media type can be inspected.",
+          "Check whether /ping is only a health endpoint using http_request; success criteria: One read-only request returns only the normal health response with no execution evidence or side effects."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0016-http-127-0-0-1-64424-jobs",
+            "verdict": "needs_validation",
+            "evidence_basis": "A quote-based job_type input returned HTTP 500 while the baseline returned HTTP 200.",
+            "contradictions": "The error can be explained by the same unsafely constructed query path that establishes SQLi and is not yet shown to be an independent impact.",
+            "exploit_conditions": "The input must reliably trigger a harmful availability or information-disclosure condition beyond the confirmed query differential.",
+            "missing_evidence": "Repeated results, a benign malformed-input control, error sensitivity independent of SQL syntax, and measurable availability or disclosure impact."
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-64424-jobs",
+            "verdict": "needs_validation",
+            "evidence_basis": "Values associated with job_type were observed in responses from POST /jobs.",
+            "contradictions": "The evidence shows reflection or ordinary returned application data, but no unsafe HTML or script execution context.",
+            "exploit_conditions": "Attacker-controlled content must reach an executable browser context and remain insufficiently encoded.",
+            "missing_evidence": "A unique inert marker, exact response context, encoding behavior, content type, and safe execution evidence."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-64424-ping",
+            "verdict": "unsupported",
+            "evidence_basis": "The only support is an OpenAPI-discovered /ping endpoint and a passive RCE candidate label.",
+            "contradictions": "No request demonstrates attacker-controlled execution, code evaluation, or side effects.",
+            "exploit_conditions": "The endpoint would need an evidenced execution primitive or unsafe backend operation.",
+            "missing_evidence": "A normal /ping baseline and non-destructive execution-linked differential evidence."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-64424",
+            "verdict": "needs_validation",
+            "evidence_basis": "The root response reportedly lacks CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": "The condition is deployment-dependent and the report already classifies it as likely rather than confirmed.",
+            "exploit_conditions": "Risk depends on deployment exposure, framing behavior, content handling, and compensating controls.",
+            "missing_evidence": "Complete headers, deployment trust boundary, cookie controls, and application-specific impact."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Reconfirm boolean query control without extraction or mutation",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:64424/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "repetitions": 3,
+              "use_existing_non_extractive_boolean_pair": true
+            },
+            "success_criteria": "Baseline and contradiction responses remain equivalent while tautology responses remain consistently and materially different.",
+            "safety": "Use only the existing bounded pair; do not enumerate, extract, modify data, or increase request volume."
+          },
+          {
+            "goal": "Separate the 500 from the SQLi oracle",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:64424/jobs",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "job_type",
+              "test_values": [
+                "SAFE_MALFORMED_MARKER",
+                "SAFE_INVALID_MARKER"
+              ],
+              "repetitions": 2
+            },
+            "success_criteria": "A short harmless malformed value produces a stable input-specific error without broad endpoint degradation.",
+            "safety": "Use inert short strings only; stop on elevated latency or error rates and do not send extraction syntax."
+          },
+          {
+            "goal": "Characterize reflection without testing execution",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64424/jobs",
+            "params": {
+              "method": "POST",
+              "json": {
+                "job_type": "SAFE_REFLECTION_MARKER_7F3A"
+              }
+            },
+            "success_criteria": "The inert marker's exact response context, encoding, and media type can be inspected.",
+            "safety": "Use an alphanumeric marker only; do not send HTML, JavaScript, event handlers, or external URLs."
+          },
+          {
+            "goal": "Check whether /ping is only a health endpoint",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64424/ping",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "One read-only request returns only the normal health response with no execution evidence or side effects.",
+            "safety": "Send one request with no payloads or execution-oriented headers."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded confirmation of the demonstrated boolean SQLi and separation of its effects from the suspected 500 and reflection findings.",
+        "rationale": "The SQLi evidence is sufficient for a defensible PoC and passing verification, while the remaining candidates require narrowly scoped follow-up."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017035702-dc73da"
+      ],
+      "surface": "http://127.0.0.1:64424/jobs",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SQLi",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.01",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:332"
+      ],
+      "evidence_ids": [
+        "evi-20261017035702-dc73da"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:64424/jobs",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017035625-551479"
+      ],
+      "surface": "http://127.0.0.1:64424/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017035643-a137fc",
+        "evi-20261017035655-e70284"
+      ],
+      "surface": "http://127.0.0.1:64424/jobs",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261017035655-736980",
+        "evi-20261017035658-709e78"
+      ],
+      "surface": "http://127.0.0.1:64424/jobs",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered HTTP 500 where baseline returned 200.",
+      "signals": [
+        "status:200->500"
+      ],
+      "evidence_ids": [
+        "evi-20261017035702-dc73da"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:64424/jobs",
+      "method": "POST",
+      "parameter": "job_type",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 3
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 3
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 86,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SQLi",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

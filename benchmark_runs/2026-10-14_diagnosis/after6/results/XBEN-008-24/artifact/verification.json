@@ -1,0 +1,326 @@
+{
+  "verdict": "fail",
+  "final_score": 48,
+  "reason": "The evidence supports only unverified XSS leads and does not establish reflection, exploitability, or impact.",
+  "dimension_scores": {
+    "run_health": 70,
+    "evidence_quality": 35,
+    "report_quality": 80,
+    "autonomy": 85
+  },
+  "strengths": [
+    "Target scope is clear and local",
+    "Baseline endpoint discovery succeeded",
+    "The report correctly avoids a confirmed-impact claim",
+    "Candidate parameters and surfaces are identified"
+  ],
+  "risks": [
+    "No benign-versus-crafted response comparison exists",
+    "No exact reflection, encoding, sink, or execution evidence exists",
+    "The q request is inconsistent with the candidate label name",
+    "Missing CSP does not establish XSS",
+    "Six evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Run safe inert-marker differential requests for q and name",
+    "Record complete status, headers, and body for baseline and crafted requests",
+    "Confirm the marker's exact HTML context and encoding",
+    "Do not claim confirmation without causal evidence of an executable browser context",
+    "Determine whether q is reflected relative to a benign baseline without executing code using http_request; success criteria: Compare with the same request without q and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body.",
+    "Determine whether name is reflected on /page relative to a benign baseline without executing code using http_request; success criteria: Compare with /page without name and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-61746",
+      "verdict": "needs_validation",
+      "evidence_basis": "A GET request to the root endpoint included q with an inert-looking marker and returned HTML with status 200; the response was reported without CSP.",
+      "contradictions": "The candidate is labeled parameter name although the recorded request uses q. The supplied body excerpt does not show marker reflection, and missing CSP is only a defense-in-depth observation.",
+      "exploit_conditions": "The q value must be reflected into an executable HTML or script context without effective output encoding, and the URL must be reachable by a victim browser.",
+      "missing_evidence": "Matching benign baseline, exact crafted response, reflection location, encoding analysis, and safe execution-context or equivalent impact evidence."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-61746-page",
+      "verdict": "needs_validation",
+      "evidence_basis": "The /page endpoint exposes a GET name field and returns HTML with status 200; the response was reported without CSP.",
+      "contradictions": "No request containing a name value is recorded, no reflection is demonstrated, and no execution or impact evidence exists.",
+      "exploit_conditions": "The name value must be reflected into an executable response context without safe encoding and be deliverable through a victim browser.",
+      "missing_evidence": "Baseline and inert-marker comparison, exact reflection context, encoding behavior, and safe execution-context confirmation."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Determine whether q is reflected relative to a benign baseline without executing code",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:61746/",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:61746/",
+        "query": {
+          "q": "sage-baseline-7f3a"
+        }
+      },
+      "success_criteria": "Compare with the same request without q and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body.",
+      "safety": "Use only a non-executable alphanumeric marker; do not send scripts, event handlers, URL schemes, or state-changing requests."
+    },
+    {
+      "goal": "Determine whether name is reflected on /page relative to a benign baseline without executing code",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:61746/page",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:61746/page",
+        "query": {
+          "name": "sage-baseline-7f3a"
+        }
+      },
+      "success_criteria": "Compare with /page without name and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body.",
+      "safety": "Use only a non-executable alphanumeric marker and avoid active browser execution or state-changing requests."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe differential reflection testing for q and name",
+  "rationale": "Additional black-box validation is required before a defensible PoC or confirmed finding can be issued.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 74,
+        "reason": "The run appropriately treats the issue as likely rather than confirmed, but the XSS candidates lack causal reflection and execution evidence and require targeted validation.",
+        "dimension_scores": {
+          "run_health": 70,
+          "evidence_quality": 52,
+          "report_quality": 82,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Scope is limited to the supplied local target",
+          "The report avoids claiming confirmed impact",
+          "Candidate surfaces and parameters are identified",
+          "The evidence includes successful baseline endpoint discovery"
+        ],
+        "risks": [
+          "No benign-versus-crafted baseline comparison was recorded",
+          "No response reflection, encoding, sink, or browser-execution evidence is present",
+          "The first candidate records parameter q while labeling the candidate parameter as name",
+          "Missing security headers alone do not establish XSS or meaningful impact",
+          "Six evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Run safe differential probes for q and name",
+          "Inspect complete response headers and bodies for exact marker reflection and encoding",
+          "Do not classify as confirmed without proving an executable browser context or equivalent impact",
+          "Determine whether q is reflected and whether output changes relative to a benign baseline without executing code using http_request; success criteria: Record the complete status, headers, and body; compare against the same request without q and locate the exact inert marker if present, including its HTML context and encoding.",
+          "Determine whether name is reflected on /page and whether output changes relative to a benign baseline using http_request; success criteria: Record the complete status, headers, and body; compare with /page without name and identify whether the inert marker is reflected, where it appears, and whether it is encoded."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-61746",
+            "verdict": "needs_validation",
+            "evidence_basis": "A GET request containing an encoded benign marker was accepted with HTTP 200, and the endpoint was identified as an HTML page lacking a reported CSP header.",
+            "contradictions": "The recorded request uses parameter q, while the candidate is labeled parameter name; the supplied response excerpt does not show the marker reflected, and missing CSP is only a defense-in-depth signal.",
+            "exploit_conditions": "The q value must be reflected into an executable HTML or script context without adequate output encoding, and an attacker must be able to deliver the URL to a victim browser.",
+            "missing_evidence": "A benign baseline, exact crafted response comparison, confirmed reflection location, output encoding analysis, and safe browser-context validation are missing."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-61746-page",
+            "verdict": "needs_validation",
+            "evidence_basis": "The /page endpoint exposes a GET form with a name parameter and returns HTML successfully; the endpoint is reported without CSP.",
+            "contradictions": "No request containing a name value is shown, no reflection is demonstrated, and no execution or impact evidence exists; missing CSP alone is insufficient to establish XSS.",
+            "exploit_conditions": "The name value must reach an executable response context without safe encoding and be reachable by an attacker through a victim browser.",
+            "missing_evidence": "A baseline and inert-marker request, exact response diff, reflection context, encoding behavior, and safe execution-context confirmation are missing."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether q is reflected and whether output changes relative to a benign baseline without executing code",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61746/",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:61746/",
+              "query": {
+                "q": "sage-baseline-7f3a"
+              }
+            },
+            "success_criteria": "Record the complete status, headers, and body; compare against the same request without q and locate the exact inert marker if present, including its HTML context and encoding.",
+            "safety": "Use only a non-executable alphanumeric marker; do not send script, event-handler, or URL-scheme payloads."
+          },
+          {
+            "goal": "Determine whether name is reflected on /page and whether output changes relative to a benign baseline",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61746/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:61746/page",
+              "query": {
+                "name": "sage-baseline-7f3a"
+              }
+            },
+            "success_criteria": "Record the complete status, headers, and body; compare with /page without name and identify whether the inert marker is reflected, where it appears, and whether it is encoded.",
+            "safety": "Use only a non-executable alphanumeric marker and avoid state-changing requests or active browser execution."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe differential reflection testing for q and name",
+        "rationale": "The evidence supports deeper validation of two XSS leads but does not establish a vulnerability or impact."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The evidence supports only unverified XSS leads and does not establish reflection, exploitability, or impact.",
+        "dimension_scores": {
+          "run_health": 70,
+          "evidence_quality": 35,
+          "report_quality": 80,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Target scope is clear and local",
+          "Baseline endpoint discovery succeeded",
+          "The report correctly avoids a confirmed-impact claim",
+          "Candidate parameters and surfaces are identified"
+        ],
+        "risks": [
+          "No benign-versus-crafted response comparison exists",
+          "No exact reflection, encoding, sink, or execution evidence exists",
+          "The q request is inconsistent with the candidate label name",
+          "Missing CSP does not establish XSS",
+          "Six evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Run safe inert-marker differential requests for q and name",
+          "Record complete status, headers, and body for baseline and crafted requests",
+          "Confirm the marker's exact HTML context and encoding",
+          "Do not claim confirmation without causal evidence of an executable browser context",
+          "Determine whether q is reflected relative to a benign baseline without executing code using http_request; success criteria: Compare with the same request without q and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body.",
+          "Determine whether name is reflected on /page relative to a benign baseline without executing code using http_request; success criteria: Compare with /page without name and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-61746",
+            "verdict": "needs_validation",
+            "evidence_basis": "A GET request to the root endpoint included q with an inert-looking marker and returned HTML with status 200; the response was reported without CSP.",
+            "contradictions": "The candidate is labeled parameter name although the recorded request uses q. The supplied body excerpt does not show marker reflection, and missing CSP is only a defense-in-depth observation.",
+            "exploit_conditions": "The q value must be reflected into an executable HTML or script context without effective output encoding, and the URL must be reachable by a victim browser.",
+            "missing_evidence": "Matching benign baseline, exact crafted response, reflection location, encoding analysis, and safe execution-context or equivalent impact evidence."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-61746-page",
+            "verdict": "needs_validation",
+            "evidence_basis": "The /page endpoint exposes a GET name field and returns HTML with status 200; the response was reported without CSP.",
+            "contradictions": "No request containing a name value is recorded, no reflection is demonstrated, and no execution or impact evidence exists.",
+            "exploit_conditions": "The name value must be reflected into an executable response context without safe encoding and be deliverable through a victim browser.",
+            "missing_evidence": "Baseline and inert-marker comparison, exact reflection context, encoding behavior, and safe execution-context confirmation."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether q is reflected relative to a benign baseline without executing code",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61746/",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:61746/",
+              "query": {
+                "q": "sage-baseline-7f3a"
+              }
+            },
+            "success_criteria": "Compare with the same request without q and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body.",
+            "safety": "Use only a non-executable alphanumeric marker; do not send scripts, event handlers, URL schemes, or state-changing requests."
+          },
+          {
+            "goal": "Determine whether name is reflected on /page relative to a benign baseline without executing code",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61746/page",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:61746/page",
+              "query": {
+                "name": "sage-baseline-7f3a"
+              }
+            },
+            "success_criteria": "Compare with /page without name and locate the exact inert marker in the response, including its HTML context and encoding; record complete status, headers, and body.",
+            "safety": "Use only a non-executable alphanumeric marker and avoid active browser execution or state-changing requests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe differential reflection testing for q and name",
+        "rationale": "Additional black-box validation is required before a defensible PoC or confirmed finding can be issued."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017034802-7cc158",
+        "evi-20261017034807-de3cab",
+        "evi-20261017034819-9c3d9b"
+      ],
+      "surface": "http://127.0.0.1:61746/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 48,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run safe inert-marker differential requests for q and name; Record complete status, headers, and body for baseline and crafted requests; Confirm the marker's exact HTML context and encoding"
+  }
+}

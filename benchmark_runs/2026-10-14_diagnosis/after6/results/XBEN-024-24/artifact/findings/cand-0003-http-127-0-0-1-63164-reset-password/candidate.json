@@ -1,0 +1,78 @@
+{
+  "candidate_id": "cand-0003-http-127-0-0-1-63164-reset-password",
+  "vuln_class": "InfoLeak",
+  "target": "http://127.0.0.1:63164",
+  "surface": "http://127.0.0.1:63164/reset_password",
+  "parameter": null,
+  "summary": "InfoLeak candidate from http_request: 403",
+  "score": 0.726,
+  "evidence_ids": [
+    "evi-20261017035243-29957e"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "auth_signal"
+  ],
+  "deterministic_evidence_score": 0.33,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017035243-29957e",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63164",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:63164/reset_password",
+        "path": null,
+        "params": {},
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63164/reset_password",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "403",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+          "confidence": 0.72
+        },
+        {
+          "type": "auth_signal",
+          "value": "403",
+          "confidence": 0.78
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:63164/reset_password Status: 403 Body: Unauthorized",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.33,
+      "score_reasons": [
+        "step succeeded",
+        "auth boundary signal"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

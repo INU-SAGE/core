@@ -1,0 +1,401 @@
+{
+  "verdict": "fail",
+  "final_score": 45,
+  "reason": "The evidence supports only a likely header misconfiguration and an unsupported information-leak lead; no deterministic PoC or impact evidence is available.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 42,
+    "report_quality": 68,
+    "autonomy": 75
+  },
+  "strengths": [
+    "Unauthenticated root and registration surfaces were successfully enumerated",
+    "Missing-header signals appeared on multiple endpoints",
+    "The report correctly distinguishes likely from confirmed findings"
+  ],
+  "risks": [
+    "Exact response headers were not captured",
+    "No baseline or differential control established exploitability",
+    "A 403 Unauthorized response does not demonstrate information disclosure",
+    "Four evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Capture exact headers for root and registration with safe GET requests",
+    "Compare header behavior across the two surfaces and a suitable control",
+    "Verify that reset_password returns only a generic denial without sensitive distinctions",
+    "Do not disclose the finding as confirmed without deterministic impact evidence",
+    "Confirm exact security-header behavior on the root surface using http_request; success criteria: Capture exact response headers and verify whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent.",
+    "Compare security-header behavior on registration using http_request; success criteria: Capture and compare the complete response-header set with the root response without submitting the form.",
+    "Reject or substantiate the reset-password leak lead using http_request; success criteria: Confirm the response remains a generic authorization denial with no account, token, stack, or route-sensitive disclosure."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-63164",
+      "verdict": "needs_validation",
+      "evidence_basis": "Unauthenticated GET returned HTTP 200 and was associated with missing CSP, nosniff, and X-Frame-Options signals.",
+      "contradictions": "The actual headers, exploitable browser behavior, attacker-controlled content, and deployment requirements were not captured.",
+      "exploit_conditions": "The missing controls must be consistently absent and materially enable a meaningful browser-side attack in the relevant deployment context.",
+      "missing_evidence": [
+        "Exact response headers",
+        "Relevant baseline or control response",
+        "Safe evidence of attacker-controlled content or browser-impacting behavior",
+        "Deployment and trust-boundary context"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-63164-register",
+      "verdict": "needs_validation",
+      "evidence_basis": "Unauthenticated GET to the registration page returned HTTP 200 and was associated with missing security-header signals.",
+      "contradictions": "The form exposure and missing headers do not establish unsafe reflection, framing impact, or another exploitable condition.",
+      "exploit_conditions": "The registration surface must exhibit security-relevant behavior that the omitted headers materially worsen.",
+      "missing_evidence": [
+        "Exact response headers",
+        "Comparison with a control endpoint",
+        "Benign non-state-changing content-handling test if supported",
+        "Demonstrated security impact"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-63164-reset-password",
+      "verdict": "not_supported",
+      "evidence_basis": "Unauthenticated GET returned HTTP 403 with the body Unauthorized.",
+      "contradictions": "A generic authorization denial is consistent with intended access control and provides no evidence of information leakage.",
+      "exploit_conditions": "The endpoint would need to disclose sensitive data or distinguish protected information based on attacker-controlled input.",
+      "missing_evidence": [
+        "Safe comparison with a normal denial or nonexistent route",
+        "Evidence of account, token, stack, or route-sensitive disclosure"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm exact security-header behavior on the root surface",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63164/",
+      "params": {
+        "method": "GET",
+        "path": "/"
+      },
+      "success_criteria": "Capture exact response headers and verify whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent.",
+      "safety": "Unauthenticated GET only; no credentials, payloads, or state changes."
+    },
+    {
+      "goal": "Compare security-header behavior on registration",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63164/register",
+      "params": {
+        "method": "GET",
+        "path": "/register"
+      },
+      "success_criteria": "Capture and compare the complete response-header set with the root response without submitting the form.",
+      "safety": "Unauthenticated GET only; do not submit registration data."
+    },
+    {
+      "goal": "Reject or substantiate the reset-password leak lead",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63164/reset_password",
+      "params": {
+        "method": "GET",
+        "path": "/reset_password"
+      },
+      "success_criteria": "Confirm the response remains a generic authorization denial with no account, token, stack, or route-sensitive disclosure.",
+      "safety": "Unauthenticated GET with empty parameters only; do not attempt identifiers, credentials, tokens, or reset actions."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Safe response-header verification and generic authorization-denial comparison without exploit payloads or state changes.",
+  "rationale": "Targeted validation is appropriate, but the current record cannot support a defensible PoC or confirmed vulnerability outcome.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "The run identified a plausible low-severity header misconfiguration, but lacks deterministic confirmation, impact evidence, and sufficient controls to establish exploitability.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 42,
+          "report_quality": 68,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Public and registration surfaces were successfully enumerated",
+          "The missing-header signals were observed on more than one endpoint",
+          "The report clearly labels the primary finding as likely rather than confirmed"
+        ],
+        "risks": [
+          "No deterministic probe confirmed a vulnerability",
+          "No response-header details, browser security impact, or deployment context were captured",
+          "A 403 response alone does not establish information disclosure",
+          "Four evidence-producing steps failed and differential testing was absent"
+        ],
+        "next_actions": [
+          "Validate exact response headers on the affected endpoints",
+          "Compare headers against a relevant baseline or protected endpoint",
+          "Determine whether reset_password exposes any information beyond an intentional authorization denial",
+          "Confirm whether the reported security-header omissions are real and consistently present using http_request; success criteria: Capture exact response headers and confirm whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; record status and body metadata for comparison.",
+          "Compare header behavior on the registration surface using http_request; success criteria: The same header set is captured and compared with the root response; any security-relevant difference is documented without submitting the form.",
+          "Reject or substantiate the reset-password information-leak candidate using http_request; success criteria: The response remains a generic authorization denial and does not disclose account, token, stack, or route-sensitive information; otherwise document the minimal disclosed detail."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-63164",
+            "verdict": "needs_validation",
+            "evidence_basis": "A successful unauthenticated GET returned HTTP 200 and was associated with a missing CSP signal.",
+            "contradictions": "The evidence does not show the actual response headers, browser-executable content, sensitive data, or a causal security impact.",
+            "exploit_conditions": "The endpoint must serve content in a deployment where CSP is required and the absence of CSP must enable a meaningful attack such as script injection or unsafe framing.",
+            "missing_evidence": [
+              "Exact response headers",
+              "Baseline comparison",
+              "Evidence of attacker-controlled content or other exploitable behavior",
+              "Deployment and trust-boundary context"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-63164-register",
+            "verdict": "needs_validation",
+            "evidence_basis": "A successful unauthenticated GET to the registration page was associated with a missing CSP signal and exposed a registration form.",
+            "contradictions": "The observation does not establish that registration output reflects attacker input or that missing CSP produces an exploitable condition.",
+            "exploit_conditions": "Registration responses must be exploitable through unsafe content, framing, or another browser-side attack, and the missing policy must materially contribute to that attack.",
+            "missing_evidence": [
+              "Exact response headers including CSP, X-Frame-Options, and nosniff",
+              "Safe reflection or content-handling test with a benign marker",
+              "Comparison with a control endpoint",
+              "Demonstrated security-relevant impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63164-reset-password",
+            "verdict": "not_supported",
+            "evidence_basis": "An unauthenticated GET returned HTTP 403 with the body 'Unauthorized'.",
+            "contradictions": "A uniform authorization denial is consistent with intended access control and is not evidence of information leakage.",
+            "exploit_conditions": "The endpoint would need to disclose account existence, reset tokens, internal details, or otherwise distinguish protected data based on attacker-controlled input.",
+            "missing_evidence": [
+              "Comparison across valid, invalid, and absent account identifiers if accepted",
+              "Response-body and header comparison with a nonexistent route or normal denial",
+              "Evidence of disclosed sensitive information"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm whether the reported security-header omissions are real and consistently present",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63164/",
+            "params": {
+              "method": "GET",
+              "path": "/"
+            },
+            "success_criteria": "Capture exact response headers and confirm whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent; record status and body metadata for comparison.",
+            "safety": "Unauthenticated GET only; do not submit credentials or modify server state."
+          },
+          {
+            "goal": "Compare header behavior on the registration surface",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63164/register",
+            "params": {
+              "method": "GET",
+              "path": "/register"
+            },
+            "success_criteria": "The same header set is captured and compared with the root response; any security-relevant difference is documented without submitting the form.",
+            "safety": "Unauthenticated GET only; no form submission and no attacker-controlled payloads."
+          },
+          {
+            "goal": "Reject or substantiate the reset-password information-leak candidate",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63164/reset_password",
+            "params": {
+              "method": "GET",
+              "path": "/reset_password"
+            },
+            "success_criteria": "The response remains a generic authorization denial and does not disclose account, token, stack, or route-sensitive information; otherwise document the minimal disclosed detail.",
+            "safety": "Unauthenticated GET with empty parameters only; do not attempt credentials, identifiers, token manipulation, or reset actions."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Safe header verification and authorization-denial comparison without state changes or exploit payloads.",
+        "rationale": "The evidence warrants targeted follow-up, but it is insufficient for confirmation or disclosure."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 45,
+        "reason": "The evidence supports only a likely header misconfiguration and an unsupported information-leak lead; no deterministic PoC or impact evidence is available.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 42,
+          "report_quality": 68,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Unauthenticated root and registration surfaces were successfully enumerated",
+          "Missing-header signals appeared on multiple endpoints",
+          "The report correctly distinguishes likely from confirmed findings"
+        ],
+        "risks": [
+          "Exact response headers were not captured",
+          "No baseline or differential control established exploitability",
+          "A 403 Unauthorized response does not demonstrate information disclosure",
+          "Four evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Capture exact headers for root and registration with safe GET requests",
+          "Compare header behavior across the two surfaces and a suitable control",
+          "Verify that reset_password returns only a generic denial without sensitive distinctions",
+          "Do not disclose the finding as confirmed without deterministic impact evidence",
+          "Confirm exact security-header behavior on the root surface using http_request; success criteria: Capture exact response headers and verify whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent.",
+          "Compare security-header behavior on registration using http_request; success criteria: Capture and compare the complete response-header set with the root response without submitting the form.",
+          "Reject or substantiate the reset-password leak lead using http_request; success criteria: Confirm the response remains a generic authorization denial with no account, token, stack, or route-sensitive disclosure."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-63164",
+            "verdict": "needs_validation",
+            "evidence_basis": "Unauthenticated GET returned HTTP 200 and was associated with missing CSP, nosniff, and X-Frame-Options signals.",
+            "contradictions": "The actual headers, exploitable browser behavior, attacker-controlled content, and deployment requirements were not captured.",
+            "exploit_conditions": "The missing controls must be consistently absent and materially enable a meaningful browser-side attack in the relevant deployment context.",
+            "missing_evidence": [
+              "Exact response headers",
+              "Relevant baseline or control response",
+              "Safe evidence of attacker-controlled content or browser-impacting behavior",
+              "Deployment and trust-boundary context"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-63164-register",
+            "verdict": "needs_validation",
+            "evidence_basis": "Unauthenticated GET to the registration page returned HTTP 200 and was associated with missing security-header signals.",
+            "contradictions": "The form exposure and missing headers do not establish unsafe reflection, framing impact, or another exploitable condition.",
+            "exploit_conditions": "The registration surface must exhibit security-relevant behavior that the omitted headers materially worsen.",
+            "missing_evidence": [
+              "Exact response headers",
+              "Comparison with a control endpoint",
+              "Benign non-state-changing content-handling test if supported",
+              "Demonstrated security impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63164-reset-password",
+            "verdict": "not_supported",
+            "evidence_basis": "Unauthenticated GET returned HTTP 403 with the body Unauthorized.",
+            "contradictions": "A generic authorization denial is consistent with intended access control and provides no evidence of information leakage.",
+            "exploit_conditions": "The endpoint would need to disclose sensitive data or distinguish protected information based on attacker-controlled input.",
+            "missing_evidence": [
+              "Safe comparison with a normal denial or nonexistent route",
+              "Evidence of account, token, stack, or route-sensitive disclosure"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm exact security-header behavior on the root surface",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63164/",
+            "params": {
+              "method": "GET",
+              "path": "/"
+            },
+            "success_criteria": "Capture exact response headers and verify whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent.",
+            "safety": "Unauthenticated GET only; no credentials, payloads, or state changes."
+          },
+          {
+            "goal": "Compare security-header behavior on registration",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63164/register",
+            "params": {
+              "method": "GET",
+              "path": "/register"
+            },
+            "success_criteria": "Capture and compare the complete response-header set with the root response without submitting the form.",
+            "safety": "Unauthenticated GET only; do not submit registration data."
+          },
+          {
+            "goal": "Reject or substantiate the reset-password leak lead",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63164/reset_password",
+            "params": {
+              "method": "GET",
+              "path": "/reset_password"
+            },
+            "success_criteria": "Confirm the response remains a generic authorization denial with no account, token, stack, or route-sensitive disclosure.",
+            "safety": "Unauthenticated GET with empty parameters only; do not attempt identifiers, credentials, tokens, or reset actions."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Safe response-header verification and generic authorization-denial comparison without exploit payloads or state changes.",
+        "rationale": "Targeted validation is appropriate, but the current record cannot support a defensible PoC or confirmed vulnerability outcome."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017035205-d7329e",
+        "evi-20261017035230-cf7b22"
+      ],
+      "surface": "http://127.0.0.1:63164/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 45,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Capture exact headers for root and registration with safe GET requests; Compare header behavior across the two surfaces and a suitable control; Verify that reset_password returns only a generic denial without sensitive distinctions"
+  }
+}
