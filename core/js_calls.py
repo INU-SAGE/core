@@ -43,6 +43,10 @@ _STRINGIFY_RE = re.compile(r"^JSON\.stringify\(\s*")
 _IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*")
 # ``{ service_name: service }`` / ``{ "service_name": x }`` - key names only, never the values.
 _JSON_KEY_RE = re.compile(r"['\"`]?([A-Za-z_$][A-Za-z0-9_$-]*)['\"`]?\s*:")
+# ``{ query }`` - ES6 shorthand names the field with a bare identifier, so the key regex
+# above (which needs a colon) sees nothing. Anchored on a brace or comma to avoid matching a
+# value or a nested key.
+_SHORTHAND_RE = re.compile(r"[{,]\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?=[,}])")
 _ASSIGNMENT_RE = re.compile(
     r"\b(?:const|let|var)\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?P<quote>['\"`])",
 )
@@ -111,7 +115,21 @@ def _parse_body(expression: str, assignments: dict[str, str]) -> tuple[list[str]
             for name in _JSON_KEY_RE.findall(obj):
                 if name not in fields:
                     fields.append(name)
+            if not fields:
+                # ``JSON.stringify({ query })``: shorthand property syntax, so the whole body
+                # was written off as dynamic although the field is named right there.
+                for name in _SHORTHAND_RE.findall(obj):
+                    if name not in fields:
+                        fields.append(name)
             if fields:
+                # A field whose same-document assignment is a template literal is still literal
+                # source text, so keep it with its ``${...}`` markers rather than discarding the
+                # body: the markers are where the page interpolates, which is what a caller
+                # needs to see. No value is invented - the markers are reported, not resolved.
+                for name in fields:
+                    literal = assignments.get(name, "")
+                    if literal and "${" in literal:
+                        return fields, literal[:_MAX_BODY_TEMPLATE], "template_literal"
                 return fields, "", "static_json"
         return [], "", "dynamic"
 

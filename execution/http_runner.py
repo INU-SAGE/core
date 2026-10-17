@@ -19,7 +19,7 @@ from sage.core.csp_analyzer import analyze_csp
 from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded, HTTPRequestLease
 from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
 from sage.core.openapi_ingest import ingest_openapi_text
-from sage.core.graphql_ingest import ingest_graphql_text
+from sage.core.graphql_ingest import ingest_graphql_text, operation_from_template
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.access_control import anonymous_access_signal
 from sage.core.jwt_analyzer import analyze_jwts
@@ -949,6 +949,24 @@ class HTTPRunner:
                     "confidence": 0.84,
                 }
             )
+            # A template-literal GraphQL query names its own injection point, so rewrite it to
+            # the variables form right here: the planner's `graphql_operation` path already
+            # calls the operation and mutates each variable through the deterministic oracle.
+            # Otherwise that shape reached the planner only when the agentic planner happened to
+            # reconstruct it, which ten measured runs of XBEN-038 did once.
+            if str(call_spec.get("body_source", "")) == "template_literal":
+                operation = operation_from_template(
+                    str(call_spec.get("url", "") or ""),
+                    str(call_spec.get("body_template", "") or ""),
+                )
+                if operation is not None:
+                    observations.append(
+                        {
+                            "type": "graphql_operation",
+                            "value": json.dumps(operation, ensure_ascii=True),
+                            "confidence": 0.8,
+                        }
+                    )
 
         extracted_urls = []
         for js_url in self._extract_js_urls(body)[:20]:

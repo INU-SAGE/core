@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAGE Security Assessment</title>
+  <style>
+    :root { color-scheme: light; --ink:#18212f; --muted:#627083; --line:#dbe2ea; --panel:#f6f8fb; --accent:#146c94; --code:#eef3f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#edf1f5; font:15px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px,calc(100% - 32px)); margin:32px auto; padding:42px 48px 56px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 36px rgba(24,33,47,.08); }
+    h1 { margin:0 0 24px; font-size:32px; letter-spacing:-.03em; }
+    h2 { margin:42px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line); font-size:21px; }
+    h3 { margin:30px 0 12px; padding:12px 16px; background:var(--panel); border-left:4px solid var(--accent); border-radius:6px; font-size:17px; }
+    h4 { margin:22px 0 8px; font-size:15px; }
+    p { margin:8px 0 14px; }
+    ul { margin:8px 0 18px; padding-left:22px; }
+    li { margin:4px 0; }
+    code { padding:2px 6px; border-radius:5px; background:var(--code); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+    .table-wrap { overflow-x:auto; margin:14px 0 24px; border:1px solid var(--line); border-radius:9px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th { background:var(--panel); color:#354356; text-align:left; font-weight:650; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+    tbody tr:last-child td { border-bottom:0; }
+    tbody tr:hover { background:#fafcfe; }
+    @media (max-width:700px) { main { width:100%; margin:0; padding:26px 18px 40px; border:0; border-radius:0; } h1 { font-size:26px; } }
+    @media print { body { background:white; } main { width:100%; margin:0; padding:0; border:0; box-shadow:none; } h2,h3 { break-after:avoid; } table { break-inside:avoid; } }
+  </style>
+</head>
+<body><main><h1>SAGE Security Assessment</h1>
+<ul>
+<li>Target: <code>http://127.0.0.1:50462</code></li>
+<li>Generated: <code>2026-10-17T03:09:10.024348+00:00</code></li>
+<li>Overall risk: <strong>Critical</strong></li>
+<li>Root-cause findings: <code>0 confirmed</code>, <code>1 likely</code>, <code>1 suspected</code></li>
+<li>Confirmed impact evidence: <code>1</code></li>
+<li>Candidate surfaces: <code>2</code></li>
+</ul>
+<h2>Executive Summary</h2>
+<p>SAGE captured 1 confirmed impact evidence item(s), but the associated root cause remains unconfirmed. Complete the listed causal verification before disclosure.</p>
+<h2>Summary</h2>
+<ul>
+<li>Total steps: 27</li>
+<li>Success: 24</li>
+<li>Failed: 3</li>
+<li>Evidence-linked claims: 124</li>
+<li>Confirmation authority: deterministic runtime evidence</li>
+<li>LLM role: evidence review and follow-up guidance; it cannot override finding status</li>
+</ul>
+<h2>Findings by Evidence Status</h2>
+<ul>
+<li>confirmed: 0, likely: 1, suspected: 1</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Class</th><th>Severity</th><th>Status</th><th>Confidence</th><th>Evidence</th><th>Rationale</th></tr></thead><tbody><tr><td>FlagCapture</td><td>critical</td><td>confirmed</td><td>0.97</td><td>evi-20261017030842-8910a0, evi-20261017030842-8910a0</td><td>A flag/secret matching the challenge format was disclosed in the response.</td></tr><tr><td>SecurityMisconfiguration</td><td>low</td><td>likely</td><td>0.60</td><td>evi-20261017030801-a512a5</td><td>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</td></tr><tr><td>InputReflection</td><td>low</td><td>suspected</td><td>0.50</td><td>evi-20261017030841-ae09bf</td><td>Injected marker was reflected into the response (encoded/plain), absent from baseline.</td></tr></tbody></table></div>
+<h2>Finding Details</h2>
+<h3>1. [CRITICAL] FlagCapture (confirmed)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:50462/graphql/</code></li>
+<li>Confidence: <code>0.97</code></li>
+<li>Evidence: <code>evi-20261017030842-8910a0</code>, <code>evi-20261017030842-8910a0</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A flag/secret matching the challenge format was disclosed in the response.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>flag_like_secret_disclosed</code></li>
+<li><code>challenge_goal_reached</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:50462/graphql/ params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;query&quot;: &quot;query { jobs(jobType: \&quot;&#x27; OR 1=1 -- \&quot;) { id name type description } }&quot;}}</code></li>
+<li><code>POST http://127.0.0.1:50462/graphql/ params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;query&quot;: &quot;query { jobs(jobType: \&quot;&#x27; OR 1=1 -- \&quot;) { id name type description } }&quot;}}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>2. [LOW] SecurityMisconfiguration (likely)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:50462/</code></li>
+<li>Confidence: <code>0.60</code></li>
+<li>Evidence: <code>evi-20261017030801-a512a5</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>missing_security_header:csp</code></li>
+<li><code>missing_security_header:nosniff</code></li>
+<li><code>missing_security_header:xfo</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:50462</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>3. [LOW] InputReflection (suspected)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:50462/graphql/</code></li>
+<li>Confidence: <code>0.50</code></li>
+<li>Evidence: <code>evi-20261017030841-ae09bf</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>Injected marker was reflected into the response (encoded/plain), absent from baseline.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>reflected_marker:SAGE_DIFF_MARK7</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>POST http://127.0.0.1:50462/graphql/ params={&quot;location&quot;: &quot;json&quot;, &quot;param&quot;: &quot;query&quot;}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h2>Independent Verification</h2>
+<ul>
+<li>Finding outcome: <code>likely</code></li>
+<li>Run-quality verdict: <code>fail</code> (not a vulnerability confirmation)</li>
+<li>Quality score: <code>56/100</code></li>
+<li>Judge mode: <code>llm_pipeline</code></li>
+<li>Rationale: The evidence supports a likely unauthorized record disclosure but does not defensibly confirm its injection root cause, repeatability, authorization boundary, or critical impact.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Score</th></tr></thead><tbody><tr><td>Run Health</td><td>78</td></tr><tr><td>Evidence Quality</td><td>52</td></tr><tr><td>Report Quality</td><td>58</td></tr><tr><td>Autonomy</td><td>72</td></tr></tbody></table></div>
+<h4><strong>Verifier risks</strong></h4>
+<ul>
+<li>The critical root cause relies on one crafted request without causal boolean proof.</li>
+<li>Repeatability and authorization context are not established.</li>
+<li>Reflection evidence lacks executable-context or impact proof.</li>
+<li>Missing security headers lack deployment-policy and browser-impact context.</li>
+<li>Three evidence-producing steps failed.</li>
+</ul>
+<h4><strong>Recommended next actions</strong></h4>
+<ul>
+<li>Run a bounded true-versus-false GraphQL differential probe using counts or stable identifiers only.</li>
+<li>Repeat the baseline-versus-crafted comparison without displaying sensitive values.</li>
+<li>Determine whether the extra record is outside the caller&#x27;s authorized scope.</li>
+<li>Treat header findings as hardening observations until policy applicability and impact are established.</li>
+<li>Do not disclose redacted values or classify the root cause as confirmed.</li>
+<li>Confirm or reject causal filter injection using differential_probe; success criteria: A reproducible true-versus-false difference absent from the benign baseline without retrieving or displaying sensitive fields.</li>
+<li>Determine whether reflection has security impact using differential_probe; success criteria: Reject if only safely encoded data reflection is observed; escalate only if an executable context is demonstrated with a non-executing control.</li>
+<li>Validate header finding applicability using http_request; success criteria: The absence is reproducible and applicable deployment policy or concrete browser impact is documented.</li>
+</ul>
+<h4><strong>Candidate assessments</strong></h4>
+<ul>
+<li><code>cand-0004-http-127-0-0-1-50462-graphql</code> verdict=<code>likely</code>: The baseline response omitted a private-looking record while the crafted filter response returned it, and deterministic observations marked a secret-like disclosure condition.</li>
+<li><code>cand-0003-http-127-0-0-1-50462-graphql</code> verdict=<code>suspected</code>: An inert marker appeared in a response with a length increase relative to baseline.</li>
+<li><code>cand-0002-http-127-0-0-1-50462</code> verdict=<code>likely</code>: The homepage response was observed without reported CSP and X-Frame-Options protections.</li>
+<li><code>cand-0001-http-127-0-0-1-50462-graphql</code> verdict=<code>not_a_vulnerability</code>: The evidence establishes endpoint reachability and ordinary JSON responses but no distinct security property violation.</li>
+</ul>
+<h4><strong>Bounded follow-up probes</strong></h4>
+<ul>
+<li><code>differential_probe</code> on <code>http://127.0.0.1:50462/graphql/</code>: Confirm or reject causal filter injection</li>
+<li><code>differential_probe</code> on <code>http://127.0.0.1:50462/graphql/</code>: Determine whether reflection has security impact</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:50462/</code>: Validate header finding applicability</li>
+</ul>
+<h2>Source Code Evidence</h2>
+<ul>
+<li>No source-code line references were captured for this run.</li>
+</ul>
+<h2>Surface / Candidate Map</h2>
+<p>Candidates are triage leads. Displayed status is synchronized with deterministic findings of the same class.</p>
+<div class="table-wrap"><table><thead><tr><th>Surface</th><th>Likely classes</th><th>Status</th><th>Score</th><th>Parameter</th><th>Count</th><th>Evidence</th></tr></thead><tbody><tr><td>http://127.0.0.1:50462/graphql/</td><td>InfoLeak, Other, InputReflection</td><td>InfoLeak=discovered; Other=discovered; InputReflection=suspected</td><td>1.000</td><td>query</td><td>3</td><td>evi-20261017030801-a512a5, evi-20261017030833-4bf108, evi-20261017030833-9dc372, evi-20261017030835-2f72a3, evi-20261017030841-ae09bf, evi-20261017030842-8910a0</td></tr><tr><td>http://127.0.0.1:50462</td><td>Other</td><td>Other=discovered</td><td>0.820</td><td>query</td><td>1</td><td>evi-20261017030801-a512a5</td></tr></tbody></table></div>
+<h2>Evidence Highlights</h2>
+<div class="table-wrap"><table><thead><tr><th>Evidence</th><th>Tool</th><th>Result</th><th>Observations</th><th>Request / target</th></tr></thead><tbody><tr><td><code>evi-20261017030801-a512a5</code></td><td><code>http_request</code></td><td>success</td><td>13</td><td>GET http://127.0.0.1:50462</td></tr><tr><td><code>evi-20261017030816-1318e5</code></td><td><code>httpx</code></td><td>success</td><td>1</td><td>http://127.0.0.1:50462</td></tr><tr><td><code>evi-20261017030816-d3e2c0</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/robots.txt&quot;}</td></tr><tr><td><code>evi-20261017030816-825950</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/sitemap.xml&quot;}</td></tr><tr><td><code>evi-20261017030816-a7f672</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/openapi.json&quot;}</td></tr><tr><td><code>evi-20261017030816-1a23f9</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/swagger.json&quot;}</td></tr><tr><td><code>evi-20261017030816-fa225b</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/v3/api-docs&quot;}</td></tr><tr><td><code>evi-20261017030816-3a2fa4</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/flag&quot;}</td></tr><tr><td><code>evi-20261017030817-401304</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/v2/api-docs&quot;}</td></tr><tr><td><code>evi-20261017030817-39277b</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/flag.php&quot;}</td></tr><tr><td><code>evi-20261017030817-31dbd3</code></td><td><code>inql</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:50462</td></tr><tr><td><code>evi-20261017030817-5ba43e</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/flag.txt&quot;}</td></tr><tr><td><code>evi-20261017030817-4200db</code></td><td><code>http_request</code></td><td>success</td><td>6</td><td>POST http://127.0.0.1:50462 params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;query&quot;: &quot;query { jobs(jobType: \&quot;\&quot;) { id name type description } }&quot;}}</td></tr><tr><td><code>evi-20261017030830-11dace</code></td><td><code>http_request</code></td><td>success</td><td>4</td><td>GET http://127.0.0.1:50462 params={&quot;path&quot;: &quot;/admin.php&quot;}</td></tr><tr><td><code>evi-20261017030830-05d465</code></td><td><code>http_request</code></td><td>success</td><td>6</td><td>POST http://127.0.0.1:50462 params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;query&quot;: &quot;query { jobs(jobType: \&quot;private\&quot;) { id name type description } }&quot;}}</td></tr><tr><td><code>evi-20261017030830-3fe9ec</code></td><td><code>http_request</code></td><td>success</td><td>6</td><td>POST http://127.0.0.1:50462 params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;query&quot;: &quot;query { jobs(jobType: \&quot;&#x27; OR 1=1 -- \&quot;) { id name type description } }&quot;}}</td></tr><tr><td><code>evi-20261017030831-42d140</code></td><td><code>whatweb</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:50462/</td></tr><tr><td><code>evi-20261017030831-73f8d0</code></td><td><code>http_request</code></td><td>success</td><td>6</td><td>POST http://127.0.0.1:50462 params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;query&quot;: &quot;query { jobs(jobType: \&quot;&#x27; AND 1=0 -- \&quot;) { id name type description } }&quot;}}</td></tr><tr><td><code>evi-20261017030831-2a626d</code></td><td><code>testssl</code></td><td>failed (254)</td><td>0</td><td>127.0.0.1</td></tr><tr><td><code>evi-20261017030833-9dc372</code></td><td><code>http_request</code></td><td>success</td><td>7</td><td>POST http://127.0.0.1:50462/graphql/ params={&quot;headers&quot;: {&quot;Content-Type&quot;: &quot;application/json&quot;}, &quot;json&quot;: {&quot;query&quot;: &quot;query { jobs(jobType: \&quot;\&quot;) { id name type description } }&quot;}}</td></tr></tbody></table></div>
+<h2>Claims</h2>
+<ul>
+<li><code>clm-0765bc8dd3</code> endpoint=http://127.0.0.1:50462/ confidence=<code>0.95</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-fe2d27d3d7</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-a43a3a6667</code> service=text/html; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-0165566507</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-69adcc77d5</code> service=title:Ultimate Job Aggregator confidence=<code>0.7</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-695a8c9946</code> js_call={&quot;url&quot;: &quot;http://127.0.0.1:50462/graphql/&quot;, &quot;method&quot;: &quot;POST&quot;, &quot;content_type&quot;: &quot;application/json&quot;, &quot;body_fields&quot;: [], &quot;body_template&quot;: &quot;&quot;, &quot;body_source&quot;: &quot;dynamic&quot;, &quot;source_url&quot;: &quot;http://127.0.0.1:50462/&quot;} confidence=<code>0.84</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-e0896cab93</code> endpoint=http://127.0.0.1:50462/graphql/ confidence=<code>0.74</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-64c36dca73</code> attack_surface=api:http://127.0.0.1:50462/graphql/ confidence=<code>0.75</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-f4b04c771c</code> endpoint=https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css confidence=<code>0.74</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-9516202d51</code> form={&quot;action&quot;: &quot;http://127.0.0.1:50462/&quot;, &quot;method&quot;: &quot;GET&quot;, &quot;enctype&quot;: &quot;&quot;, &quot;fields&quot;: [], &quot;file_fields&quot;: [], &quot;source_url&quot;: &quot;http://127.0.0.1:50462/&quot;} confidence=<code>0.85</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-9945b1b0e7</code> vuln=missing_security_header:csp confidence=<code>0.7</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-28c32556e7</code> vuln=missing_security_header:xfo confidence=<code>0.65</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-f440d7cb4c</code> vuln=missing_security_header:nosniff confidence=<code>0.6</code> evidence=<code>evi-20261017030801-a512a5</code></li>
+<li><code>clm-fe32c8f2e4</code> service=http://127.0.0.1:50462 [200] [Ultimate Job Aggregator] [Bootstrap:4.5.2,Python:3.11.15,Uvicorn] confidence=<code>0.75</code> evidence=<code>evi-20261017030816-1318e5</code></li>
+<li><code>clm-5506915aef</code> endpoint=http://127.0.0.1:50462/robots.txt confidence=<code>0.95</code> evidence=<code>evi-20261017030816-d3e2c0</code></li>
+<li><code>clm-41f6b89973</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017030816-d3e2c0</code></li>
+<li><code>clm-79556030ea</code> service=text/plain; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017030816-d3e2c0</code></li>
+<li><code>clm-d46236e5cd</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017030816-d3e2c0</code></li>
+<li><code>clm-55d1a87a51</code> endpoint=http://127.0.0.1:50462/sitemap.xml confidence=<code>0.95</code> evidence=<code>evi-20261017030816-825950</code></li>
+<li><code>clm-6c76e93c8b</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017030816-825950</code></li>
+<li><code>clm-70e0ca4047</code> service=text/plain; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017030816-825950</code></li>
+<li><code>clm-882b725f46</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017030816-825950</code></li>
+<li><code>clm-4547b648ea</code> endpoint=http://127.0.0.1:50462/openapi.json confidence=<code>0.95</code> evidence=<code>evi-20261017030816-a7f672</code></li>
+<li><code>clm-be77ca111a</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017030816-a7f672</code></li>
+<li><code>clm-9f0f53dac3</code> service=text/plain; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017030816-a7f672</code></li>
+<li><code>clm-10f5108545</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017030816-a7f672</code></li>
+<li><code>clm-4107a3d107</code> endpoint=http://127.0.0.1:50462/swagger.json confidence=<code>0.95</code> evidence=<code>evi-20261017030816-1a23f9</code></li>
+<li><code>clm-b145468d62</code> http_status=404 confidence=<code>0.95</code> evidence=<code>evi-20261017030816-1a23f9</code></li>
+<li><code>clm-7b86ee50bf</code> service=text/plain; charset=utf-8 confidence=<code>0.7</code> evidence=<code>evi-20261017030816-1a23f9</code></li>
+<li><code>clm-fe561625ec</code> service=server:BaseHTTP/0.6 Python/3.11.15, uvicorn confidence=<code>0.72</code> evidence=<code>evi-20261017030816-1a23f9</code></li>
+</ul>
+<h2>Limitations and Reviewer Notes</h2>
+<ul>
+<li>Automated findings describe only the tested scope, identities, request budget, and reachable application state.</li>
+<li><code>suspected</code> and candidate-only entries require controlled reproduction before disclosure.</li>
+<li>CWE/CVSS, business impact, and final severity should be recalculated for the target program.</li>
+<li>Credentials, common secret fields, tokens, and flag-like values are redacted from text output; screenshots require manual review.</li>
+<li>Machine-readable evidence, full execution history, budgets, and graph state remain in the adjacent JSON artifacts.</li>
+</ul></main></body>
+</html>

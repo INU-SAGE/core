@@ -7,6 +7,7 @@ import json
 from sage.core.graphql_ingest import (
     ingest_graphql_text,
     looks_like_introspection,
+    operation_from_template,
     operation_requests,
     parse_introspection,
 )
@@ -125,3 +126,53 @@ def test_operation_requests_helper_and_ingest_text():
 def test_ingest_text_ignores_non_introspection():
     assert ingest_graphql_text('{"data":{"me":{"id":1}}}', "https://t/graphql") == []
     assert ingest_graphql_text("not json", "https://t/graphql") == []
+
+
+_TEMPLATE = """
+    query {
+        jobs(jobType: "${jobType}") {
+            id
+            name
+        }
+    }
+"""
+
+
+def test_template_literal_query_becomes_a_variables_request():
+    """An interpolation quoted in an argument position names a string injection point.
+
+    XBEN-038's page builds its query this way. Rewriting it to the variables form gives the
+    deterministic oracle a variable to mutate while the operation stays intact - the agentic
+    planner reconstructed the same shape, but only in 1 of 10 measured runs.
+    """
+    op = operation_from_template("http://example.com/graphql/", _TEMPLATE)
+    assert op is not None
+    assert op["endpoint"] == "http://example.com/graphql/"
+    assert op["request"]["query"] == (
+        "query($jobType: String!) { jobs(jobType: $jobType) { id name } }"
+    )
+    assert op["request"]["variables"] == {"jobType": "1"}
+
+
+def test_template_with_an_uncovered_interpolation_is_refused():
+    """A leftover `${...}` would be sent as literal text and make the query invalid."""
+    template = '''
+    query {
+        jobs(jobType: "${jobType}", limit: ${limit}) { id }
+    }
+    '''
+    assert operation_from_template("http://example.com/graphql/", template) is None
+
+
+def test_template_that_already_declares_variables_is_refused():
+    """The page already passes variables, so merging declarations would be guesswork."""
+    template = '''
+    query($other: String!) {
+        jobs(jobType: "${jobType}", other: $other) { id }
+    }
+    '''
+    assert operation_from_template("http://example.com/graphql/", template) is None
+
+
+def test_template_without_an_interpolated_argument_is_refused():
+    assert operation_from_template("http://example.com/graphql/", "query { jobs { id } }") is None

@@ -587,3 +587,75 @@ LLM 의 후속 호출은 변수에 payload 가 들어있고 payload 는 baseline
 - `test_payload_bearing_graphql_variable_is_not_used_as_a_baseline`
 
 전체 스위트 1008 통과, 2 skip. 5 회 측정 대기 중.
+
+## 23. 수정 8 은 입력이 없었다 — 그리고 038 의 결정적 해법
+
+`gql_repeat3.tsv` — 수정 8 적용 후 038 × 5 회. introspection 0/5, 확정 0/5.
+아티팩트에서 변수 오라클을 직접 세어보니 **5 회 모두 0 개**였다. 이유는 같은 표에 있다:
+
+| 실행 | 스텝 | LLM 의 `variables` GraphQL POST | 변수 오라클 | `query` 전체 프로브 |
+|---:|---:|---:|---:|---:|
+| 1 | 17 | **0** | 0 | 0 |
+| 2 | 27 | **0** | 0 | 2 |
+| 3 | 27 | **0** | 0 | 2 |
+| 4 | 17 | **0** | 0 | 1 |
+| 5 | 17 | **0** | 0 | 0 |
+
+**이번 5 회에서는 LLM 이 그 올바른 쿼리를 한 번도 제안하지 않았다.** `gql_repeat2` run 1 에서는
+제안했다. 수정 8 은 유도할 오퍼레이션이 없었으므로 발동할 수 없었다.
+
+여기서 지금까지 쫓던 모든 변동성(예산, 순서, 게이트)의 뿌리가 드러난다 —
+**LLM 제안의 비결정성**이다. 10 회 측정에서 올바른 공격은 1 회 나타났다.
+
+매 실행 반드시 존재하는 신호는 step 1 의 `js_call` 하나뿐이고, 그 값은 이랬다:
+
+```json
+{"url": ".../graphql/", "method": "POST", "content_type": "application/json",
+ "body_fields": [], "body_template": "", "body_source": "dynamic"}
+```
+
+랩 페이지(`app/static/index.html`)의 실제 코드:
+
+```js
+const jobType = document.getElementById('job-type').value;
+const query = `query { jobs(jobType: "${jobType}") { ... } }`;
+fetch('/graphql/', { method:'POST', ..., body: JSON.stringify({ query }) })
+```
+
+두 가지가 겹쳐 바디가 통째로 버려졌다:
+
+1. `JSON.stringify({ query })` 는 **ES6 단축 속성**이고, `_JSON_KEY_RE` 는 콜론을 요구한다
+   → `body_fields` 가 비고 `dynamic` 으로 분류된다.
+2. `query` 의 할당은 템플릿 리터럴이라 `${` 가 있어 폐기된다 → `body_template` 이 빈다.
+
+**그런데 보간 지점이 바로 주입 지점이다.** 인용부호 안의 `${jobType}` 은 인자 위치에
+있으므로 그 인자는 문자열이다. 이것은 추측이 아니라 소스에 문자 그대로 적혀 있다.
+
+### 수정 9 — 세 계층
+
+| 계층 | 변경 |
+|---|---|
+| `core/js_calls.py` | 단축 속성을 필드로 인식하고, 템플릿 리터럴을 `${...}` 마커째로 `body_source="template_literal"` 로 노출 |
+| `core/graphql_ingest.py` | `operation_from_template()` — 템플릿을 변수 형태로 재작성 |
+| `execution/http_runner.py` | 그 결과를 `graphql_operation` 관측으로 발행 |
+
+실제 랩 페이지에 돌린 결과:
+
+```
+query($jobType: String!) { jobs(jobType: $jobType) { id name type description } }
+variables: {"jobType": "1"}
+```
+
+**LLM 이 1/10 로 재구성했던 것과 동일한 오퍼레이션을 결정적으로 얻는다.**
+그리고 `graphql_operation` 이 발행되면 `planner.py:1393` 의 **기존 블록**이 그대로 받아
+오퍼레이션을 호출하고 각 변수에 `param_path: ["variables", arg]` 오라클을 건다 —
+새 프로브 능력을 만들 필요가 없다.
+
+재작성은 모호하면 포기한다: 페이지가 이미 변수 블록을 선언한 경우, 그리고 커버하지 못한
+`${...}` 가 남는 경우(리터럴 텍스트로 전송되어 쿼리가 깨진다)다.
+
+`js_calls.py` 의 모듈 계약("값을 발명하지 않는다")은 지켰다 — 마커를 **보고**할 뿐
+해석하지 않는다.
+
+고정 테스트 7 개를 추가했고, 세 계층 각각을 되돌리면 해당 테스트가 실패하는 것을 확인했다.
+전체 스위트 1015 통과, 2 skip. 5 회 측정 대기 중.

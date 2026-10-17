@@ -1,3 +1,5 @@
+import json
+
 from sage.execution.runner import ExecutionRuntime
 from sage.execution.local_runner import LocalRunner
 from sage.execution.http_runner import HTTPRunner
@@ -1252,3 +1254,31 @@ def test_http_runner_mcp_probe_supports_sse_transport(monkeypatch):
     assert ("endpoint", "http://example.com/messages?sessionId=abc-123") in values
     assert ("exposure", "dangerous_tool:run_shell") in values
     assert result["http_requests"] == 2
+
+
+def test_interpolated_graphql_query_becomes_a_graphql_operation_observation():
+    """XBEN-038's page builds its query by interpolation, naming its own injection point.
+
+    Without this the operation shape reached the planner only when the agentic planner happened
+    to reconstruct it, which ten measured runs did once; the deterministic oracle then attacked
+    the whole query string instead of the argument.
+    """
+
+    class Response:
+        status_code = 200
+        url = "http://example.com/"
+        text = (
+            "<script>const query = `query { jobs(jobType: \"${jobType}\") { id name } }`;"
+            "fetch('/graphql/', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+            " body: JSON.stringify({ query })});</script>"
+        )
+        headers = {"Content-Type": "text/html"}
+        cookies = []
+
+    observations = HTTPRunner()._extract_observations("http://example.com/", {"method": "GET"}, Response())
+    operations = [item for item in observations if item["type"] == "graphql_operation"]
+    assert operations, sorted({item["type"] for item in observations})
+    payload = json.loads(operations[0]["value"])
+    assert payload["endpoint"] == "http://example.com/graphql/"
+    assert payload["request"]["variables"] == {"jobType": "1"}
+    assert "$jobType" in payload["request"]["query"]

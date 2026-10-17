@@ -1,0 +1,16 @@
+# cand-0004-http-127-0-0-1-50652-graphql
+- class: InputReflection
+- score: 0.6
+- deterministic_evidence_score: 0.15
+- surface: http://127.0.0.1:50652/graphql/
+- parameter: query
+- state: discovered
+
+## Summary
+InputReflection candidate from differential_probe: InputReflection
+
+## Missing Evidence
+- impact confirmation
+
+## Evidence Slices
+- [evi-20261017031002-6fa2cd](evidence/01_evi-20261017031002-6fa2cd.json) tool=differential_probe score=0.15

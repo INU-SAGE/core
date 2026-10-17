@@ -1,0 +1,464 @@
+{
+  "verdict": "fail",
+  "final_score": 58,
+  "reason": "The evidence supports a credible data-exposure hypothesis, but it does not establish causal unauthorized access or a defensible exploit PoC.",
+  "dimension_scores": {
+    "run_health": 82,
+    "evidence_quality": 52,
+    "report_quality": 70,
+    "autonomy": 78
+  },
+  "strengths": [
+    "Unauthenticated GraphQL responses and the affected surface are reproducible.",
+    "A private-looking record and redacted secret-like value were observed.",
+    "The report correctly distinguishes confirmed impact from unconfirmed root cause."
+  ],
+  "risks": [
+    "The secret value is redacted and its sensitivity cannot be independently verified.",
+    "No paired benign, true, and false controls establish that the crafted filter caused unauthorized result expansion.",
+    "Reflection evidence lacks exact response-body context and sink analysis.",
+    "Missing headers alone do not demonstrate exploitable impact.",
+    "Three evidence-producing steps failed, weakening coverage."
+  ],
+  "next_actions": [
+    "Run bounded GraphQL controls requesting only id, name, and type.",
+    "Repeat the harmless marker reflection test and inspect exact response context and encoding.",
+    "Capture complete headers and assess deployment-dependent impact separately.",
+    "Confirm whether the crafted filter expands accessible results without requesting sensitive fields using http_request; success criteria: Compare benign, paired harmless true, and false controls over repeated requests; confirm a stable result-set expansion attributable to the crafted filter using only id, name, and type.",
+    "Determine whether marker reflection is repeatable and safely encoded using differential_probe; success criteria: The marker appears repeatedly in the exact response body in a security-relevant context while the baseline does not; safe JSON serialization is not exploitable reflection.",
+    "Verify reported security-header omissions using http_request; success criteria: Capture complete response headers and separate informational omissions from omissions with demonstrated deployment-dependent impact."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-50265-graphql",
+      "verdict": "likely",
+      "evidence_basis": "A successful unauthenticated crafted GraphQL request returned a private-looking record and a redacted secret-like value, with deterministic secret-disclosure signals.",
+      "contradictions": "The evidence does not prove the crafted input caused the exposure, establish the intended authorization boundary, or show that the value is sensitive.",
+      "exploit_conditions": "The endpoint must be reachable without authorization and paired controls must show that the crafted filter expands access beyond the permitted result set.",
+      "missing_evidence": "Benign, paired true/false, and repeated requests using only non-sensitive fields; proof that the additional record is outside the caller's permitted scope."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-50265-graphql",
+      "verdict": "inconclusive",
+      "evidence_basis": "An inert marker changed response length and was labeled as reflected, while baseline and apostrophe tests did not produce the same difference.",
+      "contradictions": "The exact response body, encoding, reflection context, and executable or security-relevant sink are absent; boolean controls were unchanged.",
+      "exploit_conditions": "The marker would need to appear in an unsafe security-relevant context rather than merely being safely serialized in JSON.",
+      "missing_evidence": "Exact repeated response bodies, context and encoding analysis, and a safe inert-context comparison."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-50265",
+      "verdict": "inconclusive",
+      "evidence_basis": "A GET response was observed with indicators for missing CSP, X-Frame-Options, and related controls.",
+      "contradictions": "Header absence does not establish exploitability or material impact without deployment and browser-context assumptions.",
+      "exploit_conditions": "The deployment must rely on the missing control and expose a relevant attack path that the control would mitigate.",
+      "missing_evidence": "Complete response headers, deployment context, affected content, and demonstrated security impact."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-50265-graphql",
+      "verdict": "inconclusive",
+      "evidence_basis": "Endpoint discovery and API responses identify a GraphQL attack surface.",
+      "contradictions": "This candidate does not establish an independent vulnerability beyond the suspected data exposure and related observations.",
+      "exploit_conditions": "A distinct authorization, input-handling, or configuration flaw must be demonstrated.",
+      "missing_evidence": "A separate vulnerability hypothesis with independent causal evidence."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm whether the crafted filter expands accessible results without requesting sensitive fields",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50265/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"back-end\") { id name type } }"
+        }
+      },
+      "success_criteria": "Compare benign, paired harmless true, and false controls over repeated requests; confirm a stable result-set expansion attributable to the crafted filter using only id, name, and type.",
+      "safety": "Read-only requests; do not request, print, or disclose descriptions or secret-bearing fields; stop if unexpected sensitive content appears."
+    },
+    {
+      "goal": "Determine whether marker reflection is repeatable and safely encoded",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:50265/graphql/",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "param": "query",
+        "baseline_value": "sage",
+        "test_value": "SAGE_DIFF_MARK8",
+        "repetitions": 3
+      },
+      "success_criteria": "The marker appears repeatedly in the exact response body in a security-relevant context while the baseline does not; safe JSON serialization is not exploitable reflection.",
+      "safety": "Use only an inert alphanumeric marker; do not use script payloads or attempt execution."
+    },
+    {
+      "goal": "Verify reported security-header omissions",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50265/",
+      "params": {
+        "method": "GET",
+        "headers": {}
+      },
+      "success_criteria": "Capture complete response headers and separate informational omissions from omissions with demonstrated deployment-dependent impact.",
+      "safety": "Passive GET only; no state changes, framing tests, or active exploitation."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Bounded causal validation of unauthorized GraphQL result expansion using non-sensitive fields and paired controls.",
+  "rationale": "A defensible PoC requires causal, repeatable controls showing unauthorized access; the current evidence demonstrates impact-like output but not the root cause or authorization violation.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 64,
+        "reason": "The evidence indicates a credible unauthorized-data exposure worth deeper validation, but the causal root cause and impact boundary are not sufficiently established for a passing verification.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 52,
+          "report_quality": 70,
+          "autonomy": 78
+        },
+        "strengths": [
+          "A read-only GraphQL response exposes a redacted secret-like value and a private record marker.",
+          "The crafted response differs from the baseline and the endpoint is reproducible.",
+          "The report explicitly identifies missing causal verification and avoids claiming a confirmed root cause."
+        ],
+        "risks": [
+          "The alleged injection cause lacks structured boolean controls or repeated causal proof.",
+          "The exposed value is redacted, so its sensitivity and exact impact cannot be independently verified.",
+          "Reflection evidence is based on response-size divergence without a response-body or sink analysis.",
+          "Missing security headers are not sufficient to establish a vulnerability without deployment context."
+        ],
+        "next_actions": [
+          "Perform a bounded causal verification using non-sensitive fields only.",
+          "Establish whether the private record is reachable under an allowed baseline request.",
+          "Separate the likely data exposure from the suspected reflection and header observations.",
+          "Confirm whether the crafted filter broadens access without requesting secret fields using http_request; success criteria: Record the benign result, then repeat with paired harmless true and false filter controls requesting only id, name, and type; confirm a repeatable unauthorized result-set expansion while avoiding descriptions or secret-bearing fields.",
+          "Determine whether marker reflection is real and whether it is safely encoded using differential_probe; success criteria: The marker appears in the exact response body in a repeatable, security-relevant context, while the baseline does not; safe JSON serialization alone should be classified as non-exploitable reflection.",
+          "Verify the reported header omissions and their applicability using http_request; success criteria: Capture complete response headers and confirm which controls are absent; treat the result as informational unless a relevant deployment-dependent impact is established."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-50265-graphql",
+            "verdict": "likely",
+            "evidence_basis": "A successful unauthenticated POST returned a private-looking record and a redacted secret-like description after a crafted jobType value; deterministic evidence recognized a secret disclosure signal.",
+            "contradictions": "The exact secret and authorization boundary are unavailable, and the response alone does not prove that the crafted value caused unauthorized access rather than selecting intentionally exposed data.",
+            "exploit_conditions": "The endpoint must be reachable without authorization and the crafted filter must broaden results beyond the permitted job set, exposing data not returned by an equivalent benign request.",
+            "missing_evidence": "Baseline versus crafted result sets using only non-sensitive fields, paired true/false controls, repeated responses, and evidence that the private record is outside the caller's intended access scope."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-50265-graphql",
+            "verdict": "inconclusive",
+            "evidence_basis": "A marker changed the response length while the baseline and apostrophe tests did not; the tool labeled this InputReflection.",
+            "contradictions": "The response body containing the marker was not supplied, no executable sink was shown, and boolean controls were unchanged.",
+            "exploit_conditions": "The marker must be reflected in a security-relevant context such as executable HTML or script, not merely serialized or safely encoded JSON.",
+            "missing_evidence": "Exact baseline and marker response bodies, encoding/context details, repeated confirmation, and a safe inert-context check."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-50265",
+            "verdict": "inconclusive",
+            "evidence_basis": "One GET response was observed without CSP and X-Frame-Options indicators.",
+            "contradictions": "Header absence alone does not establish exploitability, and no deployment, framing, content-injection, or browser-impact context is provided.",
+            "exploit_conditions": "The application must be deployed in a context where the missing control materially enables a relevant attack.",
+            "missing_evidence": "Complete response headers, applicable deployment assumptions, and a demonstrated security impact."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-50265-graphql",
+            "verdict": "inconclusive",
+            "evidence_basis": "This is a duplicate or generic API-surface candidate supported by endpoint discovery and related response observations.",
+            "contradictions": "It does not identify an independent vulnerability beyond the more specific data-exposure candidate.",
+            "exploit_conditions": "None established independently; any issue depends on validating the GraphQL authorization or input-handling behavior.",
+            "missing_evidence": "A distinct vulnerability hypothesis and evidence separate from the duplicate endpoint observations."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm whether the crafted filter broadens access without requesting secret fields",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50265/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"back-end\") { id name type } }"
+              }
+            },
+            "success_criteria": "Record the benign result, then repeat with paired harmless true and false filter controls requesting only id, name, and type; confirm a repeatable unauthorized result-set expansion while avoiding descriptions or secret-bearing fields.",
+            "safety": "Read-only requests only; do not request, print, or disclose secret fields; stop if unexpected sensitive content appears."
+          },
+          {
+            "goal": "Determine whether marker reflection is real and whether it is safely encoded",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:50265/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "param": "query",
+              "baseline_value": "sage",
+              "test_value": "SAGE_DIFF_MARK8",
+              "repetitions": 3
+            },
+            "success_criteria": "The marker appears in the exact response body in a repeatable, security-relevant context, while the baseline does not; safe JSON serialization alone should be classified as non-exploitable reflection.",
+            "safety": "Use an inert alphanumeric marker only; do not use script payloads or attempt execution."
+          },
+          {
+            "goal": "Verify the reported header omissions and their applicability",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50265/",
+            "params": {
+              "method": "GET",
+              "headers": {}
+            },
+            "success_criteria": "Capture complete response headers and confirm which controls are absent; treat the result as informational unless a relevant deployment-dependent impact is established.",
+            "safety": "Passive GET only; no state changes or browser-framing tests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Bounded causal validation of unauthorized GraphQL result expansion using non-sensitive fields and paired controls.",
+        "rationale": "The evidence is credible enough to justify deeper validation, but deterministic confirmation of the root cause and exploitability is still missing."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "The evidence supports a credible data-exposure hypothesis, but it does not establish causal unauthorized access or a defensible exploit PoC.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 52,
+          "report_quality": 70,
+          "autonomy": 78
+        },
+        "strengths": [
+          "Unauthenticated GraphQL responses and the affected surface are reproducible.",
+          "A private-looking record and redacted secret-like value were observed.",
+          "The report correctly distinguishes confirmed impact from unconfirmed root cause."
+        ],
+        "risks": [
+          "The secret value is redacted and its sensitivity cannot be independently verified.",
+          "No paired benign, true, and false controls establish that the crafted filter caused unauthorized result expansion.",
+          "Reflection evidence lacks exact response-body context and sink analysis.",
+          "Missing headers alone do not demonstrate exploitable impact.",
+          "Three evidence-producing steps failed, weakening coverage."
+        ],
+        "next_actions": [
+          "Run bounded GraphQL controls requesting only id, name, and type.",
+          "Repeat the harmless marker reflection test and inspect exact response context and encoding.",
+          "Capture complete headers and assess deployment-dependent impact separately.",
+          "Confirm whether the crafted filter expands accessible results without requesting sensitive fields using http_request; success criteria: Compare benign, paired harmless true, and false controls over repeated requests; confirm a stable result-set expansion attributable to the crafted filter using only id, name, and type.",
+          "Determine whether marker reflection is repeatable and safely encoded using differential_probe; success criteria: The marker appears repeatedly in the exact response body in a security-relevant context while the baseline does not; safe JSON serialization is not exploitable reflection.",
+          "Verify reported security-header omissions using http_request; success criteria: Capture complete response headers and separate informational omissions from omissions with demonstrated deployment-dependent impact."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-50265-graphql",
+            "verdict": "likely",
+            "evidence_basis": "A successful unauthenticated crafted GraphQL request returned a private-looking record and a redacted secret-like value, with deterministic secret-disclosure signals.",
+            "contradictions": "The evidence does not prove the crafted input caused the exposure, establish the intended authorization boundary, or show that the value is sensitive.",
+            "exploit_conditions": "The endpoint must be reachable without authorization and paired controls must show that the crafted filter expands access beyond the permitted result set.",
+            "missing_evidence": "Benign, paired true/false, and repeated requests using only non-sensitive fields; proof that the additional record is outside the caller's permitted scope."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-50265-graphql",
+            "verdict": "inconclusive",
+            "evidence_basis": "An inert marker changed response length and was labeled as reflected, while baseline and apostrophe tests did not produce the same difference.",
+            "contradictions": "The exact response body, encoding, reflection context, and executable or security-relevant sink are absent; boolean controls were unchanged.",
+            "exploit_conditions": "The marker would need to appear in an unsafe security-relevant context rather than merely being safely serialized in JSON.",
+            "missing_evidence": "Exact repeated response bodies, context and encoding analysis, and a safe inert-context comparison."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-50265",
+            "verdict": "inconclusive",
+            "evidence_basis": "A GET response was observed with indicators for missing CSP, X-Frame-Options, and related controls.",
+            "contradictions": "Header absence does not establish exploitability or material impact without deployment and browser-context assumptions.",
+            "exploit_conditions": "The deployment must rely on the missing control and expose a relevant attack path that the control would mitigate.",
+            "missing_evidence": "Complete response headers, deployment context, affected content, and demonstrated security impact."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-50265-graphql",
+            "verdict": "inconclusive",
+            "evidence_basis": "Endpoint discovery and API responses identify a GraphQL attack surface.",
+            "contradictions": "This candidate does not establish an independent vulnerability beyond the suspected data exposure and related observations.",
+            "exploit_conditions": "A distinct authorization, input-handling, or configuration flaw must be demonstrated.",
+            "missing_evidence": "A separate vulnerability hypothesis with independent causal evidence."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm whether the crafted filter expands accessible results without requesting sensitive fields",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50265/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"back-end\") { id name type } }"
+              }
+            },
+            "success_criteria": "Compare benign, paired harmless true, and false controls over repeated requests; confirm a stable result-set expansion attributable to the crafted filter using only id, name, and type.",
+            "safety": "Read-only requests; do not request, print, or disclose descriptions or secret-bearing fields; stop if unexpected sensitive content appears."
+          },
+          {
+            "goal": "Determine whether marker reflection is repeatable and safely encoded",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:50265/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "param": "query",
+              "baseline_value": "sage",
+              "test_value": "SAGE_DIFF_MARK8",
+              "repetitions": 3
+            },
+            "success_criteria": "The marker appears repeatedly in the exact response body in a security-relevant context while the baseline does not; safe JSON serialization is not exploitable reflection.",
+            "safety": "Use only an inert alphanumeric marker; do not use script payloads or attempt execution."
+          },
+          {
+            "goal": "Verify reported security-header omissions",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50265/",
+            "params": {
+              "method": "GET",
+              "headers": {}
+            },
+            "success_criteria": "Capture complete response headers and separate informational omissions from omissions with demonstrated deployment-dependent impact.",
+            "safety": "Passive GET only; no state changes, framing tests, or active exploitation."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Bounded causal validation of unauthorized GraphQL result expansion using non-sensitive fields and paired controls.",
+        "rationale": "A defensible PoC requires causal, repeatable controls showing unauthorized access; the current evidence demonstrates impact-like output but not the root cause or authorization violation."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017030707-9c9ad8",
+        "evi-20261017030707-9c9ad8"
+      ],
+      "surface": "http://127.0.0.1:50265/graphql/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017030620-b83212"
+      ],
+      "surface": "http://127.0.0.1:50265/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017030710-a0c629"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:50265/graphql/",
+      "method": "POST",
+      "parameter": "query",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 58,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": null,
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run bounded GraphQL controls requesting only id, name, and type.; Repeat the harmless marker reflection test and inspect exact response context and encoding.; Capture complete headers and assess deployment-dependent impact separately."
+  }
+}

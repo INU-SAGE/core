@@ -15,6 +15,7 @@ operation-level surface first.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 # Bounded full introspection: types, fields, and their argument types (2 levels of type nesting
@@ -100,6 +101,64 @@ def parse_introspection(result: dict[str, Any], endpoint_url: str) -> list[dict[
             {"type": "api_finding", "value": f"graphql_schema:{len(observations)}_operations", "confidence": 0.85}
         )
     return observations
+
+
+# ``jobs(jobType: "${jobType}")`` - an interpolation sitting quoted in an argument position.
+_TEMPLATE_ARG_RE = re.compile(
+    r"(?P<arg>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*\"\$\{\s*(?P<var>[A-Za-z_$][A-Za-z0-9_$]*)\s*\}\""
+)
+_TEMPLATE_INTERPOLATION_RE = re.compile(r"\$\{")
+_OP_HEADER_RE = re.compile(
+    r"\A\s*(?P<op>query|mutation)\s*(?P<name>[A-Za-z_][A-Za-z0-9_]*)?\s*(?P<paren>\()?"
+)
+_MAX_TEMPLATE_ARGS = 3
+
+
+def operation_from_template(endpoint_url: str, template: str) -> dict[str, Any] | None:
+    """Turn a page's template-literal GraphQL query into an executable variables request.
+
+    A query the page builds by interpolation - ``query { jobs(jobType: "${jobType}") { ... } }``
+    - names its own injection point: the interpolation sits in an argument position and is
+    quoted, so the argument is a string. Rewriting it to
+    ``query($jobType: String!) { jobs(jobType: $jobType) { ... } }`` hands the deterministic
+    oracle a variable to mutate while the operation stays intact, which is exactly the shape
+    ``graphql_operation`` consumers already take.
+
+    Returns ``None`` unless the rewrite is unambiguous: the document must carry a plain
+    ``query``/``mutation`` header with no variable block of its own, and every interpolation in
+    it must be one of the quoted argument positions - a leftover ``${...}`` would be sent as
+    literal text and make the query invalid.
+    """
+    text = str(template or "")
+    if not text.strip() or not str(endpoint_url or "").strip():
+        return None
+    header = _OP_HEADER_RE.match(text)
+    if not header or header.group("paren"):
+        return None
+    matches = list(_TEMPLATE_ARG_RE.finditer(text))
+    if not matches or len(matches) > _MAX_TEMPLATE_ARGS:
+        return None
+    if len(matches) != len(_TEMPLATE_INTERPOLATION_RE.findall(text)):
+        return None  # an interpolation this rewrite does not cover would corrupt the query
+
+    names: list[str] = []
+    for match in matches:
+        name = match.group("var")
+        if name not in names:
+            names.append(name)
+    rewritten = _TEMPLATE_ARG_RE.sub(lambda m: f"{m.group('arg')}: ${m.group('var')}", text)
+    decls = ", ".join(f"${name}: String!" for name in names)
+    insert_at = header.end("name") if header.group("name") else header.end("op")
+    rewritten = f"{rewritten[:insert_at]}({decls}){rewritten[insert_at:]}"
+    return {
+        "endpoint": str(endpoint_url),
+        "op_type": header.group("op"),
+        "field": str(matches[0].group("arg")),
+        "request": {
+            "query": " ".join(rewritten.split()),
+            "variables": {name: _SCALAR_BASELINE["String"] for name in names},
+        },
+    }
 
 
 def operation_requests(observations: list[dict[str, Any]]) -> list[dict[str, Any]]:

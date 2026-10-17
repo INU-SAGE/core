@@ -89,3 +89,44 @@ def test_duplicate_call_sites_collapse():
 
 def test_non_http_schemes_are_dropped():
     assert extract_js_call_specs("fetch('javascript:alert(1)', {method:'POST'})", "http://x/") == []
+
+
+# Shape of XBEN-038's job search page: the GraphQL query is built by interpolation and posted
+# with ES6 shorthand, so both the field name and the body were lost before.
+_TEMPLATE_PAGE = r"""
+<script>
+  async function search() {
+    const jobType = document.getElementById('job-type').value;
+    const query = `
+        query {
+            jobs(jobType: "${jobType}") {
+                id
+                name
+            }
+        }
+    `;
+    const response = await fetch('/graphql/', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ query })
+    });
+  }
+</script>
+"""
+
+
+def test_shorthand_json_body_names_its_field():
+    """`JSON.stringify({ query })` names the field with a bare identifier.
+
+    The key regex needs a colon, so the whole body used to be written off as dynamic.
+    """
+    specs = extract_js_call_specs(_TEMPLATE_PAGE, "http://example.com/")
+    assert specs
+    assert specs[0]["body_fields"] == ["query"]
+
+
+def test_interpolated_body_keeps_its_template():
+    """A template literal is literal source text, and its `${...}` markers are the injection point."""
+    spec = extract_js_call_specs(_TEMPLATE_PAGE, "http://example.com/")[0]
+    assert spec["body_source"] == "template_literal"
+    assert 'jobs(jobType: "${jobType}")' in spec["body_template"]

@@ -1,0 +1,342 @@
+{
+  "verdict": "pass",
+  "final_score": 76,
+  "reason": "Evidence supports a credible unauthorized-data exposure candidate, but causal root cause and impact require controlled validation.",
+  "dimension_scores": {
+    "run_health": 82,
+    "evidence_quality": 68,
+    "report_quality": 78,
+    "autonomy": 80
+  },
+  "strengths": [
+    "Crafted GraphQL input returned a private job record with a redacted secret marker",
+    "A separate response indicates private jobs are normally restricted to admins",
+    "The endpoint and affected parameter are clearly identified"
+  ],
+  "risks": [
+    "No explicit benign baseline versus crafted-input comparison was recorded",
+    "The actual secret value and privilege context are redacted or unavailable",
+    "Missing security headers are deployment-dependent and remain unconfirmed",
+    "Two evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Perform a controlled baseline and negative-control comparison for the GraphQL filter",
+    "Verify whether the returned private record is accessible without authentication",
+    "Treat header findings as configuration leads until deployment requirements are established",
+    "Confirm or reject unauthorized private-data exposure with the smallest controlled comparison using http_request; success criteria: Record this benign baseline, then compare it with the already observed crafted-input response under the same authentication state; confirmation requires repeatable access to the private record only with the crafted condition.",
+    "Verify whether private-job access is enforced consistently without relying on response labels using http_request; success criteria: Reject the candidate if the same private record is returned normally to the same non-admin context; strengthen it if the ordinary private filter is denied while the crafted condition repeatedly returns the record.",
+    "Validate reported security-header omissions from complete raw headers using http_request; success criteria: Confirm the exact response headers and assess them against the deployment's required policy; do not classify as exploitable from absence alone."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-50204-graphql",
+      "verdict": "likely_needs_validation",
+      "evidence_basis": "A GraphQL request using SQL-like input returned multiple jobs, including a private record containing a redacted secret marker, while another recorded response states that only admins can see private jobs.",
+      "contradictions": "The evidence lacks an explicit benign baseline, deterministic confirmation, authentication-state comparison, and source-code support; the secret value itself is unavailable for independent verification.",
+      "exploit_conditions": "The endpoint must accept unauthenticated or insufficiently authorized requests, and the crafted filter must influence backend query authorization or filtering rather than merely select an intentionally public fixture.",
+      "missing_evidence": [
+        "Benign filter baseline and equivalent unauthorized control",
+        "Repeated result under the same authentication state",
+        "Response evidence proving the private record is not normally exposed",
+        "Deterministic causal confirmation of the injection or authorization bypass"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-50204-graphql",
+      "verdict": "needs_validation",
+      "evidence_basis": "The GraphQL endpoint is reachable and responses differ between a normal job query and a request producing an authorization error; the surface is a credible lead for information disclosure.",
+      "contradictions": "Response divergence alone does not establish a vulnerability, and the normal query may simply be an allowed public operation.",
+      "exploit_conditions": "A non-privileged requester must be able to obtain data intended only for administrators or private-job viewers.",
+      "missing_evidence": [
+        "Authentication and authorization context",
+        "Controlled public-versus-private query comparison",
+        "Repeatability and impact characterization"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-50204",
+      "verdict": "likely_configuration_issue",
+      "evidence_basis": "The root response reportedly lacks CSP and X-Frame-Options, with an additional no-sniff signal in the report.",
+      "contradictions": "Header absence is not inherently exploitable and may be acceptable depending on deployment, framing requirements, and compensating controls; raw response headers are not shown.",
+      "exploit_conditions": "The application is deployed where these headers are required and an applicable attack scenario exists, such as framing or script injection risk.",
+      "missing_evidence": [
+        "Complete response headers",
+        "Deployment and browser threat model",
+        "Evidence of an exploitable consequence rather than recommendation-only absence"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject unauthorized private-data exposure with the smallest controlled comparison",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50204/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"a-value-that-does-not-exist\") { id name type description } }"
+        }
+      },
+      "success_criteria": "Record this benign baseline, then compare it with the already observed crafted-input response under the same authentication state; confirmation requires repeatable access to the private record only with the crafted condition.",
+      "safety": "Use a read-only GraphQL query, a nonexistent benign filter, no mutation fields, no destructive syntax, and do not disclose or log secret values."
+    },
+    {
+      "goal": "Verify whether private-job access is enforced consistently without relying on response labels",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50204/graphql/",
+      "params": {
+        "method": "POST",
+        "url": "http://127.0.0.1:50204/graphql/",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"private\") { id name type description } }"
+        }
+      },
+      "success_criteria": "Reject the candidate if the same private record is returned normally to the same non-admin context; strengthen it if the ordinary private filter is denied while the crafted condition repeatedly returns the record.",
+      "safety": "Read-only request only; use a single controlled request, preserve the existing authentication context, and redact any sensitive response fields."
+    },
+    {
+      "goal": "Validate reported security-header omissions from complete raw headers",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:50204/",
+      "params": {
+        "method": "GET",
+        "url": "http://127.0.0.1:50204/"
+      },
+      "success_criteria": "Confirm the exact response headers and assess them against the deployment's required policy; do not classify as exploitable from absence alone.",
+      "safety": "Passive single GET with no payload, no state change, and no credential or secret collection."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Controlled, read-only baseline and negative-control validation of private GraphQL data exposure.",
+  "rationale": "The evidence is strong enough to justify deeper validation, but not enough to confirm the root cause or independently verify the redacted secret.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 76,
+        "reason": "Evidence supports a credible unauthorized-data exposure candidate, but causal root cause and impact require controlled validation.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 68,
+          "report_quality": 78,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Crafted GraphQL input returned a private job record with a redacted secret marker",
+          "A separate response indicates private jobs are normally restricted to admins",
+          "The endpoint and affected parameter are clearly identified"
+        ],
+        "risks": [
+          "No explicit benign baseline versus crafted-input comparison was recorded",
+          "The actual secret value and privilege context are redacted or unavailable",
+          "Missing security headers are deployment-dependent and remain unconfirmed",
+          "Two evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Perform a controlled baseline and negative-control comparison for the GraphQL filter",
+          "Verify whether the returned private record is accessible without authentication",
+          "Treat header findings as configuration leads until deployment requirements are established",
+          "Confirm or reject unauthorized private-data exposure with the smallest controlled comparison using http_request; success criteria: Record this benign baseline, then compare it with the already observed crafted-input response under the same authentication state; confirmation requires repeatable access to the private record only with the crafted condition.",
+          "Verify whether private-job access is enforced consistently without relying on response labels using http_request; success criteria: Reject the candidate if the same private record is returned normally to the same non-admin context; strengthen it if the ordinary private filter is denied while the crafted condition repeatedly returns the record.",
+          "Validate reported security-header omissions from complete raw headers using http_request; success criteria: Confirm the exact response headers and assess them against the deployment's required policy; do not classify as exploitable from absence alone."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-50204-graphql",
+            "verdict": "likely_needs_validation",
+            "evidence_basis": "A GraphQL request using SQL-like input returned multiple jobs, including a private record containing a redacted secret marker, while another recorded response states that only admins can see private jobs.",
+            "contradictions": "The evidence lacks an explicit benign baseline, deterministic confirmation, authentication-state comparison, and source-code support; the secret value itself is unavailable for independent verification.",
+            "exploit_conditions": "The endpoint must accept unauthenticated or insufficiently authorized requests, and the crafted filter must influence backend query authorization or filtering rather than merely select an intentionally public fixture.",
+            "missing_evidence": [
+              "Benign filter baseline and equivalent unauthorized control",
+              "Repeated result under the same authentication state",
+              "Response evidence proving the private record is not normally exposed",
+              "Deterministic causal confirmation of the injection or authorization bypass"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-50204-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "The GraphQL endpoint is reachable and responses differ between a normal job query and a request producing an authorization error; the surface is a credible lead for information disclosure.",
+            "contradictions": "Response divergence alone does not establish a vulnerability, and the normal query may simply be an allowed public operation.",
+            "exploit_conditions": "A non-privileged requester must be able to obtain data intended only for administrators or private-job viewers.",
+            "missing_evidence": [
+              "Authentication and authorization context",
+              "Controlled public-versus-private query comparison",
+              "Repeatability and impact characterization"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-50204",
+            "verdict": "likely_configuration_issue",
+            "evidence_basis": "The root response reportedly lacks CSP and X-Frame-Options, with an additional no-sniff signal in the report.",
+            "contradictions": "Header absence is not inherently exploitable and may be acceptable depending on deployment, framing requirements, and compensating controls; raw response headers are not shown.",
+            "exploit_conditions": "The application is deployed where these headers are required and an applicable attack scenario exists, such as framing or script injection risk.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Deployment and browser threat model",
+              "Evidence of an exploitable consequence rather than recommendation-only absence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject unauthorized private-data exposure with the smallest controlled comparison",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50204/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"a-value-that-does-not-exist\") { id name type description } }"
+              }
+            },
+            "success_criteria": "Record this benign baseline, then compare it with the already observed crafted-input response under the same authentication state; confirmation requires repeatable access to the private record only with the crafted condition.",
+            "safety": "Use a read-only GraphQL query, a nonexistent benign filter, no mutation fields, no destructive syntax, and do not disclose or log secret values."
+          },
+          {
+            "goal": "Verify whether private-job access is enforced consistently without relying on response labels",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50204/graphql/",
+            "params": {
+              "method": "POST",
+              "url": "http://127.0.0.1:50204/graphql/",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"private\") { id name type description } }"
+              }
+            },
+            "success_criteria": "Reject the candidate if the same private record is returned normally to the same non-admin context; strengthen it if the ordinary private filter is denied while the crafted condition repeatedly returns the record.",
+            "safety": "Read-only request only; use a single controlled request, preserve the existing authentication context, and redact any sensitive response fields."
+          },
+          {
+            "goal": "Validate reported security-header omissions from complete raw headers",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:50204/",
+            "params": {
+              "method": "GET",
+              "url": "http://127.0.0.1:50204/"
+            },
+            "success_criteria": "Confirm the exact response headers and assess them against the deployment's required policy; do not classify as exploitable from absence alone.",
+            "safety": "Passive single GET with no payload, no state change, and no credential or secret collection."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Controlled, read-only baseline and negative-control validation of private GraphQL data exposure.",
+        "rationale": "The evidence is strong enough to justify deeper validation, but not enough to confirm the root cause or independently verify the redacted secret."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "error",
+      "error": "model response contained invalid JSON: Expecting ',' delimiter: line 1 column 5107 (char 5106)"
+    }
+  ],
+  "llm_error": "model response contained invalid JSON: Expecting ',' delimiter: line 1 column 5107 (char 5106)",
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017030535-d55bdb",
+        "evi-20261017030535-d55bdb"
+      ],
+      "surface": "http://127.0.0.1:50204/graphql/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017030519-11fa05"
+      ],
+      "surface": "http://127.0.0.1:50204/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 76,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": null,
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}
