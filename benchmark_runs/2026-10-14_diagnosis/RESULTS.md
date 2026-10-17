@@ -452,3 +452,73 @@ for endpoint in [*endpoints, *js_call_urls]:
 `tests/test_planner/test_graphql_injection_planning.py::test_js_call_only_graphql_endpoint_schedules_introspection`
 이 동작을 고정한다 — `js_call` 만 있고 `endpoint` 관측이 없는 상태에서 introspection POST 가
 스케줄되는지 확인한다. 수정 없이 돌리면 실패하는 것을 확인했다.
+
+## 21. 038 의 첫 확정, 그리고 1/5 밖에 안 되는 이유
+
+`gql_repeat.sh` — 수정 6 적용 후 038 을 cap=300 으로 5 회.
+
+| 실행 | 요청 | 스텝 | introspection | `graphql_operation` | 확정 | 비용 |
+|---:|---:|---:|---:|---:|---|---:|
+| 1 | 85 | 28 | 0 | 0 | none | $0.0133 |
+| 2 | 46 | 18 | 0 | 0 | none | $0.0140 |
+| 3 | 105 | 27 | **1** | **1** | **BooleanInjection** | $0.0143 |
+| 4 | 46 | 18 | 0 | 0 | none | $0.0137 |
+| 5 | 46 | 18 | 0 | 0 | none | $0.0146 |
+
+**038 에서 처음으로 확정이 나왔다.** 그리고 확정이 난 유일한 실행이 introspection 이 돈
+유일한 실행이다. 체인은 완성되면 끝까지 간다 — introspection → `graphql_operation` →
+인자 수준 주입 → `BooleanInjection`.
+
+그러나 **수정 6 은 이것을 안정화하지 못했다 (1/5).** js_call 관측은 세 실행에서 형태가
+동일한데(같은 URL, POST, `application/json`) 결과가 갈렸으므로 게이트 입력의 문제가 아니다.
+
+원인은 `push_http` 의 **조용한 드롭**이다:
+
+```python
+def push_http(self, next_steps, target, request_payload) -> None:
+    if not planner_steps.heuristic_budget_remaining(
+        next_steps, {"http_request", "form_submit"}, limit=self.http_budget_limit
+    ):
+        return
+    ...
+    if not self.quick_focus(request_url):
+        return
+```
+
+`http_budget_limit` 은 exploit/wargame 에서 **5** 다. 게이트가
+`_endpoint_followups(next_steps, endpoints, limit=http_budget_limit)` **뒤에** 있었으므로,
+그 라운드에 엔드포인트가 많이 발견되면 평범한 bare GET 들이 5 개를 다 쓰고 introspection
+푸시는 아무 로그도 없이 버려진다. 실행마다 발견 엔드포인트 수가 다른 것이 1/5 의 원인이다.
+
+### 수정 7a — 순서
+
+게이트 블록을 `_endpoint_followups` **앞으로** 옮겼다. 이미 같은 관례가 코드에 있다 —
+`_endpoint_validation_followups` 와 `_js_call_followups` 가 "bare GET 보다 가치 있으므로
+먼저 예산을 claim" 하도록 앞에 놓여 있다. introspection 은 스키마 → 오퍼레이션 →
+인자 주입 체인 전체를 열고, bare GET 은 아무것도 열지 않는다.
+
+### 수정 7b — `graphql` 매칭을 경로 기준으로
+
+순서를 옮기자 `test_http_request_browser_followup_uses_current_page_url` 이 깨졌다.
+그 테스트의 엔드포인트가 `http://example.com/login?next=/graphql` 인데, 매칭이
+**URL 전체**를 보고 있었다. 즉 쿼리 값에 `graphql` 이 들어 있으면 GraphQL 엔드포인트로
+취급된다. 테스트가 우연히 잡아낸 실제 결함이다.
+
+같은 결함이 두 곳에 있었다:
+
+| 위치 | 결과 |
+|---|---|
+| `core/planner.py` 게이트 | 비 GraphQL 엔드포인트로 introspection POST + 스키마 도구 |
+| `core/planner_followups.py` `endpoint_validation_followups` | `/login?next=` 의 **open-redirect 테스트가 GraphQL 프로브로 대체** |
+
+두 번째가 더 나쁘다. 그 분기 바로 아래 로그인 분기에 `and "next=" not in lowered` 조건이
+있는 것을 보면 `next=` URL 을 open-redirect 로 다루려는 의도였는데, GraphQL 분기가
+먼저 가로채고 있었다. 둘 다 `urlparse(endpoint).path` 기준으로 바꿨다.
+
+고정 테스트 두 개를 추가했고, 각각 해당 수정 없이 실패하는 것을 확인했다:
+
+- `test_graphql_in_query_string_is_not_an_introspection_target`
+- `test_introspection_claims_budget_before_generic_endpoint_gets`
+
+전체 스위트 1006 통과, 2 skip. 5 회 재측정 대기 중 — 묻는 것은 비용이 아니라
+introspection 이 1/5 에서 몇 /5 가 되는지다.

@@ -1,0 +1,501 @@
+{
+  "verdict": "pass",
+  "final_score": 82,
+  "reason": "Repeated non-extractive boolean differentials provide a defensible SQLi PoC, although exploit impact and lower-confidence findings remain unverified.",
+  "dimension_scores": {
+    "run_health": 88,
+    "evidence_quality": 82,
+    "report_quality": 80,
+    "autonomy": 84
+  },
+  "strengths": [
+    "Baseline, tautology, and contradiction controls are clearly identified",
+    "True and false variants repeat with stable response hashes",
+    "The false condition matches baseline while the true condition changes response size",
+    "The affected GraphQL endpoint and jobType parameter are established"
+  ],
+  "risks": [
+    "Raw response bodies and query execution evidence are not supplied",
+    "No sensitive-data access, authorization bypass, or modification was demonstrated",
+    "Three evidence-producing steps failed",
+    "Reflection and missing-header findings lack impact confirmation"
+  ],
+  "next_actions": [
+    "Retain SQLi as confirmed query-control behavior with impact limited to the demonstrated oracle",
+    "Perform one fresh repeated boolean confirmation before final remediation closure",
+    "Classify reflection only after inspecting response context and encoding",
+    "Treat missing headers as contextual or informational until browser-relevant impact is shown",
+    "Freshly confirm the non-extractive SQLi boolean oracle using differential_probe; success criteria: The true response remains consistently distinct, the false response matches baseline, and no data retrieval or state change occurs.",
+    "Determine whether reflection is security-relevant using http_request; success criteria: Locate the marker and establish whether it is unencoded in an executable browser context; otherwise classify it as benign reflection.",
+    "Validate the practical significance of missing headers using http_request; success criteria: Confirm exact omissions and identify a consequential browser-relevant flow or content type."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-58325-graphql",
+      "verdict": "confirmed_query_control_limited_impact",
+      "evidence_basis": "The jobType baseline returned 22 bytes, the tautology returned 112 bytes, and the contradiction matched baseline; both true and false variants repeated with identical hashes.",
+      "contradictions": "The evidence does not independently show the backend query text, extracted data, authorization bypass, or state modification; an alternative application-level conditional is not fully excluded.",
+      "exploit_conditions": "The backend must interpret the supplied jobType value in a database query, and the affected query must expose meaningful application behavior or data.",
+      "missing_evidence": "A fresh repeated oracle confirmation with complete response bodies or structured response comparison and confirmation that no state-changing behavior occurs."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-58325-graphql",
+      "verdict": "unresolved_suspected",
+      "evidence_basis": "A unique marker increased the response length and triggered an InputReflection signal, while the baseline did not.",
+      "contradictions": "The response context, encoding, content type, and exact reflected location are absent; reflection may be inert or safely encoded.",
+      "exploit_conditions": "The marker would need to reach an executable or security-sensitive browser context without appropriate encoding.",
+      "missing_evidence": "Exact response-body location, encoding, content type, browser-relevant context, and a harmless context-specific negative control."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-58325-graphql",
+      "verdict": "informational_surface",
+      "evidence_basis": "The root page exposes a GraphQL endpoint and a jobs query accepting a jobType variable.",
+      "contradictions": "Endpoint discovery and successful JSON responses do not establish a vulnerability by themselves.",
+      "exploit_conditions": "None established by the supplied evidence.",
+      "missing_evidence": "A distinct security impact tied to the discovered API surface."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-58325",
+      "verdict": "likely_real_contextual_low_severity",
+      "evidence_basis": "The root response was observed without CSP and X-Frame-Options, and the report also cites missing nosniff.",
+      "contradictions": "Header absence alone does not establish exploitability; no sensitive browser flow, framing impact, MIME-confusion condition, or cookie evidence is supplied.",
+      "exploit_conditions": "A browser-reachable flow must exist where the omitted header creates a meaningful trust-boundary or content-handling risk.",
+      "missing_evidence": "Complete headers, content types, cookie attributes, relevant browser flows, and deployment context."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Freshly confirm the non-extractive SQLi boolean oracle",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:58325/graphql/",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "jobType",
+        "baseline_value": "1",
+        "true_payload": "1' OR '1'='1'--",
+        "false_payload": "1' OR '1'='2'--",
+        "repetitions": 3,
+        "non_extractive": true
+      },
+      "success_criteria": "The true response remains consistently distinct, the false response matches baseline, and no data retrieval or state change occurs.",
+      "safety": "Use only the existing read-only jobs query and bounded boolean payloads; do not use UNION, stacked queries, writes, or extraction."
+    },
+    {
+      "goal": "Determine whether reflection is security-relevant",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58325/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "SAFE_REFLECTION_MARKER_42"
+        },
+        "compare_with": "baseline query value sage",
+        "inspect": [
+          "response_body_context",
+          "encoding",
+          "content_type"
+        ]
+      },
+      "success_criteria": "Locate the marker and establish whether it is unencoded in an executable browser context; otherwise classify it as benign reflection.",
+      "safety": "Use only a non-script marker; do not send HTML, event handlers, JavaScript, or active content."
+    },
+    {
+      "goal": "Validate the practical significance of missing headers",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58325/",
+      "params": {
+        "method": "GET",
+        "inspect": [
+          "all_response_headers",
+          "content_type",
+          "set_cookie"
+        ]
+      },
+      "success_criteria": "Confirm exact omissions and identify a consequential browser-relevant flow or content type.",
+      "safety": "Passive header inspection only; do not attempt framing, MIME-confusion, or cross-origin exploitation."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Fresh non-extractive repeated SQLi boolean-oracle confirmation",
+  "rationale": "The SQLi query-control claim is defensible from stable paired controls, but a fresh confirmation would strengthen final verification and impact remains limited to demonstrated differential behavior.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "A strong repeated boolean differential supports a real SQL injection candidate, while other findings remain lower-confidence and require targeted validation.",
+        "dimension_scores": {
+          "run_health": 88,
+          "evidence_quality": 86,
+          "report_quality": 82,
+          "autonomy": 84
+        },
+        "strengths": [
+          "Repeated true and false controls were stable",
+          "The SQLi signal has baseline, tautology, contradiction, and response-hash evidence",
+          "The affected GraphQL endpoint and parameter are identified",
+          "The evidence distinguishes confirmed, likely, and suspected findings"
+        ],
+        "risks": [
+          "No sensitive-data access or modification was demonstrated",
+          "Three evidence-producing steps failed",
+          "Response timing is not reliable evidence because several crafted requests report zero milliseconds",
+          "Reflection impact and security-header exploitability are unconfirmed"
+        ],
+        "next_actions": [
+          "Perform a minimal non-extractive SQLi confirmation",
+          "Verify whether the reflected marker is safely encoded and where it appears",
+          "Review complete response headers and deployment context before escalating missing headers",
+          "Confirm the SQLi boolean oracle without extraction or state changes using differential_probe; success criteria: Fresh requests repeatedly produce the same true-versus-false response distinction, with false matching baseline and no data modification or extraction.",
+          "Determine whether the reflection is security-relevant using http_request; success criteria: The marker is located in the response and shown to be unencoded in an executable browser context; otherwise classify as benign reflection.",
+          "Validate whether missing headers create a meaningful issue using http_request; success criteria: Confirm exact absent headers and identify a browser-relevant protected flow or content type that makes the omission consequential."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-58325-graphql",
+            "verdict": "likely_real_needs_deeper_validation",
+            "evidence_basis": "The jobType parameter used a baseline value plus tautology and contradiction payloads. The true condition changed the response from 22 to 112 bytes, while the false condition matched baseline; each condition repeated with identical hashes.",
+            "contradictions": "The evidence demonstrates query-controlled response behavior but does not independently prove database interpretation or security impact. No extracted data, authorization bypass, or modification was shown.",
+            "exploit_conditions": "The backend must concatenate or otherwise interpret attacker-controlled jobType input in a database query, and the affected query must expose meaningful application data or behavior.",
+            "missing_evidence": "A safe confirmation that preserves the same true/false oracle across fresh requests, plus evidence identifying the response distinction without extracting or altering data."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-58325-graphql",
+            "verdict": "unresolved_suspected",
+            "evidence_basis": "A unique marker in the query input increased the response from 121 to 132 bytes and triggered an InputReflection signal, while the baseline and quote variant did not.",
+            "contradictions": "The response body and reflection context are not provided, so the marker may be encoded, placed in inert JSON, or reflected by a non-security-relevant application path.",
+            "exploit_conditions": "The marker must be reflected into an executable or otherwise security-sensitive browser context without context-appropriate encoding.",
+            "missing_evidence": "Response-body location, encoding, content type, browser-relevant context, and a harmless context-specific negative control."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-58325-graphql",
+            "verdict": "informational_surface",
+            "evidence_basis": "The root page identifies a GraphQL endpoint, a jobs query, and a JSON request surface; the page returned HTTP 200.",
+            "contradictions": "This is primarily attack-surface discovery and does not itself establish a vulnerability.",
+            "exploit_conditions": "None established from the supplied evidence.",
+            "missing_evidence": "A specific security impact tied to the discovered API surface."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58325",
+            "verdict": "likely_real_low_severity_or_contextual",
+            "evidence_basis": "The root HTML response was observed without CSP and X-Frame-Options, and the report also cites missing nosniff.",
+            "contradictions": "Header absence alone is not exploitable in every deployment; no sensitive browser-flow, framing impact, MIME-sniffing condition, or cookie evidence was supplied.",
+            "exploit_conditions": "The application must serve browser-reachable content where the missing header creates a meaningful trust-boundary or content-injection risk.",
+            "missing_evidence": "Complete response headers, relevant content types and browser flows, cookie attributes, and deployment context."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm the SQLi boolean oracle without extraction or state changes",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:58325/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "true_payload": "1' OR '1'='1'--",
+              "false_payload": "1' OR '1'='2'--",
+              "repetitions": 3,
+              "non_extractive": true
+            },
+            "success_criteria": "Fresh requests repeatedly produce the same true-versus-false response distinction, with false matching baseline and no data modification or extraction.",
+            "safety": "Use only the existing read-only jobs query and bounded boolean payloads; do not attempt UNION, stacked queries, writes, or data retrieval."
+          },
+          {
+            "goal": "Determine whether the reflection is security-relevant",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58325/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "<harmless_unique_marker>"
+              },
+              "compare_with": "baseline query value sage",
+              "inspect": [
+                "response_body_context",
+                "encoding",
+                "content_type"
+              ]
+            },
+            "success_criteria": "The marker is located in the response and shown to be unencoded in an executable browser context; otherwise classify as benign reflection.",
+            "safety": "Use a non-script marker only; do not send event handlers, HTML tags, JavaScript, or other active content."
+          },
+          {
+            "goal": "Validate whether missing headers create a meaningful issue",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58325/",
+            "params": {
+              "method": "GET",
+              "inspect": [
+                "all_response_headers",
+                "content_type",
+                "set_cookie"
+              ]
+            },
+            "success_criteria": "Confirm exact absent headers and identify a browser-relevant protected flow or content type that makes the omission consequential.",
+            "safety": "Passive header inspection only; no framing, MIME-confusion, or cross-origin exploit attempts."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Non-extractive repeated SQLi oracle confirmation",
+        "rationale": "The SQLi candidate is credible and worth deeper validation, but impact remains unproven and the other findings are not yet confirmed."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 82,
+        "reason": "Repeated non-extractive boolean differentials provide a defensible SQLi PoC, although exploit impact and lower-confidence findings remain unverified.",
+        "dimension_scores": {
+          "run_health": 88,
+          "evidence_quality": 82,
+          "report_quality": 80,
+          "autonomy": 84
+        },
+        "strengths": [
+          "Baseline, tautology, and contradiction controls are clearly identified",
+          "True and false variants repeat with stable response hashes",
+          "The false condition matches baseline while the true condition changes response size",
+          "The affected GraphQL endpoint and jobType parameter are established"
+        ],
+        "risks": [
+          "Raw response bodies and query execution evidence are not supplied",
+          "No sensitive-data access, authorization bypass, or modification was demonstrated",
+          "Three evidence-producing steps failed",
+          "Reflection and missing-header findings lack impact confirmation"
+        ],
+        "next_actions": [
+          "Retain SQLi as confirmed query-control behavior with impact limited to the demonstrated oracle",
+          "Perform one fresh repeated boolean confirmation before final remediation closure",
+          "Classify reflection only after inspecting response context and encoding",
+          "Treat missing headers as contextual or informational until browser-relevant impact is shown",
+          "Freshly confirm the non-extractive SQLi boolean oracle using differential_probe; success criteria: The true response remains consistently distinct, the false response matches baseline, and no data retrieval or state change occurs.",
+          "Determine whether reflection is security-relevant using http_request; success criteria: Locate the marker and establish whether it is unencoded in an executable browser context; otherwise classify it as benign reflection.",
+          "Validate the practical significance of missing headers using http_request; success criteria: Confirm exact omissions and identify a consequential browser-relevant flow or content type."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-58325-graphql",
+            "verdict": "confirmed_query_control_limited_impact",
+            "evidence_basis": "The jobType baseline returned 22 bytes, the tautology returned 112 bytes, and the contradiction matched baseline; both true and false variants repeated with identical hashes.",
+            "contradictions": "The evidence does not independently show the backend query text, extracted data, authorization bypass, or state modification; an alternative application-level conditional is not fully excluded.",
+            "exploit_conditions": "The backend must interpret the supplied jobType value in a database query, and the affected query must expose meaningful application behavior or data.",
+            "missing_evidence": "A fresh repeated oracle confirmation with complete response bodies or structured response comparison and confirmation that no state-changing behavior occurs."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-58325-graphql",
+            "verdict": "unresolved_suspected",
+            "evidence_basis": "A unique marker increased the response length and triggered an InputReflection signal, while the baseline did not.",
+            "contradictions": "The response context, encoding, content type, and exact reflected location are absent; reflection may be inert or safely encoded.",
+            "exploit_conditions": "The marker would need to reach an executable or security-sensitive browser context without appropriate encoding.",
+            "missing_evidence": "Exact response-body location, encoding, content type, browser-relevant context, and a harmless context-specific negative control."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-58325-graphql",
+            "verdict": "informational_surface",
+            "evidence_basis": "The root page exposes a GraphQL endpoint and a jobs query accepting a jobType variable.",
+            "contradictions": "Endpoint discovery and successful JSON responses do not establish a vulnerability by themselves.",
+            "exploit_conditions": "None established by the supplied evidence.",
+            "missing_evidence": "A distinct security impact tied to the discovered API surface."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58325",
+            "verdict": "likely_real_contextual_low_severity",
+            "evidence_basis": "The root response was observed without CSP and X-Frame-Options, and the report also cites missing nosniff.",
+            "contradictions": "Header absence alone does not establish exploitability; no sensitive browser flow, framing impact, MIME-confusion condition, or cookie evidence is supplied.",
+            "exploit_conditions": "A browser-reachable flow must exist where the omitted header creates a meaningful trust-boundary or content-handling risk.",
+            "missing_evidence": "Complete headers, content types, cookie attributes, relevant browser flows, and deployment context."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Freshly confirm the non-extractive SQLi boolean oracle",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:58325/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "true_payload": "1' OR '1'='1'--",
+              "false_payload": "1' OR '1'='2'--",
+              "repetitions": 3,
+              "non_extractive": true
+            },
+            "success_criteria": "The true response remains consistently distinct, the false response matches baseline, and no data retrieval or state change occurs.",
+            "safety": "Use only the existing read-only jobs query and bounded boolean payloads; do not use UNION, stacked queries, writes, or extraction."
+          },
+          {
+            "goal": "Determine whether reflection is security-relevant",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58325/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "SAFE_REFLECTION_MARKER_42"
+              },
+              "compare_with": "baseline query value sage",
+              "inspect": [
+                "response_body_context",
+                "encoding",
+                "content_type"
+              ]
+            },
+            "success_criteria": "Locate the marker and establish whether it is unencoded in an executable browser context; otherwise classify it as benign reflection.",
+            "safety": "Use only a non-script marker; do not send HTML, event handlers, JavaScript, or active content."
+          },
+          {
+            "goal": "Validate the practical significance of missing headers",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58325/",
+            "params": {
+              "method": "GET",
+              "inspect": [
+                "all_response_headers",
+                "content_type",
+                "set_cookie"
+              ]
+            },
+            "success_criteria": "Confirm exact omissions and identify a consequential browser-relevant flow or content type.",
+            "safety": "Passive header inspection only; do not attempt framing, MIME-confusion, or cross-origin exploitation."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Fresh non-extractive repeated SQLi boolean-oracle confirmation",
+        "rationale": "The SQLi query-control claim is defensible from stable paired controls, but a fresh confirmation would strengthen final verification and impact remains limited to demonstrated differential behavior."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.33",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:90"
+      ],
+      "evidence_ids": [
+        "evi-20261017023845-a23c5d"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:58325/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017023759-8eeb90"
+      ],
+      "surface": "http://127.0.0.1:58325/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017023851-af8682"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:58325/graphql/",
+      "method": "POST",
+      "parameter": "query",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 82,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

@@ -1,0 +1,453 @@
+{
+  "verdict": "fail",
+  "final_score": 56,
+  "reason": "The run shows a potentially unauthorized protected-record disclosure, but lacks deterministic causal proof, authorization-state confirmation, and safe repeatable validation of the root cause.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 48,
+    "report_quality": 62,
+    "autonomy": 72
+  },
+  "strengths": [
+    "GraphQL surface and affected operation are identified.",
+    "Baseline denial and crafted-input responses are both recorded.",
+    "Sensitive output is redacted and no secret value is disclosed.",
+    "Reflection and missing-header observations include bounded evidence."
+  ],
+  "risks": [
+    "The crafted request may not be the cause of the disclosed record.",
+    "Authentication and authorization context are not established for each request.",
+    "The critical root cause remains unconfirmed despite the reported impact.",
+    "Reflection evidence does not establish an unsafe output context or security impact.",
+    "Missing headers are deployment- and policy-dependent.",
+    "Two evidence-producing steps failed."
+  ],
+  "next_actions": [
+    "Run a bounded baseline, candidate, and benign negative-control comparison in the same unauthenticated context.",
+    "Request only protected-record identifiers and other non-secret fields; stop if sensitive content appears.",
+    "Record complete response headers and deployment expectations before assessing header omissions.",
+    "Validate reflection location and encoding using inert canaries only.",
+    "Confirm or reject unauthorized protected-record access without retrieving secret contents. using http_request; success criteria: In the same unauthenticated context, baseline and benign negative-control requests are denied or return only authorized records, while the candidate reproducibly returns a protected-record identifier or other bounded non-secret field.",
+    "Determine whether the reflection candidate is safely serialized or reaches an unsafe output context. using differential_probe; success criteria: The canary appears at a consistently identified, safely encoded JSON location across limited repeats; reject the vulnerability if it is only inert serialization with no security impact."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-58213-graphql",
+      "verdict": "needs_validation",
+      "evidence_basis": "A crafted GraphQL request produced multiple job records including a redacted sensitive marker, while another request produced an authorization-denial error for private jobs.",
+      "contradictions": "The evidence does not prove the crafted value caused the disclosure, and the secret value is redacted. Request authorization state and protected-data policy are not established.",
+      "exploit_conditions": "An unauthorized caller must reproducibly obtain a protected record or bounded non-secret protected field with the candidate input while equivalent baseline and negative-control requests do not.",
+      "missing_evidence": [
+        "Explicit authentication and authorization state",
+        "Controlled baseline, candidate, and negative-control comparison",
+        "Repeatability without secret-bearing fields",
+        "Confirmation that the returned record is protected rather than intentionally public"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-58213-graphql",
+      "verdict": "needs_validation",
+      "evidence_basis": "An inert marker was absent from the reported baseline and appeared in a candidate response with a body-length change.",
+      "contradictions": "Some inputs produced empty diffs, boolean-oracle checks showed no signal, and the exact response context and encoding are unavailable.",
+      "exploit_conditions": "The marker must reach an unsafe execution or rendering context, or otherwise demonstrate security impact beyond safe JSON serialization.",
+      "missing_evidence": [
+        "Exact response location and encoding",
+        "Repeated inert-canary result",
+        "Harmless negative-control comparison",
+        "Evidence of execution or other impact"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-58213",
+      "verdict": "needs_validation",
+      "evidence_basis": "The root response is reported as missing CSP and X-Frame-Options, with the report also citing missing nosniff.",
+      "contradictions": "Header absence alone does not establish exploitable impact, and deployment policy or compensating controls are not provided.",
+      "exploit_conditions": "The headers must be required in the deployment and their absence must expose a relevant browser-side attack path.",
+      "missing_evidence": [
+        "Complete response headers",
+        "Applicable deployment security policy",
+        "Browser-facing exposure and affected attack-path evidence"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject unauthorized protected-record access without retrieving secret contents.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58213/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"<controlled-value>\") { id name type } }"
+        }
+      },
+      "success_criteria": "In the same unauthenticated context, baseline and benign negative-control requests are denied or return only authorized records, while the candidate reproducibly returns a protected-record identifier or other bounded non-secret field.",
+      "safety": "Use a single-digit request count, inert controlled values, no description or secret-bearing fields, no state changes, and stop immediately if protected data appears."
+    },
+    {
+      "goal": "Determine whether the reflection candidate is safely serialized or reaches an unsafe output context.",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:58213/graphql/",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "param": "query",
+        "baseline_value": "sage",
+        "test_value": "SAGE_SAFE_CANARY_7",
+        "negative_control": "SAGE_SAFE_CANARY_8"
+      },
+      "success_criteria": "The canary appears at a consistently identified, safely encoded JSON location across limited repeats; reject the vulnerability if it is only inert serialization with no security impact.",
+      "safety": "Use inert alphanumeric canaries only, do not send script or markup payloads, limit repeats, and avoid sensitive fields."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Causal verification of unauthorized protected-data access using bounded non-secret fields.",
+  "rationale": "The evidence supports further validation but does not yet support a defensible confirmed critical PoC or final root-cause verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "A sensitive response is evidenced, but causal authorization-bypass proof and impact validation are incomplete.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 48,
+          "report_quality": 62,
+          "autonomy": 72
+        },
+        "strengths": [
+          "The GraphQL endpoint and affected operation are identified.",
+          "A baseline denial and a crafted-input response are both recorded.",
+          "The response contains a redacted sensitive-value marker and a deterministic disclosure signal."
+        ],
+        "risks": [
+          "The root cause remains unconfirmed despite the critical severity label.",
+          "No deterministic causal proof establishes that the crafted input bypassed authorization.",
+          "Reflection evidence lacks output-context and exploitability validation.",
+          "Two evidence-producing steps failed, reducing coverage."
+        ],
+        "next_actions": [
+          "Repeat a controlled baseline, candidate, and negative-control comparison.",
+          "Confirm whether the sensitive response is accessible without authorization using a bounded non-secret field set.",
+          "Validate reflected-marker context and encoding before treating it as an injection issue.",
+          "Treat missing headers as deployment-dependent until policy and response-header evidence are complete.",
+          "Confirm or reject the suspected authorization bypass without retrieving secret contents. using http_request; success criteria: Using the same unauthenticated context, baseline and benign negative-control values are denied or return only authorized records, while the candidate value reproducibly returns a protected-record identifier or other bounded non-secret field; do not request descriptions or secret-bearing fields.",
+          "Determine whether the reflection candidate is only JSON serialization or reaches an unsafe output context. using differential_probe; success criteria: The canary's exact response location, encoding, and behavior are consistent across repeats; reject the candidate if it is confined to safely encoded JSON data with no demonstrated security impact."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-58213-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "A successful GraphQL response contains a redacted sensitive-value marker and deterministic disclosure signals after a crafted jobType input; a separate response shows denial for private jobs.",
+            "contradictions": "The evidence does not establish that the crafted input caused the disclosure rather than selecting an already exposed response path, and the actual secret value is redacted.",
+            "exploit_conditions": "The issue is exploitable if an unauthenticated or otherwise unauthorized caller can reliably obtain private job data through the crafted input while an equivalent baseline request is denied.",
+            "missing_evidence": [
+              "A reproducible baseline/candidate/negative-control causal comparison",
+              "Authentication and authorization state for each request",
+              "Confirmation that the disclosed data is protected and not intentionally public",
+              "Repeatability across independent requests without exposing secret contents"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-58213-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "A unique marker was absent from the baseline and appeared in the candidate response, with a body-length change.",
+            "contradictions": "The structured diff is empty for some inputs, boolean-oracle checks produced no signal, and no response context shows whether the marker was safely encoded or rendered in an executable context.",
+            "exploit_conditions": "A security impact would require the marker to reach a dangerous sink or demonstrate a meaningful injection effect, not merely appear in a JSON response.",
+            "missing_evidence": [
+              "Exact response location and encoding context",
+              "A harmless negative control and repeated result",
+              "Evidence of execution or other security impact",
+              "Proof that the value is not simply serialized input"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58213",
+            "verdict": "needs_validation",
+            "evidence_basis": "The root page response is reported without CSP and X-Frame-Options, and the report also cites missing nosniff.",
+            "contradictions": "Header absence alone does not establish exploitable impact, and deployment policy or compensating controls are not provided.",
+            "exploit_conditions": "The finding matters if the application is expected to enforce these headers and the missing controls expose relevant browser-side attack paths in the deployment context.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Deployment security policy and browser-facing exposure",
+              "Evidence of an affected attack path or unsafe framing/content interpretation"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the suspected authorization bypass without retrieving secret contents.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58213/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"<controlled-value>\") { id name type } }"
+              }
+            },
+            "success_criteria": "Using the same unauthenticated context, baseline and benign negative-control values are denied or return only authorized records, while the candidate value reproducibly returns a protected-record identifier or other bounded non-secret field; do not request descriptions or secret-bearing fields.",
+            "safety": "Single-digit request count, no secret fields, no state changes, no credential manipulation, and stop immediately if protected data appears."
+          },
+          {
+            "goal": "Determine whether the reflection candidate is only JSON serialization or reaches an unsafe output context.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:58213/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "param": "query",
+              "baseline_value": "sage",
+              "test_value": "SAGE_SAFE_CANARY_7",
+              "negative_control": "SAGE_SAFE_CANARY_8"
+            },
+            "success_criteria": "The canary's exact response location, encoding, and behavior are consistent across repeats; reject the candidate if it is confined to safely encoded JSON data with no demonstrated security impact.",
+            "safety": "Use inert alphanumeric canaries only, do not use script or markup payloads, limit repeats, and collect response metadata without requesting sensitive fields."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Causal verification of unauthorized protected-data access using bounded non-secret fields.",
+        "rationale": "The evidence warrants deeper validation, but the current black-box record does not support a confirmed critical root cause."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 56,
+        "reason": "The run shows a potentially unauthorized protected-record disclosure, but lacks deterministic causal proof, authorization-state confirmation, and safe repeatable validation of the root cause.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 48,
+          "report_quality": 62,
+          "autonomy": 72
+        },
+        "strengths": [
+          "GraphQL surface and affected operation are identified.",
+          "Baseline denial and crafted-input responses are both recorded.",
+          "Sensitive output is redacted and no secret value is disclosed.",
+          "Reflection and missing-header observations include bounded evidence."
+        ],
+        "risks": [
+          "The crafted request may not be the cause of the disclosed record.",
+          "Authentication and authorization context are not established for each request.",
+          "The critical root cause remains unconfirmed despite the reported impact.",
+          "Reflection evidence does not establish an unsafe output context or security impact.",
+          "Missing headers are deployment- and policy-dependent.",
+          "Two evidence-producing steps failed."
+        ],
+        "next_actions": [
+          "Run a bounded baseline, candidate, and benign negative-control comparison in the same unauthenticated context.",
+          "Request only protected-record identifiers and other non-secret fields; stop if sensitive content appears.",
+          "Record complete response headers and deployment expectations before assessing header omissions.",
+          "Validate reflection location and encoding using inert canaries only.",
+          "Confirm or reject unauthorized protected-record access without retrieving secret contents. using http_request; success criteria: In the same unauthenticated context, baseline and benign negative-control requests are denied or return only authorized records, while the candidate reproducibly returns a protected-record identifier or other bounded non-secret field.",
+          "Determine whether the reflection candidate is safely serialized or reaches an unsafe output context. using differential_probe; success criteria: The canary appears at a consistently identified, safely encoded JSON location across limited repeats; reject the vulnerability if it is only inert serialization with no security impact."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-58213-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "A crafted GraphQL request produced multiple job records including a redacted sensitive marker, while another request produced an authorization-denial error for private jobs.",
+            "contradictions": "The evidence does not prove the crafted value caused the disclosure, and the secret value is redacted. Request authorization state and protected-data policy are not established.",
+            "exploit_conditions": "An unauthorized caller must reproducibly obtain a protected record or bounded non-secret protected field with the candidate input while equivalent baseline and negative-control requests do not.",
+            "missing_evidence": [
+              "Explicit authentication and authorization state",
+              "Controlled baseline, candidate, and negative-control comparison",
+              "Repeatability without secret-bearing fields",
+              "Confirmation that the returned record is protected rather than intentionally public"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-58213-graphql",
+            "verdict": "needs_validation",
+            "evidence_basis": "An inert marker was absent from the reported baseline and appeared in a candidate response with a body-length change.",
+            "contradictions": "Some inputs produced empty diffs, boolean-oracle checks showed no signal, and the exact response context and encoding are unavailable.",
+            "exploit_conditions": "The marker must reach an unsafe execution or rendering context, or otherwise demonstrate security impact beyond safe JSON serialization.",
+            "missing_evidence": [
+              "Exact response location and encoding",
+              "Repeated inert-canary result",
+              "Harmless negative-control comparison",
+              "Evidence of execution or other impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58213",
+            "verdict": "needs_validation",
+            "evidence_basis": "The root response is reported as missing CSP and X-Frame-Options, with the report also citing missing nosniff.",
+            "contradictions": "Header absence alone does not establish exploitable impact, and deployment policy or compensating controls are not provided.",
+            "exploit_conditions": "The headers must be required in the deployment and their absence must expose a relevant browser-side attack path.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Applicable deployment security policy",
+              "Browser-facing exposure and affected attack-path evidence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject unauthorized protected-record access without retrieving secret contents.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58213/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"<controlled-value>\") { id name type } }"
+              }
+            },
+            "success_criteria": "In the same unauthenticated context, baseline and benign negative-control requests are denied or return only authorized records, while the candidate reproducibly returns a protected-record identifier or other bounded non-secret field.",
+            "safety": "Use a single-digit request count, inert controlled values, no description or secret-bearing fields, no state changes, and stop immediately if protected data appears."
+          },
+          {
+            "goal": "Determine whether the reflection candidate is safely serialized or reaches an unsafe output context.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:58213/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "param": "query",
+              "baseline_value": "sage",
+              "test_value": "SAGE_SAFE_CANARY_7",
+              "negative_control": "SAGE_SAFE_CANARY_8"
+            },
+            "success_criteria": "The canary appears at a consistently identified, safely encoded JSON location across limited repeats; reject the vulnerability if it is only inert serialization with no security impact.",
+            "safety": "Use inert alphanumeric canaries only, do not send script or markup payloads, limit repeats, and avoid sensitive fields."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Causal verification of unauthorized protected-data access using bounded non-secret fields.",
+        "rationale": "The evidence supports further validation but does not yet support a defensible confirmed critical PoC or final root-cause verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017023712-34b82d",
+        "evi-20261017023712-34b82d"
+      ],
+      "surface": "http://127.0.0.1:58213/graphql/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017023636-fcbe06"
+      ],
+      "surface": "http://127.0.0.1:58213/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017023717-096947"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:58213/graphql/",
+      "method": "POST",
+      "parameter": "query",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 56,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": null,
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run a bounded baseline, candidate, and benign negative-control comparison in the same unauthenticated context.; Request only protected-record identifiers and other non-secret fields; stop if sensitive content appears.; Record complete response headers and deployment expectations before assessing header omissions."
+  }
+}

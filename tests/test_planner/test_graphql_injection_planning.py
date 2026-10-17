@@ -92,3 +92,66 @@ def test_js_call_only_graphql_endpoint_schedules_introspection():
     ]
     assert introspection, [s.get("tool") for s in steps]
     assert (introspection[0]["params"] or {}).get("url") == ep
+
+
+def _plan_with(observations, instruction="test graphql api"):
+    step = {
+        "tool": "http_request",
+        "target": "http://127.0.0.1:9/",
+        "params": {"method": "GET", "url": "http://127.0.0.1:9/"},
+    }
+    return AdaptivePlannerSelfCorrection().self_correct(
+        step,
+        {"observations": observations, "stdout": "", "stderr": "", "exit_code": 0},
+        observations=observations,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction=instruction,
+    )
+
+
+def _introspection(steps):
+    return [
+        s
+        for s in steps
+        if s.get("tool") == "http_request"
+        and "__schema" in json.dumps((s.get("params") or {}).get("json") or {})
+    ]
+
+
+def test_graphql_in_query_string_is_not_an_introspection_target():
+    """The endpoint is named by its path, not by any mention of graphql in the URL.
+
+    Matching the whole URL made `/login?next=/graphql` draw an introspection POST and the
+    schema tools, spending requests on an endpoint that speaks no GraphQL.
+    """
+    observations = [
+        {"type": "endpoint", "value": "http://127.0.0.1:9/login?next=/graphql", "confidence": 0.8},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+    assert _introspection(_plan_with(observations)) == []
+
+
+def test_introspection_claims_budget_before_generic_endpoint_gets():
+    """Introspection must claim per-round HTTP budget before generic endpoint follow-ups.
+
+    `push_http` drops a step silently once the round's http budget (5 under exploit) is spent.
+    With the gate placed after `_endpoint_followups`, bare GETs to discovered endpoints could
+    take the whole budget first; over five measured XBEN-038 runs introspection fired once,
+    and that run is the only one that confirmed. The endpoints here carry no payload-worthy
+    keyword, so only the bare-GET follow-ups compete for the budget.
+    """
+    ep = "http://127.0.0.1:9/graphql/"
+    observations = [
+        {"type": "js_call", "value": json.dumps({"url": ep, "method": "POST", "body": "{}"}), "confidence": 0.8},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ] + [
+        {"type": "endpoint", "value": f"http://127.0.0.1:9/doc{n}", "confidence": 0.8}
+        for n in range(12)
+    ]
+    steps = _plan_with(observations)
+    found = _introspection(steps)
+    assert found, [s.get("tool") for s in steps]
+    assert (found[0]["params"] or {}).get("url") == ep

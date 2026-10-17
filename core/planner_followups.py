@@ -291,7 +291,11 @@ class WebFollowupBuilder:
                 continue
             lowered = endpoint.lower()
             request_payload: dict[str, Any] | None = None
-            if "graphql" in lowered:
+            # Matched the whole URL before, so `/login?next=/graphql` took this branch and its
+            # open-redirect test was replaced by a GraphQL probe the endpoint cannot answer -
+            # note the login branch below already tries to exclude `next=` URLs. A GraphQL
+            # endpoint is named by its path.
+            if "graphql" in urlparse(endpoint).path.lower():
                 request_payload = {
                     "method": "POST",
                     "url": endpoint,

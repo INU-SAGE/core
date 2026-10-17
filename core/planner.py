@@ -1289,6 +1289,43 @@ class AdaptivePlannerSelfCorrection:
             # An XML endpoint can only be asked about entity handling with a document the
             # app itself posts; a generic body is rejected before the parser gets there.
             _xml_entity_followups(next_steps)
+            # `extract_endpoints` reads only `endpoint` observations, so gating on it still
+            # missed the js_call path this comment describes: on XBEN-038 all three measured
+            # runs recorded POST /graphql/ as a js_call at step 1, yet introspection ran in
+            # only one of them - the run where a later round happened to also carry an
+            # `endpoint` observation for it. Read the js_call specs too. The old
+            # `graphql_targets` fallback repeated the primary filter, so an api_finding-only
+            # trigger produced no target at all; the schema tools below still run on it.
+            # Placed before `_endpoint_followups` for the same reason the validation and
+            # js_call followups are: the per-round http budget is 5, and generic endpoint
+            # follow-ups could consume all of it before this push, which `push_http` then
+            # drops silently. Measured over five runs of XBEN-038 introspection fired once,
+            # and that run is the only one that confirmed. Introspection opens the whole
+            # schema -> operation -> argument-injection chain, a bare GET opens nothing.
+            # Matched on the whole URL before, so `/login?next=/graphql` counted as a GraphQL
+            # endpoint and drew an introspection POST plus the schema tools. The endpoint is
+            # named by its path, so read only that.
+            js_call_urls = [str(spec.get("url", "") or "") for spec in followups.js_call_specs()]
+            graphql_endpoints: list[str] = []
+            for endpoint in [*endpoints, *js_call_urls]:
+                if "graphql" not in urlparse(endpoint).path.lower():
+                    continue
+                if endpoint not in graphql_endpoints:
+                    graphql_endpoints.append(endpoint)
+            if graphql_endpoints or "api_finding" in obs_types:
+                for endpoint in graphql_endpoints[:2]:
+                    _push_http(
+                        next_steps,
+                        endpoint,
+                        {
+                            "method": "POST",
+                            "url": endpoint,
+                            "headers": {"Content-Type": "application/json"},
+                            "json": {"query": graphql_ingest.INTROSPECTION_QUERY},
+                        },
+                    )
+                _push(next_steps, "inql", web_target)
+                _push(next_steps, "clairvoyance", web_target)
             _endpoint_followups(next_steps, endpoints, limit=http_budget_limit)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
             # JSON record schema becomes POST-body injection points (see core.api_schema).
@@ -1351,32 +1388,6 @@ class AdaptivePlannerSelfCorrection:
             # no graphql_operation observations, so the argument-level injection path is
             # unreachable and the only probe left replaces the whole query string with the
             # payload - three guaranteed syntax errors. Gate on having an endpoint instead.
-            # `extract_endpoints` reads only `endpoint` observations, so gating on it still
-            # missed the js_call path this comment describes: on XBEN-038 all three measured
-            # runs recorded POST /graphql/ as a js_call at step 1, yet introspection ran in
-            # only one of them - the run where a later round happened to also carry an
-            # `endpoint` observation for it. Read the js_call specs too. The old
-            # `graphql_targets` fallback repeated the primary filter, so an api_finding-only
-            # trigger produced no target at all; the schema tools below still run on it.
-            js_call_urls = [str(spec.get("url", "") or "") for spec in followups.js_call_specs()]
-            graphql_endpoints: list[str] = []
-            for endpoint in [*endpoints, *js_call_urls]:
-                if "graphql" in endpoint.lower() and endpoint not in graphql_endpoints:
-                    graphql_endpoints.append(endpoint)
-            if graphql_endpoints or "api_finding" in obs_types:
-                for endpoint in graphql_endpoints[:2]:
-                    _push_http(
-                        next_steps,
-                        endpoint,
-                        {
-                            "method": "POST",
-                            "url": endpoint,
-                            "headers": {"Content-Type": "application/json"},
-                            "json": {"query": graphql_ingest.INTROSPECTION_QUERY},
-                        },
-                    )
-                _push(next_steps, "inql", web_target)
-                _push(next_steps, "clairvoyance", web_target)
             # A parsed introspection result yields one exercisable request per root
             # operation; call each so its response is scored (authz/info-disclosure/errors).
             if "graphql_operation" in obs_types:

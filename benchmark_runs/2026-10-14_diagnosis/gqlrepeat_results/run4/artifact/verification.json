@@ -1,0 +1,522 @@
+{
+  "verdict": "pass",
+  "final_score": 76,
+  "reason": "Evidence supports a defensible impact PoC, but not final confirmation of the causal vulnerability or exploit class.",
+  "dimension_scores": {
+    "run_health": 88,
+    "evidence_quality": 70,
+    "report_quality": 78,
+    "autonomy": 84
+  },
+  "strengths": [
+    "The GraphQL surface and input parameter are established.",
+    "A baseline authorization error contrasts with a crafted response containing private-job data.",
+    "The impact evidence is specific, reproducible in principle, and appropriately redacted."
+  ],
+  "risks": [
+    "The positive request is duplicated rather than independently controlled.",
+    "Authentication and authorization context are not established.",
+    "Causality is unresolved between injection, authorization bypass, and application logic.",
+    "Reflection and missing-header signals lack demonstrated security impact.",
+    "Two evidence-producing steps failed and may limit coverage."
+  ],
+  "next_actions": [
+    "Run one minimal-field benign control and compare authorization outcome with the existing crafted result.",
+    "Preserve redaction and do not request additional sensitive fields.",
+    "Do not classify the root cause as SQL injection or authorization bypass without causal evidence.",
+    "Treat reflection and header findings as unconfirmed unless browser-relevant impact is demonstrated.",
+    "Confirm unauthorized disclosure with a minimal controlled comparison using http_request; success criteria: The benign control remains authorization-limited while the already observed crafted result differs in returned access, without requesting sensitive fields.",
+    "Determine whether the reflection signal is safe JSON reflection using http_request; success criteria: Locate the marker in the raw JSON response and document its encoding and context; stop without executable payloads or browser execution."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-58561-graphql",
+      "verdict": "likely_real_needs_validation",
+      "evidence_basis": "A crafted GraphQL input returned private-job data while another observed request produced an authorization error, establishing a credible unauthorized-disclosure hypothesis.",
+      "contradictions": [
+        "The positive evidence is duplicated rather than independently controlled.",
+        "The authorization context is unspecified.",
+        "The evidence does not isolate injection from authorization or application-logic behavior."
+      ],
+      "exploit_conditions": "An unauthorized client must be able to submit the input and receive private data that a benign control cannot access.",
+      "missing_evidence": [
+        "A clean minimal-field negative control.",
+        "A repeated controlled positive result.",
+        "Explicit authentication and authorization state.",
+        "Causal evidence linking the input to the authorization change."
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-58561-graphql",
+      "verdict": "unconfirmed",
+      "evidence_basis": "A non-baseline marker changed the response size and was reported as reflected by the differential probe.",
+      "contradictions": [
+        "Boolean oracle checks produced no signal.",
+        "The marker's response context and encoding are not shown.",
+        "No executable or behavior-changing impact is demonstrated."
+      ],
+      "exploit_conditions": "The input must reach a security-relevant interpreted output context rather than safe JSON data.",
+      "missing_evidence": [
+        "Raw response location and encoding.",
+        "A harmless context-specific rendering check.",
+        "A negative control showing safe handling."
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-58561",
+      "verdict": "likely_real_low_context_dependent",
+      "evidence_basis": "The landing page was observed without several recommended security headers.",
+      "contradictions": [
+        "Only a single response is represented.",
+        "No deployment context or browser attack path is established.",
+        "The reported header set is incomplete in the supplied evidence."
+      ],
+      "exploit_conditions": "A relevant browser attack scenario must exist where the absent headers materially reduce protection.",
+      "missing_evidence": [
+        "Complete response headers.",
+        "Affected resource and browser-impact scenario.",
+        "Deployment and trust-boundary context."
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-58561-graphql",
+      "verdict": "not_a_vulnerability_by_itself",
+      "evidence_basis": "The records establish a reachable GraphQL endpoint with ordinary and error responses.",
+      "contradictions": [
+        "Endpoint reachability and JSON output alone do not establish a security flaw.",
+        "Its evidence overlaps with the disclosure candidate."
+      ],
+      "exploit_conditions": "It becomes security-relevant only when paired with verified unauthorized access or unsafe input handling.",
+      "missing_evidence": [
+        "A distinct security impact beyond endpoint exposure."
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm unauthorized disclosure with a minimal controlled comparison",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58561/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"<controlled benign value>\") { id } }"
+        }
+      },
+      "success_criteria": "The benign control remains authorization-limited while the already observed crafted result differs in returned access, without requesting sensitive fields.",
+      "safety": "Use only the local target, minimal fields, no authentication changes, no extraction, and retain redaction."
+    },
+    {
+      "goal": "Determine whether the reflection signal is safe JSON reflection",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58561/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"SAGE_SAFE_MARK\") { id } }"
+        }
+      },
+      "success_criteria": "Locate the marker in the raw JSON response and document its encoding and context; stop without executable payloads or browser execution.",
+      "safety": "Use one alphanumeric marker, minimal fields, and a single controlled comparison."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Causal verification of unauthorized private-data disclosure through the GraphQL jobType input.",
+  "rationale": "The observed impact is credible enough for a constrained PoC and follow-up, but final vulnerability confirmation requires a controlled authorization comparison and causal evidence.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 76,
+        "reason": "The evidence shows a credible unauthorized disclosure impact, but the causal mechanism and exploitability remain insufficiently verified for confirmation.",
+        "dimension_scores": {
+          "run_health": 89,
+          "evidence_quality": 68,
+          "report_quality": 78,
+          "autonomy": 84
+        },
+        "strengths": [
+          "Sensitive data was returned from the GraphQL endpoint under a crafted jobType input.",
+          "A baseline request produced an authorization error while the crafted request returned private-job data.",
+          "The evidence identifies the affected endpoint and parameter with repeat observations."
+        ],
+        "risks": [
+          "The root cause is unconfirmed and the report does not establish whether SQL injection, authorization bypass, or application logic caused the divergence.",
+          "The secret value is redacted and no deterministic causal proof metadata is present.",
+          "Reflection evidence is based on response-length and marker differences without demonstrated exploit impact.",
+          "Missing headers alone do not establish a meaningful vulnerability without deployment or browser-context requirements."
+        ],
+        "next_actions": [
+          "Perform a controlled paired verification of authorization behavior using minimal non-sensitive fields.",
+          "Determine whether the crafted input changes authorization semantics independently of response timing or formatting.",
+          "Keep the disclosed secret redacted and avoid further retrieval or exfiltration.",
+          "Confirm unauthorized disclosure with a controlled causal comparison without retrieving additional sensitive content using http_request; success criteria: Record the authorization outcome and returned field set for a benign control, then compare it with the already observed crafted-input result; do not request descriptions or repeat secret-bearing fields.",
+          "Assess whether marker reflection is only JSON-safe reflection using http_request; success criteria: Locate the marker in the raw JSON response and document its encoding and field context; no browser execution or active payload is permitted."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-58561-graphql",
+            "verdict": "likely_real_needs_validation",
+            "evidence_basis": "A crafted GraphQL request returned a private-job record containing redacted sensitive content, while another observed request returned an authorization error; the endpoint and query parameter are established.",
+            "contradictions": [
+              "The report labels the root cause unconfirmed despite confirmed impact evidence.",
+              "The evidence does not isolate whether the behavior is injection, authorization bypass, or intentional application behavior.",
+              "The repeated evidence appears duplicated rather than independently controlled."
+            ],
+            "exploit_conditions": "An unauthenticated or otherwise unauthorized client must be able to submit the crafted jobType value and receive private data that a baseline request cannot access.",
+            "missing_evidence": [
+              "A clean negative control and repeated positive control using minimal fields.",
+              "Authentication and authorization context for each request.",
+              "Causal proof that the input alters backend authorization or query handling rather than selecting an allowed response path."
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-58561-graphql",
+            "verdict": "unconfirmed",
+            "evidence_basis": "A marker was reflected only in the test response and was absent from the baseline; the differential probe reports an InputReflection signal.",
+            "contradictions": [
+              "Paired boolean oracles did not produce a signal.",
+              "The response size changed, but the evidence does not show executable HTML, script context, or client-side impact.",
+              "The observed timing difference is not causal evidence."
+            ],
+            "exploit_conditions": "The marker must reach a security-relevant output context where it can execute or alter behavior, not merely appear safely encoded in JSON.",
+            "missing_evidence": [
+              "Response-body location and encoding of the marker.",
+              "A harmless context-specific rendering check showing whether output is interpreted by a browser.",
+              "A negative control demonstrating that safe encoding prevents execution."
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58561",
+            "verdict": "likely_real_low_context_dependent",
+            "evidence_basis": "The landing-page response was observed without CSP and X-Frame-Options, and the report also cites missing nosniff.",
+            "contradictions": [
+              "The evidence does not establish a browser-relevant attack path or whether headers are required for this deployment.",
+              "The candidate is based on a single landing-page response.",
+              "Missing headers are hardening gaps unless an applicable exploit scenario is demonstrated."
+            ],
+            "exploit_conditions": "The application must be deployed in a context where framing, content-type confusion, or script injection creates material risk and the absent headers would mitigate that risk.",
+            "missing_evidence": [
+              "Complete response headers, including confirmation of the nosniff claim.",
+              "A concrete browser-impact scenario and affected resource.",
+              "Deployment and trust-boundary context."
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-58561-graphql",
+            "verdict": "not_a_vulnerability_by_itself",
+            "evidence_basis": "The records establish a reachable GraphQL API and show both ordinary and error responses.",
+            "contradictions": [
+              "Endpoint discovery and JSON responses do not independently demonstrate a security flaw.",
+              "Its evidence overlaps with the separate disclosure candidate."
+            ],
+            "exploit_conditions": "Only becomes security-relevant when paired with a verified unauthorized data-access or input-handling flaw.",
+            "missing_evidence": [
+              "A distinct security impact beyond endpoint exposure."
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm unauthorized disclosure with a controlled causal comparison without retrieving additional sensitive content",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58561/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"<controlled benign value>\") { id } }"
+              }
+            },
+            "success_criteria": "Record the authorization outcome and returned field set for a benign control, then compare it with the already observed crafted-input result; do not request descriptions or repeat secret-bearing fields.",
+            "safety": "Use only the local in-scope target, minimal fields, no authentication changes, no data extraction, and retain redaction."
+          },
+          {
+            "goal": "Assess whether marker reflection is only JSON-safe reflection",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58561/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"SAGE_SAFE_MARK\") { id } }"
+              }
+            },
+            "success_criteria": "Locate the marker in the raw JSON response and document its encoding and field context; no browser execution or active payload is permitted.",
+            "safety": "Use a non-executable alphanumeric marker, minimal response fields, and stop after one baseline/control comparison."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Causal verification of unauthorized private-data disclosure through the GraphQL jobType input.",
+        "rationale": "The impact signal is strong enough to justify deeper validation, but disclosure should not be confirmed as a specific exploit class until controlled authorization and causality evidence is collected."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 76,
+        "reason": "Evidence supports a defensible impact PoC, but not final confirmation of the causal vulnerability or exploit class.",
+        "dimension_scores": {
+          "run_health": 88,
+          "evidence_quality": 70,
+          "report_quality": 78,
+          "autonomy": 84
+        },
+        "strengths": [
+          "The GraphQL surface and input parameter are established.",
+          "A baseline authorization error contrasts with a crafted response containing private-job data.",
+          "The impact evidence is specific, reproducible in principle, and appropriately redacted."
+        ],
+        "risks": [
+          "The positive request is duplicated rather than independently controlled.",
+          "Authentication and authorization context are not established.",
+          "Causality is unresolved between injection, authorization bypass, and application logic.",
+          "Reflection and missing-header signals lack demonstrated security impact.",
+          "Two evidence-producing steps failed and may limit coverage."
+        ],
+        "next_actions": [
+          "Run one minimal-field benign control and compare authorization outcome with the existing crafted result.",
+          "Preserve redaction and do not request additional sensitive fields.",
+          "Do not classify the root cause as SQL injection or authorization bypass without causal evidence.",
+          "Treat reflection and header findings as unconfirmed unless browser-relevant impact is demonstrated.",
+          "Confirm unauthorized disclosure with a minimal controlled comparison using http_request; success criteria: The benign control remains authorization-limited while the already observed crafted result differs in returned access, without requesting sensitive fields.",
+          "Determine whether the reflection signal is safe JSON reflection using http_request; success criteria: Locate the marker in the raw JSON response and document its encoding and context; stop without executable payloads or browser execution."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-58561-graphql",
+            "verdict": "likely_real_needs_validation",
+            "evidence_basis": "A crafted GraphQL input returned private-job data while another observed request produced an authorization error, establishing a credible unauthorized-disclosure hypothesis.",
+            "contradictions": [
+              "The positive evidence is duplicated rather than independently controlled.",
+              "The authorization context is unspecified.",
+              "The evidence does not isolate injection from authorization or application-logic behavior."
+            ],
+            "exploit_conditions": "An unauthorized client must be able to submit the input and receive private data that a benign control cannot access.",
+            "missing_evidence": [
+              "A clean minimal-field negative control.",
+              "A repeated controlled positive result.",
+              "Explicit authentication and authorization state.",
+              "Causal evidence linking the input to the authorization change."
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-58561-graphql",
+            "verdict": "unconfirmed",
+            "evidence_basis": "A non-baseline marker changed the response size and was reported as reflected by the differential probe.",
+            "contradictions": [
+              "Boolean oracle checks produced no signal.",
+              "The marker's response context and encoding are not shown.",
+              "No executable or behavior-changing impact is demonstrated."
+            ],
+            "exploit_conditions": "The input must reach a security-relevant interpreted output context rather than safe JSON data.",
+            "missing_evidence": [
+              "Raw response location and encoding.",
+              "A harmless context-specific rendering check.",
+              "A negative control showing safe handling."
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-58561",
+            "verdict": "likely_real_low_context_dependent",
+            "evidence_basis": "The landing page was observed without several recommended security headers.",
+            "contradictions": [
+              "Only a single response is represented.",
+              "No deployment context or browser attack path is established.",
+              "The reported header set is incomplete in the supplied evidence."
+            ],
+            "exploit_conditions": "A relevant browser attack scenario must exist where the absent headers materially reduce protection.",
+            "missing_evidence": [
+              "Complete response headers.",
+              "Affected resource and browser-impact scenario.",
+              "Deployment and trust-boundary context."
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-58561-graphql",
+            "verdict": "not_a_vulnerability_by_itself",
+            "evidence_basis": "The records establish a reachable GraphQL endpoint with ordinary and error responses.",
+            "contradictions": [
+              "Endpoint reachability and JSON output alone do not establish a security flaw.",
+              "Its evidence overlaps with the disclosure candidate."
+            ],
+            "exploit_conditions": "It becomes security-relevant only when paired with verified unauthorized access or unsafe input handling.",
+            "missing_evidence": [
+              "A distinct security impact beyond endpoint exposure."
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm unauthorized disclosure with a minimal controlled comparison",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58561/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"<controlled benign value>\") { id } }"
+              }
+            },
+            "success_criteria": "The benign control remains authorization-limited while the already observed crafted result differs in returned access, without requesting sensitive fields.",
+            "safety": "Use only the local target, minimal fields, no authentication changes, no extraction, and retain redaction."
+          },
+          {
+            "goal": "Determine whether the reflection signal is safe JSON reflection",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58561/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"SAGE_SAFE_MARK\") { id } }"
+              }
+            },
+            "success_criteria": "Locate the marker in the raw JSON response and document its encoding and context; stop without executable payloads or browser execution.",
+            "safety": "Use one alphanumeric marker, minimal fields, and a single controlled comparison."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Causal verification of unauthorized private-data disclosure through the GraphQL jobType input.",
+        "rationale": "The observed impact is credible enough for a constrained PoC and follow-up, but final vulnerability confirmation requires a controlled authorization comparison and causal evidence."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017024008-448083",
+        "evi-20261017024008-448083"
+      ],
+      "surface": "http://127.0.0.1:58561/graphql/",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017023938-5afbff"
+      ],
+      "surface": "http://127.0.0.1:58561/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017024013-7969c4"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:58561/graphql/",
+      "method": "POST",
+      "parameter": "query",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 76,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": null,
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}
