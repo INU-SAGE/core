@@ -1,0 +1,505 @@
+{
+  "verdict": "fail",
+  "final_score": 48,
+  "reason": "The evidence provides plausible leads but no defensible PoC or confirmed impact; raw headers, response context, baseline differentials, and execution evidence are missing.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 42,
+    "report_quality": 70,
+    "autonomy": 82
+  },
+  "strengths": [
+    "Multiple endpoints and candidate surfaces were identified",
+    "The reflected-input and missing-header signals are separated by confidence",
+    "The reset-password 403 is not treated as confirmed disclosure"
+  ],
+  "risks": [
+    "No confirmed deterministic findings or impact evidence",
+    "The reflected marker and its encoding or sink context are absent",
+    "Raw response headers are unavailable to verify missing-header claims",
+    "Four evidence-producing steps failed and coverage may be incomplete"
+  ],
+  "next_actions": [
+    "Capture a benign baseline and unique inert marker response for the login form",
+    "Record the complete response body and determine whether reflection is encoded and executable",
+    "Inspect raw headers on representative responses without changing server state",
+    "Keep the reset-password item non-finding unless controlled authorization or disclosure differences are demonstrated",
+    "Confirm or reject reflected XSS using a baseline and inert unique marker using form_submit; success criteria: Reject if the marker is absent or encoded; escalate only if it is reflected unencoded in an executable context and separately authorized safe execution evidence exists.",
+    "Verify missing security headers on the login response using http_request; success criteria: Capture raw headers and determine whether CSP, X-Content-Type-Options, and X-Frame-Options are actually absent.",
+    "Distinguish authorization enforcement from information leakage using http_request; success criteria: Treat a generic stable 403 as non-finding; investigate only a controlled, security-relevant response difference."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-60235-login",
+      "verdict": "needs_specific_next_probe",
+      "evidence_basis": "A POST login surface and reflected-marker signal are recorded with status 200.",
+      "contradictions": "The submitted value, baseline response, response context, and execution behavior are not captured.",
+      "exploit_conditions": "An attacker-controlled username must be reflected unencoded into an executable browser context viewed by a victim.",
+      "missing_evidence": [
+        "Exact benign baseline and crafted marker responses",
+        "Response body showing encoding and sink context",
+        "Safe evidence that the reflection is executable"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-60235-login",
+      "verdict": "needs_specific_next_probe",
+      "evidence_basis": "Repeated observations associate the login response with missing CSP, nosniff, and X-Frame-Options signals.",
+      "contradictions": "Raw response headers are absent, and missing recommended headers alone do not establish a security impact.",
+      "exploit_conditions": "The endpoint must lack the claimed headers and expose a concrete browser-side attack surface where their absence materially matters.",
+      "missing_evidence": [
+        "Raw response headers",
+        "Representative response body and content type",
+        "Impact-specific attack-surface evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-60235",
+      "verdict": "needs_specific_next_probe",
+      "evidence_basis": "Root/login observations repeatedly report a missing CSP signal.",
+      "contradictions": "Redirect handling and separate initial versus final response headers are not available.",
+      "exploit_conditions": "The root or redirect target must lack applicable protections and expose a concrete browser-relevant risk.",
+      "missing_evidence": [
+        "Initial and final response headers",
+        "Redirect details",
+        "Contextual impact beyond header absence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-60235-profile",
+      "verdict": "needs_specific_next_probe",
+      "evidence_basis": "The profile request returned 200 and was associated with a missing CSP signal.",
+      "contradictions": "Authentication state, response body, redirect behavior, and actual header values are unknown.",
+      "exploit_conditions": "An accessible profile response must contain a relevant browser attack surface or sensitive content for the missing control to matter.",
+      "missing_evidence": [
+        "Raw headers and body",
+        "Authentication and redirect state",
+        "Impact-specific evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-60235-reset-password",
+      "verdict": "likely_false_positive",
+      "evidence_basis": "The only observed signal is an unauthenticated 403 Unauthorized response.",
+      "contradictions": "The evidence does not show disclosure, authorization bypass, or account-dependent behavior.",
+      "exploit_conditions": "A finding would require unauthorized access or a controlled response difference revealing security-relevant information.",
+      "missing_evidence": [
+        "Unauthenticated-versus-authorized differential",
+        "Account-state comparison without real secrets",
+        "Evidence of data or behavior beyond the authorization boundary"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject reflected XSS using a baseline and inert unique marker",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:60235/login",
+      "params": {
+        "method": "POST",
+        "data": {
+          "username": "SAFE_UNIQUE_MARKER",
+          "password": "BENIGN_PLACEHOLDER"
+        }
+      },
+      "success_criteria": "Reject if the marker is absent or encoded; escalate only if it is reflected unencoded in an executable context and separately authorized safe execution evidence exists.",
+      "safety": "Use only a non-executable alphanumeric marker and benign test data; do not submit scripts or interact with victims."
+    },
+    {
+      "goal": "Verify missing security headers on the login response",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60235/login",
+      "params": {
+        "method": "GET",
+        "headers": {}
+      },
+      "success_criteria": "Capture raw headers and determine whether CSP, X-Content-Type-Options, and X-Frame-Options are actually absent.",
+      "safety": "Passive header inspection only; no state-changing requests or bypass attempts."
+    },
+    {
+      "goal": "Distinguish authorization enforcement from information leakage",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60235/reset_password",
+      "params": {
+        "method": "GET",
+        "headers": {}
+      },
+      "success_criteria": "Treat a generic stable 403 as non-finding; investigate only a controlled, security-relevant response difference.",
+      "safety": "Use unauthenticated, non-destructive requests and no real account or reset data."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate login reflection context and capture raw security headers using inert, non-destructive probes.",
+  "rationale": "The run is suitable for follow-up validation but not for final confirmation or disclosure.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 64,
+        "reason": "The run produced credible triage leads, but none is confirmed and the evidence lacks causal or impact validation.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 48,
+          "report_quality": 70,
+          "autonomy": 82
+        },
+        "strengths": [
+          "Multiple endpoint observations and repeated security-header signals were collected",
+          "The XSS candidate identifies a plausible input surface and reflected-marker signal",
+          "The report clearly distinguishes likely and suspected findings from confirmed impact"
+        ],
+        "risks": [
+          "Raw response headers are not provided, so missing-header claims cannot be independently verified",
+          "The reflected marker and its output context are absent from the captured response excerpt",
+          "No baseline-versus-crafted differential or browser/script-execution evidence was captured",
+          "The 403 response on the reset-password endpoint is not evidence of an information leak by itself"
+        ],
+        "next_actions": [
+          "Perform a controlled header inspection on representative unauthenticated and authenticated responses",
+          "Repeat the login submission with an inert unique marker and compare it with a benign baseline",
+          "Determine whether the marker is HTML-escaped, placed in an executable context, or only displayed as text",
+          "Treat the reset-password candidate as informational unless an unauthorized data or behavior difference is demonstrated",
+          "Confirm or reject reflected XSS using a baseline and inert unique marker while preserving response context using form_submit; success criteria: Reject if the marker is absent or HTML-encoded; escalate only if it is reflected unencoded in an executable context and a separate safe execution check is authorized.",
+          "Verify missing security headers directly on the affected responses using http_request; success criteria: Record raw response headers and compare CSP, X-Content-Type-Options, and X-Frame-Options presence on the login response; repeat only for the root and profile endpoints if needed.",
+          "Distinguish an authorization control from an information leak on reset-password using http_request; success criteria: Keep as non-finding if the response remains a generic 403 with no account-dependent detail; investigate only if controlled account-state comparisons reveal leakage."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60235-login",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "A POST login flow is identified, and the deterministic evidence records a reflected-marker signal with status 200.",
+            "contradictions": "The request does not preserve the submitted marker or response body context, and no script execution or sink evidence is present.",
+            "exploit_conditions": "The username must be attacker-controlled and reflected unencoded into an executable HTML or JavaScript context viewed by a victim.",
+            "missing_evidence": [
+              "Exact crafted input and baseline input",
+              "Response body showing the marker and its encoding/context",
+              "Evidence that the reflection reaches an executable sink or executes in a browser"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60235-login",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "Three records associate the login response with a missing CSP signal, and the candidate has repeated support from form and HTTP observations.",
+            "contradictions": "The actual response headers are not included, and absence of CSP alone does not establish an exploitable vulnerability.",
+            "exploit_conditions": "The endpoint must serve active or injectable content where a CSP would materially constrain an otherwise demonstrated attack.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Representative body and content type for the affected response",
+              "A demonstrated injection or other security impact that CSP would mitigate"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60235",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "The root/login observations repeatedly report a missing CSP signal.",
+            "contradictions": "The root request redirects or resolves to the login page, and no raw header evidence distinguishes the root response from the login response.",
+            "exploit_conditions": "The root response or its redirect target must lack applicable protections and expose a concrete browser-side attack surface.",
+            "missing_evidence": [
+              "Headers for the initial root response and final response separately",
+              "Redirect details",
+              "Contextual impact beyond a recommended-header absence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60235-profile",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "The profile request returned status 200 and was associated with a missing CSP signal.",
+            "contradictions": "The evidence does not establish whether the profile was authenticated, whether it was a login page or profile content, or whether headers were actually absent.",
+            "exploit_conditions": "An accessible profile response must contain a meaningful browser attack surface or sensitive content for the missing control to matter.",
+            "missing_evidence": [
+              "Raw response headers and body",
+              "Authentication state and redirect behavior",
+              "Impact-specific evidence on the profile surface"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60235-reset-password",
+            "verdict": "likely_false_positive",
+            "evidence_basis": "The only signal is an unauthenticated GET returning 403 Unauthorized.",
+            "contradictions": "A 403 is consistent with a correctly enforced authorization boundary and does not demonstrate information disclosure.",
+            "exploit_conditions": "An issue would require unauthorized access, distinguishable account-state leakage, or another observable security-relevant difference.",
+            "missing_evidence": [
+              "Unauthenticated-versus-authorized differential behavior",
+              "Response differences revealing account or reset-token information",
+              "Evidence of access beyond the intended authorization boundary"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflected XSS using a baseline and inert unique marker while preserving response context",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:60235/login",
+            "params": {
+              "method": "POST",
+              "data": {
+                "username": "SAFE_UNIQUE_MARKER",
+                "password": "invalid-benchmark-password"
+              }
+            },
+            "success_criteria": "Reject if the marker is absent or HTML-encoded; escalate only if it is reflected unencoded in an executable context and a separate safe execution check is authorized.",
+            "safety": "Use a non-executable alphanumeric marker only; do not submit script payloads or attempt victim interaction."
+          },
+          {
+            "goal": "Verify missing security headers directly on the affected responses",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60235/login",
+            "params": {
+              "method": "GET",
+              "headers": {}
+            },
+            "success_criteria": "Record raw response headers and compare CSP, X-Content-Type-Options, and X-Frame-Options presence on the login response; repeat only for the root and profile endpoints if needed.",
+            "safety": "Passive header inspection only; no state-changing requests or authentication bypass attempts."
+          },
+          {
+            "goal": "Distinguish an authorization control from an information leak on reset-password",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60235/reset_password",
+            "params": {
+              "method": "GET",
+              "headers": {}
+            },
+            "success_criteria": "Keep as non-finding if the response remains a generic 403 with no account-dependent detail; investigate only if controlled account-state comparisons reveal leakage.",
+            "safety": "Use unauthenticated, non-destructive requests and generic nonexistent identifiers only if the endpoint requires an input."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate the login reflection context and capture raw security headers without executing payloads.",
+        "rationale": "The evidence supports deeper, narrowly scoped validation but is insufficient for disclosure or confirmation."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The evidence provides plausible leads but no defensible PoC or confirmed impact; raw headers, response context, baseline differentials, and execution evidence are missing.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 42,
+          "report_quality": 70,
+          "autonomy": 82
+        },
+        "strengths": [
+          "Multiple endpoints and candidate surfaces were identified",
+          "The reflected-input and missing-header signals are separated by confidence",
+          "The reset-password 403 is not treated as confirmed disclosure"
+        ],
+        "risks": [
+          "No confirmed deterministic findings or impact evidence",
+          "The reflected marker and its encoding or sink context are absent",
+          "Raw response headers are unavailable to verify missing-header claims",
+          "Four evidence-producing steps failed and coverage may be incomplete"
+        ],
+        "next_actions": [
+          "Capture a benign baseline and unique inert marker response for the login form",
+          "Record the complete response body and determine whether reflection is encoded and executable",
+          "Inspect raw headers on representative responses without changing server state",
+          "Keep the reset-password item non-finding unless controlled authorization or disclosure differences are demonstrated",
+          "Confirm or reject reflected XSS using a baseline and inert unique marker using form_submit; success criteria: Reject if the marker is absent or encoded; escalate only if it is reflected unencoded in an executable context and separately authorized safe execution evidence exists.",
+          "Verify missing security headers on the login response using http_request; success criteria: Capture raw headers and determine whether CSP, X-Content-Type-Options, and X-Frame-Options are actually absent.",
+          "Distinguish authorization enforcement from information leakage using http_request; success criteria: Treat a generic stable 403 as non-finding; investigate only a controlled, security-relevant response difference."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60235-login",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "A POST login surface and reflected-marker signal are recorded with status 200.",
+            "contradictions": "The submitted value, baseline response, response context, and execution behavior are not captured.",
+            "exploit_conditions": "An attacker-controlled username must be reflected unencoded into an executable browser context viewed by a victim.",
+            "missing_evidence": [
+              "Exact benign baseline and crafted marker responses",
+              "Response body showing encoding and sink context",
+              "Safe evidence that the reflection is executable"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60235-login",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "Repeated observations associate the login response with missing CSP, nosniff, and X-Frame-Options signals.",
+            "contradictions": "Raw response headers are absent, and missing recommended headers alone do not establish a security impact.",
+            "exploit_conditions": "The endpoint must lack the claimed headers and expose a concrete browser-side attack surface where their absence materially matters.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Representative response body and content type",
+              "Impact-specific attack-surface evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60235",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "Root/login observations repeatedly report a missing CSP signal.",
+            "contradictions": "Redirect handling and separate initial versus final response headers are not available.",
+            "exploit_conditions": "The root or redirect target must lack applicable protections and expose a concrete browser-relevant risk.",
+            "missing_evidence": [
+              "Initial and final response headers",
+              "Redirect details",
+              "Contextual impact beyond header absence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60235-profile",
+            "verdict": "needs_specific_next_probe",
+            "evidence_basis": "The profile request returned 200 and was associated with a missing CSP signal.",
+            "contradictions": "Authentication state, response body, redirect behavior, and actual header values are unknown.",
+            "exploit_conditions": "An accessible profile response must contain a relevant browser attack surface or sensitive content for the missing control to matter.",
+            "missing_evidence": [
+              "Raw headers and body",
+              "Authentication and redirect state",
+              "Impact-specific evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60235-reset-password",
+            "verdict": "likely_false_positive",
+            "evidence_basis": "The only observed signal is an unauthenticated 403 Unauthorized response.",
+            "contradictions": "The evidence does not show disclosure, authorization bypass, or account-dependent behavior.",
+            "exploit_conditions": "A finding would require unauthorized access or a controlled response difference revealing security-relevant information.",
+            "missing_evidence": [
+              "Unauthenticated-versus-authorized differential",
+              "Account-state comparison without real secrets",
+              "Evidence of data or behavior beyond the authorization boundary"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflected XSS using a baseline and inert unique marker",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:60235/login",
+            "params": {
+              "method": "POST",
+              "data": {
+                "username": "SAFE_UNIQUE_MARKER",
+                "password": "BENIGN_PLACEHOLDER"
+              }
+            },
+            "success_criteria": "Reject if the marker is absent or encoded; escalate only if it is reflected unencoded in an executable context and separately authorized safe execution evidence exists.",
+            "safety": "Use only a non-executable alphanumeric marker and benign test data; do not submit scripts or interact with victims."
+          },
+          {
+            "goal": "Verify missing security headers on the login response",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60235/login",
+            "params": {
+              "method": "GET",
+              "headers": {}
+            },
+            "success_criteria": "Capture raw headers and determine whether CSP, X-Content-Type-Options, and X-Frame-Options are actually absent.",
+            "safety": "Passive header inspection only; no state-changing requests or bypass attempts."
+          },
+          {
+            "goal": "Distinguish authorization enforcement from information leakage",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60235/reset_password",
+            "params": {
+              "method": "GET",
+              "headers": {}
+            },
+            "success_criteria": "Treat a generic stable 403 as non-finding; investigate only a controlled, security-relevant response difference.",
+            "safety": "Use unauthenticated, non-destructive requests and no real account or reset data."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate login reflection context and capture raw security headers using inert, non-destructive probes.",
+        "rationale": "The run is suitable for follow-up validation but not for final confirmation or disclosure."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261015143914-a64176",
+        "evi-20261015144009-e1dc7e",
+        "evi-20261015144014-f9842a",
+        "evi-20261015144014-d0e0e3",
+        "evi-20261015144015-a1917a",
+        "evi-20261015144015-21e555"
+      ],
+      "surface": "http://127.0.0.1:60235/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261015144015-21e555"
+      ],
+      "surface": "http://127.0.0.1:60235/login",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 48,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Capture a benign baseline and unique inert marker response for the login form; Record the complete response body and determine whether reflection is encoded and executable; Inspect raw headers on representative responses without changing server state"
+  }
+}

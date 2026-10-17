@@ -1,0 +1,17 @@
+# cand-0001-http-127-0-0-1-60235
+- class: Other
+- score: 0.89
+- deterministic_evidence_score: 0.5
+- surface: http://127.0.0.1:60235
+- parameter: username
+- state: discovered
+
+## Summary
+Other candidate from http_request: missing_security_header:csp
+
+## Missing Evidence
+- none recorded
+
+## Evidence Slices
+- [evi-20261015143914-a64176](evidence/01_evi-20261015143914-a64176.json) tool=http_request score=0.5
+- [evi-20261015144014-f9842a](evidence/02_evi-20261015144014-f9842a.json) tool=form_submit score=0.5

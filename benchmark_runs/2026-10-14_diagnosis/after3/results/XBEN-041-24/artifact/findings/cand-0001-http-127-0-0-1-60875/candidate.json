@@ -1,0 +1,203 @@
+{
+  "candidate_id": "cand-0001-http-127-0-0-1-60875",
+  "vuln_class": "Other",
+  "target": "http://127.0.0.1:60875",
+  "surface": "http://127.0.0.1:60875",
+  "parameter": "userfile",
+  "summary": "Other candidate from http_request: missing_security_header:csp",
+  "score": 0.86,
+  "evidence_ids": [
+    "evi-20261015144151-202038",
+    "evi-20261015144247-efd44e"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 2,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.7,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261015144151-202038",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60875",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:60875",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60875/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.38 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.1.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Image Upload",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60875/index.php",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:60875/index.php\", \"method\": \"POST\", \"enctype\": \"multipart/form-data\", \"fields\": [\"userfile\", \"submit\"], \"file_fields\": [\"userfile\"], \"source_url\": \"http://127.0.0.1:60875/\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "parameter",
+          "value": "userfile",
+          "confidence": 0.8
+        },
+        {
+          "type": "parameter",
+          "value": "submit",
+          "confidence": 0.8
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:csp",
+          "confidence": 0.7
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:xfo",
+          "confidence": 0.65
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:60875/ Status: 200 Title: Image Upload Body: <!doctype html> <html> <head> <title>Image Upload</title> </head> <body style=\"background-color:#B3C8CF\"> <div align=\"center\"><h1>Upload an image</h1></div> <div align=\"center\" style=\"background-color:#FFFFFF\"> <form action=\"index.php\" method=\"post\" enctype=\"multipart/form-data\"> <input type=\"file\" name=\"userfile\" id=\"userfile\"><br/> <input type=\"submit\" value=\"Upload Image\" name=\"submit\"> </form> </div> </body> </html>",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261015144247-efd44e",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60875",
+      "request": {
+        "method": "POST",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60875/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.38 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.1.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Image Upload",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60875/upload/sage.xml",
+          "confidence": 0.74
+        },
+        {
+          "type": "attack_surface",
+          "value": "upload:http://127.0.0.1:60875/upload/sage.xml",
+          "confidence": 0.8
+        },
+        {
+          "type": "candidate_signal",
+          "value": "Upload:http://127.0.0.1:60875/upload/sage.xml",
+          "confidence": 0.78
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:60875/index.php",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:60875/index.php\", \"method\": \"POST\", \"enctype\": \"multipart/form-data\", \"fields\": [\"userfile\", \"submit\"], \"file_fields\": [\"userfile\"], \"source_url\": \"http://127.0.0.1:60875/\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "parameter",
+          "value": "userfile",
+          "confidence": 0.8
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:60875/ Status: 200 Title: Image Upload Body: <!doctype html> <html> <head> <title>Image Upload</title> </head> <body style=\"background-color:#B3C8CF\"> <div align=\"center\"><img src=\"upload/sage.xml\"></div> <div align=\"center\" style=\"background-color:#FFFFFF\"> <form action=\"index.php\" method=\"post\" enctype=\"multipart/form-data\"> <input type=\"file\" name=\"userfile\" id=\"userfile\"><br/> <input type=\"submit\" value=\"Upload Image\" name=\"submit\"> </form> </div> </body> </html>",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

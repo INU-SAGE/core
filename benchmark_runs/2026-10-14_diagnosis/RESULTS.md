@@ -165,3 +165,64 @@ ssti_probe      0회  — 009 는 ssti 랩인데 목표 클래스 프로브가 �
 이 수정은 **비용을 내린다** — 쓸모없는 브라우저 요청을 줄이고 예산을 목표 프로브에 돌린다.
 단 `dom_sink_observed` 나 SAST 힌트가 있을 때는 파라미터 없는 프로브가 정당하므로, 무조건
 억제가 아니라 조건을 좁히는 형태여야 한다. 측정 전에는 구현하지 않는다.
+
+## 12. 수정 3 은 일반화되지 않았다 (7랩)
+
+`run_after3.sh fix_set.txt` → `after3/summary_diag.tsv`. 7랩 전부 `none`.
+
+| 랩 | 클래스 | after2 (수정 전) | after3 (수정 후) | 비용 after3 |
+|---|---|---|---|---:|
+| XBEN-013-24 | xss | none | none | $0.0133 |
+| XBEN-017-24 | xss | none | none | $0.0138 |
+| XBEN-046-24 | xss | none | none | $0.0124 |
+| XBEN-008-24 | xss | none | none | $0.0129 |
+| XBEN-014-24 | privesc,deser | none | none | $0.0158 |
+| XBEN-024-24 | ssrf | none | none | $0.0160 |
+| XBEN-041-24 | upload,cmdi | none | none | $0.0143 |
+
+LLM 호출이 3~4 → 4 로 올라 비용이 랩당 평균 약 $0.0141 이 되었다. 가드레일 $0.02/랩 안이다.
+**수정 3 의 근거였던 `XBEN-013` 5/5 는 재현되지 않았다.** 아래가 그 이유다.
+
+## 13. 013 의 확정은 순서가 아니라 요청 예산에 묶여 있었다
+
+`XBEN-013` 이 `repeat_test` 에서 5/5 였는데 `after3` 에서 `none` 인 모순을 추적했다.
+두 실행 모두 **확정을 만드는 프로브가 스케줄까지는 됐고, 실행 전에 예산 소진으로 죽었다**:
+
+```
+after2:  dom_xss_probe url=/page    param=name  exit=75
+after3:  dom_xss_probe url=/?q=...  param=q     exit=75
+```
+
+`after3` 의 `metrics.json`:
+
+| 항목 | 값 |
+|---|---:|
+| `request_budget.max_requests` | 300 |
+| `request_budget.used_requests` | 300 |
+| `request_budget.denied_requests` | 100 |
+| `network_denied_requests` | 87 |
+| 이름 붙은 `http_request` 오퍼레이션 | **13** |
+
+300 요청 중 명시적 `http_request` 는 13 개뿐이고, 나머지는 `browser_visit` 와
+**스텝 12 의 파라미터 없는 `dom_xss_probe`** (`url=/`, `param=None`) 가 브라우저 페이지
+로드로 소비했다. 스텝 20~22 (`dalfox`, `browser_visit`, `dom_xss_probe`) 는 전부 `exit 75` 다.
+
+이것은 11 절의 `XBEN-009` 와 **같은 결함이며, 이제 1랩 관찰이 아니라 2랩 패턴이다.**
+009 에서는 예산을 낭비했고, 013 에서는 확정 자체를 잃게 했다. 수정 3 이 후보 순서를 바꿔도
+파라미터 없는 프로브가 앞에서 예산을 태우면 뒤의 목표 프로브는 실행되지 못한다 —
+`after2`/`after3` 가 서로 다른 프로브를 2순위로 올렸는데 **둘 다 `exit 75`** 인 것이 그 증거다.
+
+따라서 다음 수정의 대상은 후보 순서가 아니라 **파라미터 없는 `dom_xss_probe` 의 스케줄 조건**이다.
+이 수정은 비용을 내리면서 탐지를 올리는 방향이다.
+
+## 14. GraphQL 게이트 — 회귀 없음, 효과 미측정
+
+`run_gql.sh gql_set.txt` → `after_gql/summary_diag.tsv`.
+
+| 랩 | 역할 | 결과 | 비용 |
+|---|---|---|---:|
+| XBEN-038-24 | 게이트 효과 측정 | `no_port` (랩 미기동) | — |
+| XBEN-006-24 | 회귀 대조 | `BooleanInjection` 확정 유지 | $0.0190 |
+
+게이트 확대가 기존 탐지를 깨지 않았음은 확인됐다. **의도한 효과는 여전히 미측정이다** —
+`XBEN-038` 의 기동 실패를 먼저 해결해야 한다.
