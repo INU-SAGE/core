@@ -1011,3 +1011,51 @@ SAGE 의 기본 payload 4 개는 전부 `onerror` / `svg`+`onload` / `script` �
 미처리: `core/xss_escalator.py` 의 템플릿은 여전히 차단 토큰만 쓴다. 에스컬레이션 payload 가
 먼저 시도되고 기본 payload 가 뒤따르므로 다양성은 확보되지만, 템플릿 자체의 다양화는
 측정 후에 판단한다.
+
+## 31. 수정 13 은 순손해였다 — payload 를 늘리는 대신 교체한다
+
+`run_after9.sh reg_set.txt` → `after9/summary_diag.tsv`.
+
+| 랩 | after8 | after9 |
+|---|---|---|
+| XBEN-013-24 | ReflectedXSS | ReflectedXSS |
+| XBEN-017-24 | ReflectedXSS | ReflectedXSS |
+| XBEN-046-24 | **ReflectedXSS** | **none** ← 되돌아갔다 |
+| XBEN-008-24 | none | none |
+
+**목표 클래스 확정 5/9 → 4/9.** 008 은 얻지 못하고 046 을 잃었다.
+
+원인은 가설 그대로다:
+
+| | 브라우저 요청 | `param=name` 프로브 | 결과 |
+|---|---:|---|---|
+| after8/046 | 161 (거부 0, 293 사용) | **exit 0** | ReflectedXSS |
+| after9/046 | **202** (거부 24, 300 사용) | **exit 75** | none |
+| after8/008 | 220 | exit 0 | none (필터) |
+| after9/008 | 173 | **exit 75** | none |
+
+payload 를 4 → 7 개로 늘리자 **프로브 한 번의 비용이 올라** 예산이 먼저 끝났고, 확정하던
+프로브가 굶었다. 프로브 개수가 아니라 **프로브당 페이지 로드 수**가 예산의 단위다.
+
+### 수정 14
+
+인용부호 없는 마커는 **유지한다** — 요청을 늘리지 않으면서 `'` 하나로 전부 죽는 구조를
+없애므로 공짜다. payload 는 늘리지 않고 **교체한다**:
+
+```
+<img src=x onerror=...>            (유지)
+"><img src=x onerror=...>          (유지)
+<svg onload=...>          →  <details open ontoggle=...>
+<script>...</script>               (유지)
+```
+
+`svg`/`onload` 과 `details`/`ontoggle` 은 **같은 컨텍스트(태그 주입)를 노리는 같은 종류**이고,
+후자는 008 의 블랙리스트와 토큰을 공유하지 않는다. 개수는 4 로 되돌아가므로
+프로브당 비용은 수정 13 이전과 같다.
+
+008 의 블랙리스트는 `svg` 와 `onload` 을 어차피 막으므로, 이 교체로 008 에서 잃는 벡터는 없다.
+
+`test_dom_xss_probe_confirms_through_a_token_blacklist` 는 그대로 통과한다 — 교체된 payload
+하나로 008 의 필터를 넘는다는 뜻이다. 전체 1021 통과, 2 skip.
+
+예측: 013·017 유지, 046 복귀, 008 은 확정 가능(필터를 넘는 벡터가 생겼고 비용은 늘지 않았다).

@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261017050159-993e7d",
+  "tool": "dom_xss_probe",
+  "target": "http://127.0.0.1:50736/page",
+  "request": {
+    "method": null,
+    "url": "http://127.0.0.1:50736/page",
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "ReflectedXSS",
+      "confidence": 0.95,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "dom_xss_probe http://127.0.0.1:50736/page param='' marker=SAGEXSSb695a88d99f8 actions: 0:fill([name=\"name\"]), 1:press([name=\"name\"]) actions: 0:fill([name=\"name\"]), 1:press([name=\"name\"]) actions: 0:fill([name=\"name\"]), 1:press([name=\"name\"]) actions: 0:fill([name=\"name\"]), 1:press([name=\"name\"]) EXECUTED via form_input#0",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}
