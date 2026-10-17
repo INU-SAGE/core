@@ -380,7 +380,7 @@ def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *
     points: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
 
-    def add(url: str, param: str, location: str, method: str, baseline: str) -> None:
+    def add(url: str, param: str, location: str, method: str, baseline: str, form_fields: list[str] | None = None) -> None:
         param = str(param or "").strip()
         if not param or not url:
             return
@@ -388,7 +388,10 @@ def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *
         if key in seen:
             return
         seen.add(key)
-        points.append({"url": url, "param": param, "location": location, "method": method, "baseline_value": baseline or "1"})
+        point = {"url": url, "param": param, "location": location, "method": method, "baseline_value": baseline or "1"}
+        if form_fields:
+            point["form_fields"] = form_fields
+        points.append(point)
 
     for endpoint in endpoints:
         parsed = urlparse(endpoint)
@@ -421,6 +424,6 @@ def injection_points(endpoints: list[str], observations: list[dict[str, Any]], *
         ]
         for field in fields:
             if isinstance(field, str) and field.strip():
-                add(action, field, location, method, baseline_value_for_field(field))
+                add(action, field, location, method, baseline_value_for_field(field), fields)
 
     return points[:max_points]

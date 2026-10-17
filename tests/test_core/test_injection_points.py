@@ -9,6 +9,7 @@ from sage.core.planner_payloads import (
     probe_priority,
 )
 from sage.core.planner_text import instruction_tags
+from sage.core.planner_probe_steps import build_injection_probe_steps
 
 
 def _form(action, method, fields, enctype=""):
@@ -34,6 +35,15 @@ def test_post_form_fields_are_data_injection_points():
     assert set(by_param) == {"username", "password"}
     assert by_param["username"]["location"] == "data"
     assert by_param["username"]["method"] == "POST"
+
+
+def test_auth_form_fields_keep_companions_for_probe_safety():
+    pts = injection_points([], [_form("http://t/login", "POST", ["username", "password"])])
+    assert all(point["form_fields"] == ["username", "password"] for point in pts)
+    probes = build_injection_probe_steps(
+        profile="exploit", tags=set(), injection_points=pts, completed=set(), pending=set()
+    )
+    assert not any(probes.values())
 
 
 def test_json_form_uses_json_location():

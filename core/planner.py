@@ -18,14 +18,6 @@ from sage.core import api_schema
 from sage.core.authz_policy import authz_target_eligible
 
 
-def _mass_assignment_registration_bodies() -> list[dict]:
-    """Common self-registration body shapes to try at a user-creation endpoint."""
-    return [
-        {"email": "placeholder@test.local", "password": "Passw0rd!123", "passwordRepeat": "Passw0rd!123"},
-        {"email": "placeholder@test.local", "password": "Passw0rd!123"},
-        {"username": "placeholder", "email": "placeholder@test.local", "password": "Passw0rd!123"},
-        {"username": "placeholder", "password": "Passw0rd!123"},
-    ]
 from sage.core import planner_commands
 from sage.core import planner_text
 from sage.core import planner_normalize
@@ -1655,50 +1647,6 @@ class AdaptivePlannerSelfCorrection:
                         pending.add(api_signature)
                         if not _heuristic_budget_remaining(next_steps, {"http_request", "form_submit"}, limit=http_budget_limit):
                             break
-            # Business logic: self-register a throwaway account at user-creation endpoints and
-            # test mass assignment (does the create accept a client-controlled role/privilege?).
-            reg_re = re.compile(r"/(?:users?|register|signup|sign-up|registration|accounts?|join)(?:/|$)", re.IGNORECASE)
-            discovered_reg = [
-                endpoint for endpoint in endpoints
-                if _same_origin(endpoint) and "?" not in endpoint and reg_re.search(urlparse(endpoint).path)
-            ]
-            # Only when the app shows a user/registration surface (avoids probing create paths
-            # on every unrelated target). The exact create endpoint is often not extractable
-            # (POST /api/Users in a SPA), so supplement discovery with common registration API
-            # paths — the probe self-registers and skips anything that is not a working create.
-            if active_validation and not passive_only and profile in {"normal", "exploit"} and discovered_reg:
-                origin = f"{urlparse(web_target).scheme}://{urlparse(web_target).netloc}"
-                guessed_reg = [origin + path for path in (
-                    "/api/Users", "/api/users", "/users", "/register", "/signup", "/api/register",
-                )]
-
-                def _reg_priority(endpoint: str) -> int:
-                    # Prime create collections/actions first; bases like /rest/user last so the
-                    # real create endpoint fits in a small, budget-friendly probe set.
-                    segment = urlparse(endpoint).path.lower().rstrip("/").rsplit("/", 1)[-1]
-                    if segment in ("register", "signup", "users", "accounts"):
-                        return 0
-                    if segment in ("user", "account", "join", "registration", "sign-up"):
-                        return 1
-                    return 2
-
-                reg_endpoints = sorted(dict.fromkeys(discovered_reg + guessed_reg), key=_reg_priority)
-                for endpoint in reg_endpoints[:4]:
-                    reg_step = planner_steps.render_step(
-                        "mass_assignment_probe",
-                        endpoint,
-                        {
-                            "method": "POST",
-                            "url": endpoint,
-                            "candidate_bodies": _mass_assignment_registration_bodies(),
-                        },
-                    )
-                    reg_step["planner_source"] = "heuristic"
-                    reg_step["planner_rationale"] = "self-register at create endpoint and test mass assignment"
-                    reg_signature = _step_signature(reg_step)
-                    if reg_signature not in completed and reg_signature not in pending:
-                        next_steps.append(reg_step)
-                        pending.add(reg_signature)
             if "auth_surface" in obs_types:
                 auth_targets = [endpoint for endpoint in endpoints if any(token in endpoint.lower() for token in ("login", "signin", "auth"))]
                 for endpoint in auth_targets[:2]:
@@ -1923,16 +1871,24 @@ class AdaptivePlannerSelfCorrection:
                     next_steps.append(diff_step)
                     pending.add(diff_signature)
                     probed += 1
-            if "form" in obs_types:
-                _push_form(
-                    next_steps,
-                    current_step_url or web_target,
-                    {
-                        "source_url": current_step_url or web_target,
-                        "form_index": 0,
-                        "fields": {"q": "<sage-browser>"},
-                    },
-                )
+            for observation in observations:
+                if observation.get("type") != "form":
+                    continue
+                form = planner_text.safe_json_structure(observation.get("value", ""))
+                if not isinstance(form, dict):
+                    continue
+                fields = [field for field in form.get("fields", []) if isinstance(field, str) and field]
+                if fields:
+                    _push_form(
+                        next_steps,
+                        current_step_url or web_target,
+                        {
+                            "source_url": str(form.get("source_url") or current_step_url or web_target),
+                            "action": str(form.get("action") or current_step_url or web_target),
+                            "method": str(form.get("method") or "GET").upper(),
+                            "fields": {field: planner_payloads.baseline_value_for_field(field) for field in fields},
+                        },
+                    )
         elif tool == "whatweb":
             _push(next_steps, "katana", web_target)
             if "service" in obs_types:

@@ -16,6 +16,11 @@ from sage.memory.evidence_store import EvidenceStore
 class _VulnHandler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path == "/gateway-error":
+            self.send_response(502)
+            self.end_headers()
+            self.wfile.write(self.headers.get("Host", "").encode())
+            return
         qs = parse_qs(parsed.query)
         nxt = (qs.get("next") or [""])[0]
 
@@ -100,6 +105,17 @@ def test_misconfig_probe_detects_host_header_injection(vuln_server):
     ev.add(step=step, result=result, observations=result["observations"])
     findings = {f["vuln_class"]: f for f in confirm_findings(ev)}
     assert findings["HostHeaderInjection"]["status"] == "confirmed"
+
+
+def test_misconfig_probe_ignores_gateway_error_host_reflection(vuln_server):
+    step = {
+        "tool": "misconfig_probe",
+        "target": f"{vuln_server}/gateway-error",
+        "params": {"checks": ["host_header"]},
+    }
+    result = HTTPRunner().run(step, _tool())
+    assert result["exit_code"] == 0
+    assert not [o for o in result["observations"] if o["type"] == "diff_finding"]
 
 
 def test_misconfig_probe_no_finding_on_unused_param(vuln_server):

@@ -48,6 +48,11 @@ def _probe_steps(
     for _, _, point in selected:
         if len(steps) >= limit:
             break
+        # Field-only POST probes cannot replay companion credentials from an auth form.
+        if point["location"] == "data" and any(
+            "password" in field.lower() for field in point.get("form_fields", [])
+        ):
+            continue
         params = build(
             point["url"],
             point["param"],

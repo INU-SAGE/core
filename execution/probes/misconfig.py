@@ -100,7 +100,7 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
         resp, denial = send(None, {"Host": probe_scorer.HOST_HEADER_MARKER}, allow_redirects=False)
         if denial is not None and "stderr" in denial:
             return denial
-        if resp is not None:
+        if resp is not None and 200 <= resp.status_code < 400:
             finding = probe_scorer.host_header_signal(ctx.response_text(resp), resp.headers.get("Location", ""))
             stdout_lines.append(f"host_header: reflected={'yes' if finding else 'no'}")
             if finding:

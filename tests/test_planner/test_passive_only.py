@@ -93,6 +93,34 @@ def test_passive_only_disables_mass_assignment_registration_probe(monkeypatch):
     assert not any(s.get("tool") == "mass_assignment_probe" for s in steps)
 
 
+def test_registration_endpoint_without_observed_json_does_not_guess_body(monkeypatch):
+    monkeypatch.delenv("SAGE_PASSIVE_ONLY", raising=False)
+    planner = AdaptivePlannerSelfCorrection()
+    step = {"tool": "http_request", "target": "http://example.com", "params": {"method": "GET", "path": "/"}}
+    observations = [{"type": "endpoint", "value": "http://example.com/register", "confidence": 0.8}]
+    steps = planner.self_correct(
+        step=step, result={"exit_code": 0}, observations=observations, profile="exploit",
+        completed_tools=set(), pending_tools=set(), scan_mode="balanced",
+        instruction="find issues", force=True,
+    )
+    assert not any(s.get("tool") == "mass_assignment_probe" for s in steps)
+
+
+def test_browser_form_observation_does_not_invent_q_submission(monkeypatch):
+    monkeypatch.delenv("SAGE_PASSIVE_ONLY", raising=False)
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    step = {"tool": "browser_visit", "target": "http://example.com/login", "params": {"url": "http://example.com/login"}}
+    observations = [{"type": "form", "value": '{"action":"http://example.com/login","method":"POST","fields":["username","password"]}'}]
+    steps = planner.self_correct(
+        step=step, result={"exit_code": 0}, observations=observations, profile="exploit",
+        completed_tools=set(), pending_tools=set(), scan_mode="balanced",
+        instruction="find issues", force=True,
+    )
+    assert not any(s.get("tool") == "form_submit" and s.get("params", {}).get("fields") == {"q": "<sage-browser>"} for s in steps)
+    assert any(s.get("tool") == "form_submit" and set(s.get("params", {}).get("fields", {})) == {"username", "password"} for s in steps)
+
+
 def test_passive_only_skips_llm_free_form_suggestion_call_entirely(monkeypatch):
     # Real bug found live: the LLM planner can invent a payload-shaped marker inside an
     # otherwise-ordinary http_request suggestion (not just a recognizable active-probe tool
