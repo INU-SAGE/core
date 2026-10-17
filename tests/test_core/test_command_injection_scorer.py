@@ -6,7 +6,11 @@ JSON response, so a marker-containment check alone would confirm every reflectin
 
 from __future__ import annotations
 
+import html
+from urllib.parse import quote
+
 from sage.core import command_injection_scorer as scorer
+from sage.core.command_injection_scorer import execution_output_signal
 
 # Verbatim help output of the measured lab's shell script, which is what a leading-dash value
 # makes the invoked program print.
@@ -148,3 +152,38 @@ def test_input_independent_response_allows_the_execution_pair():
 def test_the_no_op_control_differs_only_in_insignificant_bytes():
     first, second = scorer.NO_OP_CONTROL
     assert first != second and first.strip() == second.strip()
+
+
+def test_html_escaped_reflection_is_not_execution():
+    """A reflecting endpoint that escapes its input must not confirm RCE.
+
+    Counting the raw payload missed this: `hello &amp;&amp; echo <marker>` contains no raw
+    payload, so the guard was skipped and the marker inside the echo read as command output.
+    The negative control `benign-escaped-xss` failed the quality gate on exactly this.
+    """
+    marker = "sagecx8ab9f44b46"
+    payload = f"hello && echo {marker}"
+    body = f"<html><body><div id='out'>{html.escape(payload)}</div></body></html>"
+    assert execution_output_signal(body, payload, marker) is None
+
+
+def test_url_encoded_reflection_is_not_execution():
+    marker = "sagecx1122334455"
+    payload = f"hello && echo {marker}"
+    body = f"<pre>{quote(payload, safe='')}</pre>"
+    assert execution_output_signal(body, payload, marker) is None
+
+
+def test_execution_beside_an_escaped_reflection_is_still_confirmed():
+    """The fix must not cost the real signal: output adds a marker the echo cannot explain."""
+    marker = "sagecx9988776655"
+    payload = f"hello && echo {marker}"
+    body = f"<div>{html.escape(payload)}</div><pre>{marker}</pre>"
+    finding = execution_output_signal(body, payload, marker)
+    assert finding is not None and finding["vuln_class"] == "RCE"
+
+
+def test_execution_without_any_reflection_is_confirmed():
+    marker = "sagecx5544332211"
+    payload = f"hello && echo {marker}"
+    assert (execution_output_signal(f"<pre>{marker}</pre>", payload, marker) or {}).get("vuln_class") == "RCE"

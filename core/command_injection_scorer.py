@@ -27,6 +27,9 @@ Pure and deterministic: no network, no LLM.
 
 from __future__ import annotations
 
+import html
+from urllib.parse import quote
+
 import re
 import secrets
 from typing import Any
@@ -100,6 +103,32 @@ def metachar_payloads(baseline: str, marker: str) -> list[str]:
     ]
 
 
+def _reflection_count(body: str, payload: str, marker: str) -> int:
+    """How many times the response echoes the payload rather than executes it.
+
+    Counting the raw payload is not enough: an endpoint that HTML-escapes its input echoes
+    `hello &amp;&amp; echo <marker>`, in which the raw payload does not appear, so the guard
+    was skipped and a safe reflecting endpoint confirmed RCE. The negative control
+    `benign-escaped-xss` did exactly that, and it has been failing the quality gate since
+    before this capability's own tests were written.
+
+    The reliable countable is the payload's tail, `echo <marker>`: it is letters, a space and
+    the marker, so no HTML escaping touches it, and it appears once per reflection. Command
+    *output* is the marker alone, because the shell consumed the `echo`. `max` rather than a
+    sum, so one reflection matched by several spellings still counts once.
+    """
+    tail = f"echo {marker}"
+    variants = {
+        payload,
+        html.escape(payload),
+        html.escape(payload, quote=False),
+        quote(payload, safe=""),
+        tail,
+        quote(tail, safe=""),
+    }
+    return max((body.count(variant) for variant in variants if variant), default=0)
+
+
 def execution_output_signal(body: str, payload: str, marker: str) -> dict[str, Any] | None:
     """Confirm execution when the marker outnumbers the payload that carried it.
 
@@ -110,7 +139,8 @@ def execution_output_signal(body: str, payload: str, marker: str) -> dict[str, A
     body = body or ""
     if marker not in body:
         return None
-    if payload in body and body.count(marker) <= body.count(payload):
+    reflections = _reflection_count(body, payload, marker)
+    if reflections and body.count(marker) <= reflections:
         return None
     return {
         "vuln_class": "RCE",

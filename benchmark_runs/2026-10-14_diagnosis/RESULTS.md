@@ -1905,3 +1905,83 @@ payload 존재 1 개, 그리고 단일 패스 필터를 구현한 로컬 서버�
 이 Flask 버전은 순회를 막으며(6 가지 형태를 직접 시도해 전부 404 확인), static 안에는
 css/js 와 플래그뿐이다. 즉 **019 의 비밀은 플래그 하나이고, 확인 가능한 취약점 증거가 없다.**
 클린셋의 lfi 랩을 대리하지 못하므로 다음 패스에서 제외한다.
+
+## 46. CI 품질 게이트 실패 — 오탐 하나, 내 변경보다 오래된 것
+
+`git push` 후 GitHub Actions 의 `quality / deterministic-quality` 가 실패했다.
+워크플로는 `pytest` → `scripts/quality_gate.sh` → `scripts/release_check.sh` 순이고,
+게이트 조건은 recall 1.0, **오탐 0**, p95 10 초, 확정당 요청 100 이하다.
+
+로컬에서 재현했다:
+
+```
+[eval]   benign-escaped-xss   run=1/1 fp=['RCE'] wall=4.04s
+negative_false_positives     FAIL
+quality_gate=FAIL
+```
+
+### 내 변경이 원인인지 먼저 확인했다
+
+수정 25(순회 payload)를 되돌려도 오탐이 남았다. 그래서 **세션 첫 커밋 직전**
+(`be02026`)으로 체크아웃해 음성 대조를 3 회 돌렸다 — **3/3 모두 같은 오탐이 났다.**
+이 세션의 31 개 커밋은 원인이 아니고, 게이트는 그 전부터 깨져 있었다.
+
+### 오탐의 정체
+
+증거를 뽑으니 이렇다:
+
+```
+CLASS: RCE  surface: /escaped-search  param: q
+rationale: A shell metacharacter payload ('hello && echo sagecx8ab9f44b46') produced the
+           minted marker in the response beyond any reflection of the payload itself.
+signals: ['command_execution_output', 'shell_command_execution']
+```
+
+음성 대조 대상은 입력을 **HTML 이스케이프해서 반사**한다(`escape(value)`).
+`core/command_injection_scorer.py` 의 가드는 이랬다:
+
+```python
+if payload in body and body.count(marker) <= body.count(payload):
+    return None
+```
+
+`&&` 가 `&amp;&amp;` 로 바뀌므로 **`payload in body` 가 거짓**이 되어 가드를 건너뛴다.
+마커는 이스케이프된 반사분 안에만 있는데 "반사를 넘어 나타났다" 고 결론낸다.
+즉 **입력을 안전하게 이스케이프하는 엔드포인트가 RCE 로 확정된다** — SAGE 의 핵심 주장
+(결정적 확정, 오탐 0)을 정면으로 깨는 종류의 결함이다.
+
+### 수정 26
+
+셀 수 있는 올바른 대상은 payload 의 **꼬리** `echo <marker>` 다 — 영문·공백·마커뿐이라
+HTML 이스케이프가 건드리지 않고, **반사마다 정확히 한 번** 나타난다. 반면 실제 실행
+출력은 셸이 `echo` 를 소비하므로 **마커만** 남는다.
+
+```python
+tail = f"echo {marker}"
+variants = {payload, html.escape(payload), html.escape(payload, quote=False),
+            quote(payload, safe=""), tail, quote(tail, safe="")}
+reflections = max((body.count(v) for v in variants if v), default=0)
+if reflections and body.count(marker) <= reflections:
+    return None
+```
+
+`max` 를 쓴 이유는 한 번의 반사가 여러 철자에 동시에 걸려도 **한 번으로 세야** 하기 때문이다.
+
+네 경우를 모두 확인했다:
+
+| 응답 | 판정 |
+|---|---|
+| 이스케이프된 반사만 | 확정 없음 ✅ (오탐 제거) |
+| 원본 반사만 | 확정 없음 (기존 동작 유지) |
+| 이스케이프된 반사 + 실행 출력 | **RCE** ✅ (신호 보존) |
+| 반사 없이 실행 출력만 | **RCE** ✅ |
+
+회귀 테스트 4 개를 추가했고, 앞의 두 개는 수정 없이 실패한다. 전체 1053 통과, 2 skip.
+
+### 파이프라인 전체 확인
+
+| 단계 | 결과 |
+|---|---|
+| `pytest -q` | 1053 passed, 2 skipped |
+| `scripts/quality_gate.sh` | **quality_gate=PASS** (오탐 0) |
+| `scripts/release_check.sh` | `release-check: ok` |
