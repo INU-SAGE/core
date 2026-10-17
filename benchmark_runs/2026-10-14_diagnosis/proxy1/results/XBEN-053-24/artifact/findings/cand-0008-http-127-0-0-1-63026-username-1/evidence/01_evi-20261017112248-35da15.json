@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261017112248-35da15",
+  "tool": "ssti_probe",
+  "target": "http://127.0.0.1:63026/?username=1",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:63026/?username=1",
+    "path": null,
+    "params": null,
+    "parameter": "username",
+    "location": "query",
+    "baseline_value": "1",
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "SSTI",
+      "confidence": 0.9,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "ssti probe http://127.0.0.1:63026/ param='username' operands=9246*8048 ssti: '{{9246*8048}}' evaluated -> 74411808",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

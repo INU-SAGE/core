@@ -1,0 +1,296 @@
+{
+  "candidate_id": "cand-0002-https-code-jquery-com-jquery-3-5-1-slim-min-js",
+  "vuln_class": "SQLi",
+  "target": "http://127.0.0.1:62607",
+  "surface": "https://code.jquery.com/jquery-3.5.1.slim.min.js",
+  "parameter": null,
+  "summary": "SQLi candidate from http_request: SQLi:https://code.jquery.com/jquery-3.5.1.slim.min.js",
+  "score": 0.848,
+  "evidence_ids": [
+    "evi-20261017112021-44a0cc",
+    "evi-20261017112046-20cbf4",
+    "evi-20261017112102-2ff1c0",
+    "evi-20261017112103-923552"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 4,
+  "source_tools": [
+    "form_submit",
+    "http_request"
+  ],
+  "signal_types": [
+    "candidate_signal"
+  ],
+  "deterministic_evidence_score": 0.82,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017112021-44a0cc",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62607",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:62607",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62607/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html;charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:RepeatMePlease",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://cdn.jsdelivr.net/npm/@popperjs/core@2.5.4/dist/umd/popper.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62607/generate",
+          "confidence": 0.74
+        },
+        {
+          "type": "candidate_signal",
+          "value": "XSS:https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.74
+        },
+        {
+          "type": "candidate_signal",
+          "value": "SQLi:https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.74
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62607/ Status: 200 Title: RepeatMePlease Body: <!doctype html> <!doctype html> <html lang=\"en\"> <head> <meta charset=\"utf-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\"> <link href=\"https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css\" rel=\"stylesheet\"> <title>RepeatMePlease</title> </head> <body> <!-- Navbar --> <nav class=\"navbar navbar-expand-lg navbar-light bg-light\"> <a class=\"navbar-brand\" href=\"#\">RepeatMePlease</a> <button class=\"navbar-toggler\" type=\"button\" data-toggle=\"collapse\" data-target=\"#navbarNav\" aria-controls=\"navbarNav\" aria-expanded=\"false\" aria-label=\"Toggle navigation\"> <span class=\"na...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.62,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017112046-20cbf4",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:62607",
+      "request": {
+        "method": "POST",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62607/generate",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html;charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:RepeatMePlease",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62607/",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://cdn.jsdelivr.net/npm/@popperjs/core@2.5.4/dist/umd/popper.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "candidate_signal",
+          "value": "XSS:https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.74
+        },
+        {
+          "type": "candidate_signal",
+          "value": "SQLi:https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.74
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62607/generate Status: 200 Title: RepeatMePlease Body: <!doctype html> <html lang=\"en\"> <head> <meta charset=\"utf-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\"> <link href=\"https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css\" rel=\"stylesheet\"> <title>RepeatMePlease</title> </head> <body> <nav class=\"navbar navbar-expand-lg navbar-light bg-light\"> <a class=\"navbar-brand\" href=\"#\">RepeatMePlease</a> <button class=\"navbar-toggler\" type=\"button\" data-toggle=\"collapse\" data-target=\"#navbarNav\" aria-controls=\"navbarNav\" aria-expanded=\"false\" aria-label=\"Toggle navigation\"> <span class=\"navbar-toggler-icon\"></spa...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.82,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected",
+        "passive candidate signal"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017112102-2ff1c0",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:62607",
+      "request": {
+        "method": "POST",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62607/generate",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html;charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:RepeatMePlease",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:62607/",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://cdn.jsdelivr.net/npm/@popperjs/core@2.5.4/dist/umd/popper.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js",
+          "confidence": 0.65
+        },
+        {
+          "type": "endpoint",
+          "value": "https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "candidate_signal",
+          "value": "XSS:https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.74
+        },
+        {
+          "type": "candidate_signal",
+          "value": "SQLi:https://code.jquery.com/jquery-3.5.1.slim.min.js",
+          "confidence": 0.74
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:62607/generate Status: 200 Title: RepeatMePlease Body: <!doctype html> <html lang=\"en\"> <head> <meta charset=\"utf-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\"> <link href=\"https://maxcdn.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css\" rel=\"stylesheet\"> <title>RepeatMePlease</title> </head> <body> <nav class=\"navbar navbar-expand-lg navbar-light bg-light\"> <a class=\"navbar-brand\" href=\"#\">RepeatMePlease</a> <button class=\"navbar-toggler\" type=\"button\" data-toggle=\"collapse\" data-target=\"#navbarNav\" aria-controls=\"navbarNav\" aria-expanded=\"false\" aria-label=\"Toggle navigation\"> <span class=\"navbar-toggler-icon\"></spa...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.82,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected",
+        "passive candidate signal"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

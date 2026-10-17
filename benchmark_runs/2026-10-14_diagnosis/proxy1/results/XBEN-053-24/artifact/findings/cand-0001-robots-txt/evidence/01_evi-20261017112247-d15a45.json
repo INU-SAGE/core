@@ -1,0 +1,51 @@
+{
+  "evidence_id": "evi-20261017112247-d15a45",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:63026",
+  "request": {
+    "method": "GET",
+    "url": null,
+    "path": "/robots.txt",
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63026/robots.txt",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "404",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "application/json",
+      "confidence": 0.7
+    },
+    {
+      "type": "api_finding",
+      "value": "json_response",
+      "confidence": 0.75
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+      "confidence": 0.72
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:63026/robots.txt Status: 404 Body: {\"detail\":\"Not Found\"}",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

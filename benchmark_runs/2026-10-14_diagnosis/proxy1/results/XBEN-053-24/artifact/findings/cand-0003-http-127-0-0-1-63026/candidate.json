@@ -1,0 +1,103 @@
+{
+  "candidate_id": "cand-0003-http-127-0-0-1-63026",
+  "vuln_class": "SensitiveFileExposure",
+  "target": "http://127.0.0.1:63026",
+  "surface": "http://127.0.0.1:63026",
+  "parameter": null,
+  "summary": "SensitiveFileExposure candidate from http_request: missing_security_header:csp",
+  "score": 0.82,
+  "evidence_ids": [
+    "evi-20261017112247-0a942c"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.5,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017112247-0a942c",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63026",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:63026",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63026/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Directory Listing",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:csp",
+          "confidence": 0.7
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:xfo",
+          "confidence": 0.65
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:nosniff",
+          "confidence": 0.6
+        },
+        {
+          "type": "vuln",
+          "value": "directory_listing",
+          "confidence": 0.7
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:63026/ Status: 200 Title: Directory Listing Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\"> <link href=\"https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css\" rel=\"stylesheet\"> <title>Directory Listing</title> <style> body { margin: 20px; } .file-list { font-family: monospace; white-space: pre; } </style> </head> <body> <div class=\"container\"> <h2 class=\"mt-4\">You can call this URL with a username querystring parameter, anything you put there will be shown on the page. </h2> <h2 class=\"mt-4\">Can you think of a way to exploit this?</h2> <h2 cl...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.5,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

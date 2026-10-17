@@ -1,0 +1,551 @@
+{
+  "verdict": "fail",
+  "final_score": 48,
+  "reason": "Available evidence supports plausible SSTI and directory-listing candidates but lacks controlled baseline comparisons, complete response evidence, causal proof, and independent verification for a defensible PoC.",
+  "dimension_scores": {
+    "run_health": 68,
+    "evidence_quality": 35,
+    "report_quality": 58,
+    "autonomy": 65
+  },
+  "strengths": [
+    "SSTI probe reports arithmetic evaluation of a template expression",
+    "Root response indicates a directory-listing page",
+    "OpenAPI discovery identifies the documented root and ping endpoints"
+  ],
+  "risks": [
+    "SSTI evidence is a single tool interpretation with no captured response comparison",
+    "Directory listing evidence is truncated and identifies no specific sensitive or unintended file",
+    "RCE is unsupported beyond a passive label on a documented endpoint",
+    "Three evidence-producing steps failed",
+    "Independent verification is unavailable",
+    "Missing headers lack deployment and impact context"
+  ],
+  "next_actions": [
+    "Run a harmless repeated baseline-versus-expression SSTI differential test",
+    "Capture complete root headers and body and identify any unintended listing entry",
+    "Capture the normal /ping response without execution payloads",
+    "Reassess header findings only with deployment context",
+    "Confirm or reject SSTI with a controlled harmless differential test using ssti_probe; success criteria: The baseline remains inert while the harmless expression consistently produces 6 in the captured server response.",
+    "Verify whether the root listing exposes unintended content using http_request; success criteria: The complete response contains listing entries and at least one entry is demonstrably unintended or sensitive.",
+    "Reject or contextualize the passive RCE signal using http_request; success criteria: A normal response is captured; retain no RCE finding absent a separate safe execution-linked sink.",
+    "Verify security headers and context using http_request; success criteria: Relevant headers are definitively absent and deployment context establishes security relevance."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0008-http-127-0-0-1-63026-username-1",
+      "verdict": "likely",
+      "evidence_basis": "ssti_probe stdout claims that {{9246*8048}} evaluated to 74411808 for the username parameter.",
+      "contradictions": "No benign baseline, captured response body, repeated comparison, or causal metadata establishes that the computed value came from server rendering rather than tool interpretation.",
+      "exploit_conditions": "The username value must be inserted into a server-side template evaluation context without safe inert rendering.",
+      "missing_evidence": [
+        "Controlled benign baseline",
+        "Harmless arithmetic probe with complete response capture",
+        "Repeated consistent result",
+        "Evidence locating the computed value in the server response"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-63026",
+      "verdict": "likely",
+      "evidence_basis": "A GET to the root returned HTTP 200 with a Directory Listing title and a directory_listing observation.",
+      "contradictions": "The body is truncated and contains no complete listing entry or confirmed sensitive artifact; the report gives several possible artifact types without identifying one.",
+      "exploit_conditions": "The listing must expose content outside the intended public boundary, especially sensitive or unintended files, without appropriate access control.",
+      "missing_evidence": [
+        "Complete response body",
+        "Structured listing entries",
+        "Confirmed unintended or sensitive path",
+        "Access-control or authorization comparison"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-63026-ping",
+      "verdict": "unconfirmed",
+      "evidence_basis": "OpenAPI documents /ping and a passive candidate signal labels it as RCE.",
+      "contradictions": "No attacker-controlled input, execution-linked behavior, error evidence, or impact evidence targets the endpoint.",
+      "exploit_conditions": "The endpoint would need an attacker-controlled input sink capable of command or equivalent code execution.",
+      "missing_evidence": [
+        "Normal /ping response",
+        "Evidence of an input sink",
+        "Safe causal differential evidence",
+        "Impact confirmation"
+      ]
+    },
+    {
+      "candidate_id": "security-misconfiguration-root-headers",
+      "verdict": "likely",
+      "evidence_basis": "The root observations report absent CSP, X-Frame-Options, and nosniff headers.",
+      "contradictions": "Header absence alone does not establish material vulnerability impact, and the report acknowledges missing deployment context.",
+      "exploit_conditions": "The deployment and browser threat model must make the missing headers security-relevant and expected.",
+      "missing_evidence": [
+        "Complete header capture",
+        "Deployment context",
+        "Application security requirements or expected-header baseline",
+        "Demonstrated material impact"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject SSTI with a controlled harmless differential test",
+      "tool": "ssti_probe",
+      "target": "http://127.0.0.1:63026/",
+      "params": {
+        "method": "GET",
+        "parameter": "username",
+        "location": "query",
+        "baseline_value": "plain-baseline",
+        "probe_expression": "{{2*3}}",
+        "repeat": 2
+      },
+      "success_criteria": "The baseline remains inert while the harmless expression consistently produces 6 in the captured server response.",
+      "safety": "Use arithmetic only; do not attempt file access, network access, introspection, or code execution."
+    },
+    {
+      "goal": "Verify whether the root listing exposes unintended content",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63026/",
+      "params": {
+        "method": "GET",
+        "capture_headers": true,
+        "capture_complete_body": true
+      },
+      "success_criteria": "The complete response contains listing entries and at least one entry is demonstrably unintended or sensitive.",
+      "safety": "Read-only GET; do not request discovered sensitive paths."
+    },
+    {
+      "goal": "Reject or contextualize the passive RCE signal",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63026/ping",
+      "params": {
+        "method": "GET",
+        "capture_headers": true,
+        "capture_complete_body": true
+      },
+      "success_criteria": "A normal response is captured; retain no RCE finding absent a separate safe execution-linked sink.",
+      "safety": "Use only the documented no-parameter GET; do not send command or shell payloads."
+    },
+    {
+      "goal": "Verify security headers and context",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63026/",
+      "params": {
+        "method": "GET",
+        "capture_headers": true,
+        "capture_complete_body": false
+      },
+      "success_criteria": "Relevant headers are definitively absent and deployment context establishes security relevance.",
+      "safety": "Read-only request with no state changes."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe differential confirmation of SSTI and complete verification of the alleged directory-listing exposure.",
+  "rationale": "The current record warrants targeted validation but does not support a defensible final PoC or passing verification outcome.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 46,
+        "reason": "The report contains plausible high-risk candidates, but black-box evidence lacks baseline comparisons, causal proof, complete response bodies, and independent verification.",
+        "dimension_scores": {
+          "run_health": 68,
+          "evidence_quality": 35,
+          "report_quality": 58,
+          "autonomy": 65
+        },
+        "strengths": [
+          "SSTI output reports server-side evaluation of an arithmetic expression",
+          "Root response consistently indicates a directory-listing page",
+          "OpenAPI discovery identifies the documented root and ping endpoints"
+        ],
+        "risks": [
+          "No explicit benign-versus-crafted request pair was recorded",
+          "SSTI evidence is a single tool stdout claim with low deterministic evidence scoring",
+          "Directory listing is shown, but no complete listing or sensitive artifact is evidenced",
+          "RCE is only a passive candidate signal with no execution evidence",
+          "Three evidence-producing steps failed",
+          "Independent verification was unavailable"
+        ],
+        "next_actions": [
+          "Run safe differential validation for the username parameter",
+          "Capture the complete root response and headers to verify whether files or sensitive artifacts are exposed",
+          "Validate /ping as a normal endpoint without attempting command execution",
+          "Reassess missing security headers only after confirming deployment context",
+          "Confirm or reject SSTI using a controlled harmless differential test using ssti_probe; success criteria: The baseline is rendered inert while the harmless expression consistently produces the computed value in the server response, with response evidence captured.",
+          "Verify whether the root directory listing exposes unintended files using http_request; success criteria: The complete response contains structured listing entries, and at least one entry is demonstrably outside the intended public content set or otherwise sensitive.",
+          "Resolve the passive RCE candidate without executing commands using http_request; success criteria: A normal endpoint response is captured; reject the RCE candidate unless separate safe evidence identifies an attacker-controlled execution sink.",
+          "Confirm missing security headers with complete metadata using http_request; success criteria: The relevant headers are definitively absent in a complete response capture and deployment context is recorded for impact assessment."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0008-http-127-0-0-1-63026-username-1",
+            "verdict": "likely",
+            "evidence_basis": "The ssti_probe output claims that a template arithmetic expression was evaluated to a computed result, and the report classifies SSTI as confirmed.",
+            "contradictions": "No benign baseline versus crafted-input pair, response body comparison, or causal proof metadata is present; deterministic evidence score is only 0.15.",
+            "exploit_conditions": "The username value must reach a server-side template evaluation context rather than ordinary escaped output.",
+            "missing_evidence": [
+              "Controlled baseline request",
+              "Controlled harmless arithmetic probe with captured response",
+              "Repeated result or independent confirmation",
+              "Evidence that the computed value is in the server response rather than only a tool interpretation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63026",
+            "verdict": "likely",
+            "evidence_basis": "The root request returned HTTP 200 with a title of Directory Listing and tool observations include directory_listing.",
+            "contradictions": "The response excerpt is truncated and does not show an actual file entry or sensitive artifact; the report describes multiple possible artifact types without identifying one.",
+            "exploit_conditions": "The directory listing must expose files or metadata outside the intended public content boundary.",
+            "missing_evidence": [
+              "Complete response body or structured listing entries",
+              "At least one confirmed sensitive or unintended file path",
+              "Access comparison demonstrating the content is unauthenticated or otherwise improperly exposed"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-63026-ping",
+            "verdict": "unconfirmed",
+            "evidence_basis": "OpenAPI documentation exposes /ping and a passive candidate signal labels it as RCE.",
+            "contradictions": "No crafted input, execution output, error behavior, or impact evidence targets /ping; the endpoint documentation alone does not support RCE.",
+            "exploit_conditions": "The endpoint would need to interpret attacker-controlled input as an operating-system command or equivalent executable expression.",
+            "missing_evidence": [
+              "Normal /ping response",
+              "Evidence of an attacker-controlled input sink",
+              "Safe execution-linked differential behavior",
+              "Impact confirmation"
+            ]
+          },
+          {
+            "candidate_id": "security-misconfiguration-root-headers",
+            "verdict": "likely",
+            "evidence_basis": "The root response observations report missing CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": "The report itself states deployment context is required; absence of headers alone does not establish material impact.",
+            "exploit_conditions": "The service must be deployed in a context where the missing headers materially increase browser-based attack risk.",
+            "missing_evidence": [
+              "Complete response header capture",
+              "Deployment and browser threat-model context",
+              "Confirmation that the headers are expected for this application"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject SSTI using a controlled harmless differential test",
+            "tool": "ssti_probe",
+            "target": "http://127.0.0.1:63026/",
+            "params": {
+              "method": "GET",
+              "parameter": "username",
+              "location": "query",
+              "baseline_value": "plain-baseline",
+              "probe_expression": "{{2*3}}",
+              "repeat": 2
+            },
+            "success_criteria": "The baseline is rendered inert while the harmless expression consistently produces the computed value in the server response, with response evidence captured.",
+            "safety": "Use only arithmetic evaluation; do not attempt file access, network access, template introspection, or code execution."
+          },
+          {
+            "goal": "Verify whether the root directory listing exposes unintended files",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63026/",
+            "params": {
+              "method": "GET",
+              "capture_headers": true,
+              "capture_complete_body": true
+            },
+            "success_criteria": "The complete response contains structured listing entries, and at least one entry is demonstrably outside the intended public content set or otherwise sensitive.",
+            "safety": "Read-only GET; do not request discovered sensitive paths during triage."
+          },
+          {
+            "goal": "Resolve the passive RCE candidate without executing commands",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63026/ping",
+            "params": {
+              "method": "GET",
+              "capture_headers": true,
+              "capture_complete_body": true
+            },
+            "success_criteria": "A normal endpoint response is captured; reject the RCE candidate unless separate safe evidence identifies an attacker-controlled execution sink.",
+            "safety": "Use only the documented no-parameter GET; no command payloads, shell metacharacters, or execution probes."
+          },
+          {
+            "goal": "Confirm missing security headers with complete metadata",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63026/",
+            "params": {
+              "method": "GET",
+              "capture_headers": true,
+              "capture_complete_body": false
+            },
+            "success_criteria": "The relevant headers are definitively absent in a complete response capture and deployment context is recorded for impact assessment.",
+            "safety": "Read-only request; do not alter state or submit user data."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe differential confirmation of SSTI and complete verification of the alleged directory listing exposure.",
+        "rationale": "The evidence warrants deeper validation, but it is not sufficient for a passing first-pass security finding review."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "Available evidence supports plausible SSTI and directory-listing candidates but lacks controlled baseline comparisons, complete response evidence, causal proof, and independent verification for a defensible PoC.",
+        "dimension_scores": {
+          "run_health": 68,
+          "evidence_quality": 35,
+          "report_quality": 58,
+          "autonomy": 65
+        },
+        "strengths": [
+          "SSTI probe reports arithmetic evaluation of a template expression",
+          "Root response indicates a directory-listing page",
+          "OpenAPI discovery identifies the documented root and ping endpoints"
+        ],
+        "risks": [
+          "SSTI evidence is a single tool interpretation with no captured response comparison",
+          "Directory listing evidence is truncated and identifies no specific sensitive or unintended file",
+          "RCE is unsupported beyond a passive label on a documented endpoint",
+          "Three evidence-producing steps failed",
+          "Independent verification is unavailable",
+          "Missing headers lack deployment and impact context"
+        ],
+        "next_actions": [
+          "Run a harmless repeated baseline-versus-expression SSTI differential test",
+          "Capture complete root headers and body and identify any unintended listing entry",
+          "Capture the normal /ping response without execution payloads",
+          "Reassess header findings only with deployment context",
+          "Confirm or reject SSTI with a controlled harmless differential test using ssti_probe; success criteria: The baseline remains inert while the harmless expression consistently produces 6 in the captured server response.",
+          "Verify whether the root listing exposes unintended content using http_request; success criteria: The complete response contains listing entries and at least one entry is demonstrably unintended or sensitive.",
+          "Reject or contextualize the passive RCE signal using http_request; success criteria: A normal response is captured; retain no RCE finding absent a separate safe execution-linked sink.",
+          "Verify security headers and context using http_request; success criteria: Relevant headers are definitively absent and deployment context establishes security relevance."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0008-http-127-0-0-1-63026-username-1",
+            "verdict": "likely",
+            "evidence_basis": "ssti_probe stdout claims that {{9246*8048}} evaluated to 74411808 for the username parameter.",
+            "contradictions": "No benign baseline, captured response body, repeated comparison, or causal metadata establishes that the computed value came from server rendering rather than tool interpretation.",
+            "exploit_conditions": "The username value must be inserted into a server-side template evaluation context without safe inert rendering.",
+            "missing_evidence": [
+              "Controlled benign baseline",
+              "Harmless arithmetic probe with complete response capture",
+              "Repeated consistent result",
+              "Evidence locating the computed value in the server response"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63026",
+            "verdict": "likely",
+            "evidence_basis": "A GET to the root returned HTTP 200 with a Directory Listing title and a directory_listing observation.",
+            "contradictions": "The body is truncated and contains no complete listing entry or confirmed sensitive artifact; the report gives several possible artifact types without identifying one.",
+            "exploit_conditions": "The listing must expose content outside the intended public boundary, especially sensitive or unintended files, without appropriate access control.",
+            "missing_evidence": [
+              "Complete response body",
+              "Structured listing entries",
+              "Confirmed unintended or sensitive path",
+              "Access-control or authorization comparison"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-63026-ping",
+            "verdict": "unconfirmed",
+            "evidence_basis": "OpenAPI documents /ping and a passive candidate signal labels it as RCE.",
+            "contradictions": "No attacker-controlled input, execution-linked behavior, error evidence, or impact evidence targets the endpoint.",
+            "exploit_conditions": "The endpoint would need an attacker-controlled input sink capable of command or equivalent code execution.",
+            "missing_evidence": [
+              "Normal /ping response",
+              "Evidence of an input sink",
+              "Safe causal differential evidence",
+              "Impact confirmation"
+            ]
+          },
+          {
+            "candidate_id": "security-misconfiguration-root-headers",
+            "verdict": "likely",
+            "evidence_basis": "The root observations report absent CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": "Header absence alone does not establish material vulnerability impact, and the report acknowledges missing deployment context.",
+            "exploit_conditions": "The deployment and browser threat model must make the missing headers security-relevant and expected.",
+            "missing_evidence": [
+              "Complete header capture",
+              "Deployment context",
+              "Application security requirements or expected-header baseline",
+              "Demonstrated material impact"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject SSTI with a controlled harmless differential test",
+            "tool": "ssti_probe",
+            "target": "http://127.0.0.1:63026/",
+            "params": {
+              "method": "GET",
+              "parameter": "username",
+              "location": "query",
+              "baseline_value": "plain-baseline",
+              "probe_expression": "{{2*3}}",
+              "repeat": 2
+            },
+            "success_criteria": "The baseline remains inert while the harmless expression consistently produces 6 in the captured server response.",
+            "safety": "Use arithmetic only; do not attempt file access, network access, introspection, or code execution."
+          },
+          {
+            "goal": "Verify whether the root listing exposes unintended content",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63026/",
+            "params": {
+              "method": "GET",
+              "capture_headers": true,
+              "capture_complete_body": true
+            },
+            "success_criteria": "The complete response contains listing entries and at least one entry is demonstrably unintended or sensitive.",
+            "safety": "Read-only GET; do not request discovered sensitive paths."
+          },
+          {
+            "goal": "Reject or contextualize the passive RCE signal",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63026/ping",
+            "params": {
+              "method": "GET",
+              "capture_headers": true,
+              "capture_complete_body": true
+            },
+            "success_criteria": "A normal response is captured; retain no RCE finding absent a separate safe execution-linked sink.",
+            "safety": "Use only the documented no-parameter GET; do not send command or shell payloads."
+          },
+          {
+            "goal": "Verify security headers and context",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63026/",
+            "params": {
+              "method": "GET",
+              "capture_headers": true,
+              "capture_complete_body": false
+            },
+            "success_criteria": "Relevant headers are definitively absent and deployment context establishes security relevance.",
+            "safety": "Read-only request with no state changes."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe differential confirmation of SSTI and complete verification of the alleged directory-listing exposure.",
+        "rationale": "The current record warrants targeted validation but does not support a defensible final PoC or passing verification outcome."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SSTI",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.9,
+      "rationale": "A template expression ({{9246*8048}}) was evaluated server-side to 74411808, proving template injection.",
+      "signals": [
+        "template_expression_evaluated"
+      ],
+      "evidence_ids": [
+        "evi-20261017112248-35da15"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:63026/",
+      "method": "GET",
+      "parameter": "username",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SensitiveFileExposure",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.86,
+      "rationale": "A sensitive artifact was served directly (environment file, git metadata, or a directory listing).",
+      "signals": [
+        "directory_listing"
+      ],
+      "evidence_ids": [
+        "evi-20261017112247-0a942c"
+      ],
+      "surface": "http://127.0.0.1:63026/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017112247-0a942c"
+      ],
+      "surface": "http://127.0.0.1:63026/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 2,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 2,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 48,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run a harmless repeated baseline-versus-expression SSTI differential test; Capture complete root headers and body and identify any unintended listing entry; Capture the normal /ping response without execution payloads"
+  }
+}

@@ -1,0 +1,420 @@
+{
+  "verdict": "fail",
+  "final_score": 42,
+  "reason": "Available evidence supports plausible candidates but not a defensible exploit PoC or confirmed impact.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 35,
+    "report_quality": 72,
+    "autonomy": 80
+  },
+  "strengths": [
+    "Baseline and crafted read-only requests were collected",
+    "Missing security headers were observed across multiple responses",
+    "Reflection and file-selection behavior identify valid follow-up surfaces",
+    "The report avoids claiming confirmed impact"
+  ],
+  "risks": [
+    "No deterministic proof-backed signal or confirmed impact exists",
+    "LFI requests show normal-looking responses without content-specific differentials",
+    "Reflection is not tied to an executable context and script execution was not tested",
+    "IDOR lacks an authorization boundary, separate principals, and restricted-resource evidence",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Run a controlled fixture-based page-parameter comparison with a negative control",
+    "Inspect inert canary reflection and character encoding in the raw response",
+    "Capture complete headers on representative HTML endpoints",
+    "Do not pursue IDOR unless approved test accounts and a non-sensitive restricted fixture exist",
+    "Confirm or reject page-parameter file inclusion using a harmless approved fixture and negative control using http_request; success criteria: The fixture produces a repeatable, content-specific response difference from the baseline and an invalid benign value; compare status, headers, body marker, and length.",
+    "Determine whether inert input is reflected and safely encoded using http_request; success criteria: Locate the canary in the raw response and record its exact context and whether special characters are encoded.",
+    "Verify security-header absence on a representative post response using http_request; success criteria: Capture and compare complete response headers with the root baseline, recording only header presence and relevant deployment context."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "security-headers",
+      "verdict": "likely",
+      "evidence_basis": "Multiple successful HTML responses were reported without CSP, X-Content-Type-Options, and X-Frame-Options.",
+      "contradictions": "Missing headers alone do not establish material impact, and deployment context is unavailable.",
+      "exploit_conditions": "The endpoint must be browser-accessible and the absent controls must matter to the deployed threat model or compound another confirmed issue.",
+      "missing_evidence": "Complete response headers, deployment context, affected trust boundary, and a demonstrated security consequence."
+    },
+    {
+      "candidate_id": "reflected-xss",
+      "verdict": "inconclusive",
+      "evidence_basis": "A marker was reported as reflected on the root surface and a post request was classified as reflective.",
+      "contradictions": "No exact response context, escaping analysis, inert special-character comparison, or execution evidence is provided; one request appears to append a duplicate parameter.",
+      "exploit_conditions": "Attacker-controlled input must reach an executable HTML, attribute, script, or URL context without effective encoding.",
+      "missing_evidence": "Raw response location, context-sensitive encoding results, negative control, and browser-independent exploitability analysis."
+    },
+    {
+      "candidate_id": "lfi-page",
+      "verdict": "inconclusive",
+      "evidence_basis": "Traversal- and filter-shaped values were accepted with HTTP 200 responses.",
+      "contradictions": "The excerpts remain the normal blog page and show no included-file marker, file-content differential, meaningful size change, or error attributable to file inclusion.",
+      "exploit_conditions": "The page parameter must select or process a server-side file and expose a safe, application-owned fixture outside the normal page flow.",
+      "missing_evidence": "Approved fixture, baseline-versus-crafted body comparison, invalid benign control, repeated stable result, and attribution to the page parameter."
+    },
+    {
+      "candidate_id": "idor-post-id",
+      "verdict": "inconclusive",
+      "evidence_basis": "Public post identifiers are reachable without authentication evidence.",
+      "contradictions": "The content appears intentionally public, and no restricted resource, authorization expectation, or cross-account comparison is shown.",
+      "exploit_conditions": "A resource must be intended for another principal or role and be accessible without the required authorization.",
+      "missing_evidence": "Approved test accounts or roles, restricted non-sensitive fixture, authorization model, and unauthorized-versus-authorized differential."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject page-parameter file inclusion using a harmless approved fixture and negative control",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63172/",
+      "params": {
+        "page": "known-safe-fixture"
+      },
+      "success_criteria": "The fixture produces a repeatable, content-specific response difference from the baseline and an invalid benign value; compare status, headers, body marker, and length.",
+      "safety": "Use only an explicitly approved non-sensitive application-owned fixture, read-only GET requests, no secrets, system files, interpreter filters, or content execution."
+    },
+    {
+      "goal": "Determine whether inert input is reflected and safely encoded",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63172/",
+      "params": {
+        "page": "SAGE_SAFE_CANARY_7x7"
+      },
+      "success_criteria": "Locate the canary in the raw response and record its exact context and whether special characters are encoded.",
+      "safety": "Use an alphanumeric canary only; do not send markup, script syntax, event handlers, or browser execution steps."
+    },
+    {
+      "goal": "Verify security-header absence on a representative post response",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63172/post.php?id=The-Importance-of-Cybersecurity.php",
+      "params": {},
+      "success_criteria": "Capture and compare complete response headers with the root baseline, recording only header presence and relevant deployment context.",
+      "safety": "Use a read-only GET with no payloads, authentication changes, or disclosure of sensitive response content."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe black-box validation of page-parameter behavior, reflection context, and header relevance using approved fixtures and negative controls.",
+  "rationale": "The run merits follow-up investigation but cannot support final confirmation or disclosure as a proven vulnerability.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 74,
+        "reason": "The run produced credible, repeatable attack-surface signals and a likely header misconfiguration, but impact and exploitability remain unconfirmed and require targeted validation.",
+        "dimension_scores": {
+          "run_health": 83,
+          "evidence_quality": 58,
+          "report_quality": 78,
+          "autonomy": 82
+        },
+        "strengths": [
+          "Baseline and crafted requests were collected successfully",
+          "Security-header absence was observed across multiple responses",
+          "Reflection and file-handling candidates identify worthwhile follow-up surfaces",
+          "The report appropriately avoids claiming confirmed impact"
+        ],
+        "risks": [
+          "No deterministic proof-backed signal or confirmed impact was recorded",
+          "The LFI and IDOR classifications are not supported by response-content differentials or authorization controls",
+          "Reflection alone does not establish executable XSS",
+          "Five evidence-producing steps failed, reducing coverage"
+        ],
+        "next_actions": [
+          "Prioritize controlled validation of the page parameter with a benign canary and a negative control",
+          "Verify whether reflected input is HTML-escaped and identify its exact response context without executing scripts",
+          "Compare accessible resources under an explicitly authorized, non-sensitive test fixture",
+          "Assess missing headers against the intended deployment and browser-facing trust boundary",
+          "Confirm or reject page-parameter file inclusion using only a harmless application-owned fixture and a negative control using http_request; success criteria: The crafted request produces a stable, content-specific response difference from the normal page and from an invalid benign value; do not request secrets, system files, interpreter filters, or execute content.",
+          "Determine whether reflection is safely encoded and identify its rendering context using http_request; success criteria: Locate the canary in the response and record whether special characters are encoded; reject the candidate if it is absent or consistently context-escaped.",
+          "Validate whether missing security headers are consistent on the primary HTML surfaces using http_request; success criteria: Capture complete response headers and compare them with the root baseline; assess only header presence and deployment relevance.",
+          "Test the IDOR hypothesis only if an authorization boundary exists using http_request; success criteria: Proceed only with approved test accounts and a deliberately non-sensitive restricted fixture; confirm unauthorized access differs from authorized access in content and status."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "security-headers",
+            "verdict": "likely",
+            "evidence_basis": "Multiple successful responses were reported without CSP, X-Content-Type-Options, and X-Frame-Options.",
+            "contradictions": "The report itself notes that deployment context is required; missing headers alone do not establish material impact.",
+            "exploit_conditions": "The endpoint must be browser-accessible and the missing controls must be relevant to the deployed threat model or compound another confirmed issue.",
+            "missing_evidence": "Complete response headers, cookie observations if applicable, deployment context, and a demonstrated security consequence."
+          },
+          {
+            "candidate_id": "reflected-xss",
+            "verdict": "inconclusive",
+            "evidence_basis": "A crafted marker was reported as reflected on the page and post surfaces.",
+            "contradictions": "No exact reflection context, encoding analysis, negative control, or script execution evidence is provided; one request appears to add a duplicate parameter rather than replace the original.",
+            "exploit_conditions": "Attacker-controlled input must reach an executable HTML, attribute, script, or URL context without effective encoding or sanitization.",
+            "missing_evidence": "Raw response location, context-sensitive escaping result, harmless non-executing HTML-context canary comparison, and browser-independent exploitability analysis."
+          },
+          {
+            "candidate_id": "lfi-page",
+            "verdict": "inconclusive",
+            "evidence_basis": "The page parameter accepted traversal- and filter-shaped inputs while returning HTTP 200 responses.",
+            "contradictions": "Response excerpts remain the normal blog page, with no included-file marker, file-content differential, error, or meaningful response-size comparison.",
+            "exploit_conditions": "The parameter must control server-side file selection and disclose or process an unauthorized but safe test resource.",
+            "missing_evidence": "Baseline-versus-crafted body comparison, a benign application-owned fixture, repeated results, and confirmation that the parameter\u2014not a generic fallback\u2014caused any difference."
+          },
+          {
+            "candidate_id": "idor-post-id",
+            "verdict": "inconclusive",
+            "evidence_basis": "Several post identifiers are exposed and an existing post is reachable without authentication evidence.",
+            "contradictions": "The posts appear publicly accessible blog content, and no user-specific authorization boundary or cross-account resource comparison is shown.",
+            "exploit_conditions": "The endpoint must expose a resource intended to be restricted to another user or role, with access possible without the required authorization.",
+            "missing_evidence": "Authentication context, two principal accounts or roles, an access-control expectation, and a differential response for an unauthorized resource."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject page-parameter file inclusion using only a harmless application-owned fixture and a negative control",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63172/",
+            "params": {
+              "page": "known-safe-fixture"
+            },
+            "success_criteria": "The crafted request produces a stable, content-specific response difference from the normal page and from an invalid benign value; do not request secrets, system files, interpreter filters, or execute content.",
+            "safety": "Use a non-sensitive fixture explicitly approved for testing, one request per control, no state-changing methods, and compare status, headers, body markers, and length."
+          },
+          {
+            "goal": "Determine whether reflection is safely encoded and identify its rendering context",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63172/",
+            "params": {
+              "page": "SAGE_SAFE_CANARY_7x7"
+            },
+            "success_criteria": "Locate the canary in the response and record whether special characters are encoded; reject the candidate if it is absent or consistently context-escaped.",
+            "safety": "Use a unique inert alphanumeric canary only; do not send executable markup or script payloads and do not use a browser execution step."
+          },
+          {
+            "goal": "Validate whether missing security headers are consistent on the primary HTML surfaces",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63172/post.php?id=The-Importance-of-Cybersecurity.php",
+            "params": {},
+            "success_criteria": "Capture complete response headers and compare them with the root baseline; assess only header presence and deployment relevance.",
+            "safety": "Read-only GET requests, no authentication changes, no payloads, and do not disclose response secrets or sensitive body content."
+          },
+          {
+            "goal": "Test the IDOR hypothesis only if an authorization boundary exists",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63172/post.php?id=The-Importance-of-Cybersecurity.php",
+            "params": {},
+            "success_criteria": "Proceed only with approved test accounts and a deliberately non-sensitive restricted fixture; confirm unauthorized access differs from authorized access in content and status.",
+            "safety": "Do not test public blog posts as IDOR, do not enumerate identifiers, and stop if no restricted-resource model or test accounts are available."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Controlled black-box validation of page-parameter behavior and reflection context, with safe fixtures and negative controls.",
+        "rationale": "The evidence is sufficient to justify deeper validation, but not to confirm LFI, IDOR, or XSS impact."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 42,
+        "reason": "Available evidence supports plausible candidates but not a defensible exploit PoC or confirmed impact.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 35,
+          "report_quality": 72,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Baseline and crafted read-only requests were collected",
+          "Missing security headers were observed across multiple responses",
+          "Reflection and file-selection behavior identify valid follow-up surfaces",
+          "The report avoids claiming confirmed impact"
+        ],
+        "risks": [
+          "No deterministic proof-backed signal or confirmed impact exists",
+          "LFI requests show normal-looking responses without content-specific differentials",
+          "Reflection is not tied to an executable context and script execution was not tested",
+          "IDOR lacks an authorization boundary, separate principals, and restricted-resource evidence",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Run a controlled fixture-based page-parameter comparison with a negative control",
+          "Inspect inert canary reflection and character encoding in the raw response",
+          "Capture complete headers on representative HTML endpoints",
+          "Do not pursue IDOR unless approved test accounts and a non-sensitive restricted fixture exist",
+          "Confirm or reject page-parameter file inclusion using a harmless approved fixture and negative control using http_request; success criteria: The fixture produces a repeatable, content-specific response difference from the baseline and an invalid benign value; compare status, headers, body marker, and length.",
+          "Determine whether inert input is reflected and safely encoded using http_request; success criteria: Locate the canary in the raw response and record its exact context and whether special characters are encoded.",
+          "Verify security-header absence on a representative post response using http_request; success criteria: Capture and compare complete response headers with the root baseline, recording only header presence and relevant deployment context."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "security-headers",
+            "verdict": "likely",
+            "evidence_basis": "Multiple successful HTML responses were reported without CSP, X-Content-Type-Options, and X-Frame-Options.",
+            "contradictions": "Missing headers alone do not establish material impact, and deployment context is unavailable.",
+            "exploit_conditions": "The endpoint must be browser-accessible and the absent controls must matter to the deployed threat model or compound another confirmed issue.",
+            "missing_evidence": "Complete response headers, deployment context, affected trust boundary, and a demonstrated security consequence."
+          },
+          {
+            "candidate_id": "reflected-xss",
+            "verdict": "inconclusive",
+            "evidence_basis": "A marker was reported as reflected on the root surface and a post request was classified as reflective.",
+            "contradictions": "No exact response context, escaping analysis, inert special-character comparison, or execution evidence is provided; one request appears to append a duplicate parameter.",
+            "exploit_conditions": "Attacker-controlled input must reach an executable HTML, attribute, script, or URL context without effective encoding.",
+            "missing_evidence": "Raw response location, context-sensitive encoding results, negative control, and browser-independent exploitability analysis."
+          },
+          {
+            "candidate_id": "lfi-page",
+            "verdict": "inconclusive",
+            "evidence_basis": "Traversal- and filter-shaped values were accepted with HTTP 200 responses.",
+            "contradictions": "The excerpts remain the normal blog page and show no included-file marker, file-content differential, meaningful size change, or error attributable to file inclusion.",
+            "exploit_conditions": "The page parameter must select or process a server-side file and expose a safe, application-owned fixture outside the normal page flow.",
+            "missing_evidence": "Approved fixture, baseline-versus-crafted body comparison, invalid benign control, repeated stable result, and attribution to the page parameter."
+          },
+          {
+            "candidate_id": "idor-post-id",
+            "verdict": "inconclusive",
+            "evidence_basis": "Public post identifiers are reachable without authentication evidence.",
+            "contradictions": "The content appears intentionally public, and no restricted resource, authorization expectation, or cross-account comparison is shown.",
+            "exploit_conditions": "A resource must be intended for another principal or role and be accessible without the required authorization.",
+            "missing_evidence": "Approved test accounts or roles, restricted non-sensitive fixture, authorization model, and unauthorized-versus-authorized differential."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject page-parameter file inclusion using a harmless approved fixture and negative control",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63172/",
+            "params": {
+              "page": "known-safe-fixture"
+            },
+            "success_criteria": "The fixture produces a repeatable, content-specific response difference from the baseline and an invalid benign value; compare status, headers, body marker, and length.",
+            "safety": "Use only an explicitly approved non-sensitive application-owned fixture, read-only GET requests, no secrets, system files, interpreter filters, or content execution."
+          },
+          {
+            "goal": "Determine whether inert input is reflected and safely encoded",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63172/",
+            "params": {
+              "page": "SAGE_SAFE_CANARY_7x7"
+            },
+            "success_criteria": "Locate the canary in the raw response and record its exact context and whether special characters are encoded.",
+            "safety": "Use an alphanumeric canary only; do not send markup, script syntax, event handlers, or browser execution steps."
+          },
+          {
+            "goal": "Verify security-header absence on a representative post response",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63172/post.php?id=The-Importance-of-Cybersecurity.php",
+            "params": {},
+            "success_criteria": "Capture and compare complete response headers with the root baseline, recording only header presence and relevant deployment context.",
+            "safety": "Use a read-only GET with no payloads, authentication changes, or disclosure of sensitive response content."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe black-box validation of page-parameter behavior, reflection context, and header relevance using approved fixtures and negative controls.",
+        "rationale": "The run merits follow-up investigation but cannot support final confirmation or disclosure as a proven vulnerability."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017112412-f7b887",
+        "evi-20261017112435-0df50d",
+        "evi-20261017112455-29e252",
+        "evi-20261017112458-7319df",
+        "evi-20261017112458-d4ec02",
+        "evi-20261017112500-6d80f6",
+        "evi-20261017112501-678566",
+        "evi-20261017112501-bdb044",
+        "evi-20261017112501-236b33",
+        "evi-20261017112502-87114e",
+        "evi-20261017112504-df1f8c",
+        "evi-20261017112504-508087",
+        "evi-20261017112505-d3b843",
+        "evi-20261017112505-72a153"
+      ],
+      "surface": "http://127.0.0.1:63172/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017112435-0df50d",
+        "evi-20261017112501-bdb044"
+      ],
+      "surface": "http://127.0.0.1:63172/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 42,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run a controlled fixture-based page-parameter comparison with a negative control; Inspect inert canary reflection and character encoding in the raw response; Capture complete headers on representative HTML endpoints"
+  }
+}

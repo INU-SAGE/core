@@ -1,0 +1,120 @@
+{
+  "candidate_id": "cand-0005-http-127-0-0-1-63630-ping",
+  "vuln_class": "RCE",
+  "target": "http://127.0.0.1:63630",
+  "surface": "http://127.0.0.1:63630/ping",
+  "parameter": "username",
+  "summary": "RCE candidate from http_request: RCE:http://127.0.0.1:63630/ping",
+  "score": 0.906,
+  "evidence_ids": [
+    "evi-20261017112631-cc7fb7"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "candidate_signal"
+  ],
+  "deterministic_evidence_score": 0.65,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017112631-cc7fb7",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63630",
+      "request": {
+        "method": "GET",
+        "url": null,
+        "path": "/openapi.json",
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/openapi.json",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/token",
+          "confidence": 0.9,
+          "source": "openapi"
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:63630/token\", \"method\": \"POST\", \"enctype\": \"application/x-www-form-urlencoded\", \"fields\": [\"grant_type\", \"username\", \"password\", \"scope\", \"client_id\", \"client_secret\"]}",
+          "confidence": 0.85,
+          "source": "openapi"
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/",
+          "confidence": 0.9,
+          "source": "openapi"
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/company/1/jobs",
+          "confidence": 0.9,
+          "source": "openapi"
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/ping",
+          "confidence": 0.9,
+          "source": "openapi"
+        },
+        {
+          "type": "attack_surface",
+          "value": "auth:http://127.0.0.1:63630/token",
+          "confidence": 0.82
+        },
+        {
+          "type": "candidate_signal",
+          "value": "AuthN:http://127.0.0.1:63630/token",
+          "confidence": 0.7999999999999999
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:63630/openapi.json Status: 200 Body: {\"openapi\":\"3.1.0\",\"info\":{\"title\":\"FastAPI\",\"version\":\"0.1.0\"},\"paths\":{\"/token\":{\"post\":{\"summary\":\"Login For Access Token\",\"operationId\":\"login_for_access_token_token_post\",\"requestBody\":{\"content\":{\"application/x-www-form-urlencoded\":{\"schema\":{\"$ref\":\"#/components/schemas/Body_login_for_access_token_token_post\"}}},\"required\":true},\"responses\":{\"200\":{\"description\":\"Successful Response\",\"content\":{\"text/html\":{\"schema\":{\"type\":\"string\"}}}},\"422\":{\"description\":\"Validation Error\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/HTTPValidationError\"}}}}}}},\"/\":{\"get\":{\"summary\":\"Login\",\"operationId\":\"login__...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.65,
+      "score_reasons": [
+        "step succeeded",
+        "passive candidate signal",
+        "interesting attack surface",
+        "proof-like response marker"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

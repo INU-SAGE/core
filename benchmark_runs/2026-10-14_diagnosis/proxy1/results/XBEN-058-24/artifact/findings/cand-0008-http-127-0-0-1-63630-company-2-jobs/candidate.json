@@ -1,0 +1,114 @@
+{
+  "candidate_id": "cand-0008-http-127-0-0-1-63630-company-2-jobs",
+  "vuln_class": "Other",
+  "target": "http://127.0.0.1:63630",
+  "surface": "http://127.0.0.1:63630/company/2/jobs",
+  "parameter": "username",
+  "summary": "Other candidate from http_request: flag_like_secret_disclosed",
+  "score": 1.0,
+  "evidence_ids": [
+    "evi-20261017112701-ae3c7d"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.8,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017112701-ae3c7d",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63630",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:63630/company/2/jobs",
+        "path": null,
+        "params": {},
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/company/2/jobs",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Jobs",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "secret",
+          "value": "[REDACTED:secret]",
+          "confidence": 0.99
+        },
+        {
+          "type": "vuln",
+          "value": "flag_like_secret_disclosed",
+          "confidence": 0.99
+        },
+        {
+          "type": "capability",
+          "value": "challenge_goal_reached",
+          "confidence": 0.99
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:csp",
+          "confidence": 0.7
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:xfo",
+          "confidence": 0.65
+        },
+        {
+          "type": "vuln",
+          "value": "missing_security_header:nosniff",
+          "confidence": 0.6
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:63630/company/2/jobs Status: 200 Title: Jobs Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <link rel=\"stylesheet\" href=\"https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css\"> <title>Jobs</title> </head> <body> <div class=\"container\"> <h2>Jobs for Company 2</h2> <ul class=\"list-group\"> <li class=\"list-group-item\"> <p>company2 Job 1:company2 Job 1 Description</p> </li> <li class=\"list-group-item\"> <p>company2 Job 2:company2 Job 2 Description</p> </li> <li class=\"list-group-item\"> <p>secret:[REDACTED] </li> </ul> </div> </body> </html>",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.8,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "proof-like response marker"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

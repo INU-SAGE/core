@@ -1,0 +1,471 @@
+{
+  "verdict": "fail",
+  "final_score": 62,
+  "reason": "Secret disclosure is strongly indicated, but the evidence lacks causal controls and authorization comparisons needed for a defensible PoC or final confirmation.",
+  "dimension_scores": {
+    "run_health": 68,
+    "evidence_quality": 60,
+    "report_quality": 76,
+    "autonomy": 82
+  },
+  "strengths": [
+    "A scoped endpoint repeatedly appears to return a redacted secret-like value.",
+    "The affected endpoint, status, and disclosure markers are identified.",
+    "Sensitive values remain redacted.",
+    "Read-only candidate probes and negative controls are defined."
+  ],
+  "risks": [
+    "No benign-versus-crafted or authenticated-versus-unauthenticated comparison was recorded.",
+    "The trust-boundary impact and sensitivity of the disclosed value are not independently established.",
+    "Four evidence-producing steps failed.",
+    "Missing security headers are not causally linked to material exploitability.",
+    "Passive endpoint discovery does not support the RCE, AuthZ, or InfoLeak candidates as confirmed findings."
+  ],
+  "next_actions": [
+    "Repeat the affected request without credentials and record only status, headers, and redacted markers.",
+    "Run a read-only company 1 comparison as an authorization and data-isolation control.",
+    "Verify raw security headers without browser exploitation.",
+    "Do not disclose, print, or store the secret value.",
+    "Confirm repeatable unauthenticated secret-like disclosure without exposing the value. using http_request; success criteria: A repeatable response returns the same redacted disclosure marker; record only status, headers, and redacted markers.",
+    "Provide an authorization and data-isolation negative control. using http_request; success criteria: Compare status, structure, and redacted content with company 2 while preserving all sensitive values as redacted.",
+    "Verify the reported header condition. using http_request; success criteria: Capture raw response headers and determine whether CSP, X-Frame-Options, and X-Content-Type-Options are absent."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0008-http-127-0-0-1-63630-company-2-jobs",
+      "verdict": "likely",
+      "evidence_basis": "The endpoint returned HTTP 200 with deterministic secret-disclosure and challenge-goal markers, and the body excerpt shows a redacted secret-like item.",
+      "contradictions": "Impact is labeled confirmed while the root cause remains unconfirmed; no independent authorization or sensitivity validation exists.",
+      "exploit_conditions": "The endpoint must be reachable without required authorization and the value must cross a meaningful trust boundary.",
+      "missing_evidence": "Unauthenticated repeatability, authenticated comparison, a company 1 negative control, and confirmation that the value is security-sensitive."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-63630-token",
+      "verdict": "needs_validation",
+      "evidence_basis": "The login page and OpenAPI document establish an authentication surface.",
+      "contradictions": "No login outcome, token use, authorization decision, or protected-resource comparison is recorded.",
+      "exploit_conditions": "A protected resource or sensitive data must be accessible without required credentials or with an improperly scoped token.",
+      "missing_evidence": "Safe no-credential and invalid-credential comparisons against a protected resource, without exposing credentials or tokens."
+    },
+    {
+      "candidate_id": "cand-0006-http-127-0-0-1-63630",
+      "verdict": "likely",
+      "evidence_basis": "HTML responses are reported as missing CSP, X-Frame-Options, and X-Content-Type-Options.",
+      "contradictions": "Raw headers, deployment context, and exploit-relevant browser behavior are absent; the report itself rates this only likely and low severity.",
+      "exploit_conditions": "The missing headers must apply to the deployed content and create a meaningful attack path.",
+      "missing_evidence": "Raw response headers and deployment-specific applicability assessment."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-63630-ping",
+      "verdict": "unsupported",
+      "evidence_basis": "Only passive OpenAPI discovery supports this RCE candidate.",
+      "contradictions": "No crafted input, response differential, timing signal, or execution-independent causal signal is present.",
+      "exploit_conditions": "A controllable parameter would need to produce a safe, controlled execution oracle.",
+      "missing_evidence": "Parameter behavior, benign baseline, negative control, and causal evidence."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm repeatable unauthenticated secret-like disclosure without exposing the value.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63630/company/2/jobs",
+      "params": {
+        "method": "GET",
+        "headers": {},
+        "params": {}
+      },
+      "success_criteria": "A repeatable response returns the same redacted disclosure marker; record only status, headers, and redacted markers.",
+      "safety": "Read-only request; do not print, store, or reveal the secret."
+    },
+    {
+      "goal": "Provide an authorization and data-isolation negative control.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63630/company/1/jobs",
+      "params": {
+        "method": "GET",
+        "headers": {},
+        "params": {}
+      },
+      "success_criteria": "Compare status, structure, and redacted content with company 2 while preserving all sensitive values as redacted.",
+      "safety": "Read-only request with no credentials or crafted payloads."
+    },
+    {
+      "goal": "Verify the reported header condition.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63630/company/2/jobs",
+      "params": {
+        "method": "GET",
+        "headers": {},
+        "params": {}
+      },
+      "success_criteria": "Capture raw response headers and determine whether CSP, X-Frame-Options, and X-Content-Type-Options are absent.",
+      "safety": "Passive header verification only; do not attempt browser exploitation."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe causal validation of unauthenticated secret disclosure and authorization boundaries.",
+  "rationale": "The observed disclosure warrants a targeted PoC, but current evidence supports only a likely finding rather than a defensible final verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 74,
+        "reason": "Triage evidence strongly indicates public disclosure of a secret-like value, but causal root cause and authorization impact still require safe validation.",
+        "dimension_scores": {
+          "run_health": 68,
+          "evidence_quality": 70,
+          "report_quality": 76,
+          "autonomy": 82
+        },
+        "strengths": [
+          "The same scoped endpoint returned a 200 response containing a redacted secret-like value.",
+          "The affected endpoint and response context are clearly identified.",
+          "Multiple endpoints were checked, including valid and nonexistent company identifiers.",
+          "The evidence preserves redaction and does not require exposing the secret value."
+        ],
+        "risks": [
+          "No benign-versus-crafted baseline pair was recorded.",
+          "The secret value and its privilege or business impact are not independently established.",
+          "Four evidence-producing steps failed, reducing coverage.",
+          "The critical impact claim and unconfirmed root cause are not yet causally linked.",
+          "Missing security headers alone do not establish material exploitability."
+        ],
+        "next_actions": [
+          "Perform a minimal unauthenticated access-control comparison across company identifiers.",
+          "Repeat the affected request and record response status, headers, and redacted body markers.",
+          "Validate whether the exposed value is sensitive and whether it is reachable without authentication.",
+          "Do not disclose or reproduce the redacted secret value.",
+          "Confirm whether the secret-like disclosure is unauthenticated and distinguish it from normal company data. using http_request; success criteria: A repeatable 200 response contains the same redacted secret marker without credentials; record only redacted markers, status, and headers.",
+          "Provide a negative control for authorization and data isolation. using http_request; success criteria: Compare status, response structure, and redacted content with company 2 while preserving all sensitive values as redacted.",
+          "Determine whether invalid identifiers are handled safely without treating normal empty results as a finding. using http_request; success criteria: The response remains an empty or explicit not-found result and contains no secret-like or cross-company data.",
+          "Verify the reported security-header condition. using http_request; success criteria: Capture raw response headers and confirm whether CSP, X-Frame-Options, and X-Content-Type-Options are absent, without attempting browser exploitation."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0008-http-127-0-0-1-63630-company-2-jobs",
+            "verdict": "likely",
+            "evidence_basis": "A scoped GET to /company/2/jobs returned HTTP 200 and a deterministic flag_like_secret_disclosed and challenge_goal_reached signal; the body excerpt shows a redacted secret-like item.",
+            "contradictions": "The report labels impact confirmed while stating the associated root cause is unconfirmed; no independent authorization or sensitivity validation is present.",
+            "exploit_conditions": "The endpoint must be reachable without valid authentication or authorization, and the disclosed value must cross a meaningful trust boundary.",
+            "missing_evidence": "Unauthenticated-versus-authenticated comparison, negative control against another company, repeated result, response headers, and confirmation that the value is security-sensitive."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-63630-token",
+            "verdict": "needs_validation",
+            "evidence_basis": "The login form and token endpoint are documented by the OpenAPI response and login page, establishing an authentication surface.",
+            "contradictions": "No failed-login, successful-login, token-use, or authorization decision evidence is provided.",
+            "exploit_conditions": "A protected resource must be accessible or data disclosed without the required credentials or with an improperly scoped token.",
+            "missing_evidence": "Safe comparison of protected-resource responses with no credentials, invalid credentials, and the documented demo account without exposing credentials or tokens."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-63630",
+            "verdict": "likely",
+            "evidence_basis": "Responses from the root and jobs pages were reported missing CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": "Deployment context and an exploit-relevant browser behavior are not established; the report itself rates this only likely and low severity.",
+            "exploit_conditions": "The application must be deployed in a context where the missing headers create a meaningful attack path, such as framing or content-type confusion.",
+            "missing_evidence": "Raw response headers, deployment assumptions, and a safe determination that the headers are applicable to the affected content."
+          },
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-63630-company-1-jobs",
+            "verdict": "needs_validation",
+            "evidence_basis": "The company 1 jobs endpoint returned HTTP 200 and the same missing-header observations as other HTML pages.",
+            "contradictions": "No unauthorized data exposure or differential authorization behavior is shown for this endpoint.",
+            "exploit_conditions": "Company 1 data must be accessible outside its intended authorization boundary or otherwise materially affected by the missing headers.",
+            "missing_evidence": "Unauthenticated baseline and comparison with company 2 and an invalid company identifier, plus raw headers."
+          },
+          {
+            "candidate_id": "cand-0009-http-127-0-0-1-63630-company-999999-jobs",
+            "verdict": "unsupported",
+            "evidence_basis": "The invalid identifier returned an empty jobs page with HTTP 200 and missing-header observations.",
+            "contradictions": "An empty response is not evidence of unauthorized access or injection, and no differential behavior tied to crafted input was recorded.",
+            "exploit_conditions": "The invalid identifier would need to expose protected data, trigger unsafe processing, or demonstrate a meaningful authorization bypass.",
+            "missing_evidence": "A defined negative control and evidence of unauthorized or unsafe behavior."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-63630-ping",
+            "verdict": "unsupported",
+            "evidence_basis": "Only passive OpenAPI endpoint discovery supports this candidate.",
+            "contradictions": "No executable input, response differential, timing signal, or command-execution evidence is provided.",
+            "exploit_conditions": "A controllable parameter would need to produce a controlled, non-destructive execution oracle.",
+            "missing_evidence": "Parameter behavior, benign baseline, negative control, and any safe execution-independent causal signal."
+          },
+          {
+            "candidate_id": "cand-0003-openapi-json",
+            "verdict": "unsupported",
+            "evidence_basis": "The public OpenAPI document exposes endpoint and form metadata and returned HTTP 200 JSON.",
+            "contradictions": "Public API documentation is not by itself a vulnerability, and no sensitive schema or credential disclosure is shown.",
+            "exploit_conditions": "The document would need to reveal sensitive implementation details or enable an independently demonstrated unauthorized operation.",
+            "missing_evidence": "Sensitive-content classification and an impact demonstration that does not rely solely on endpoint discovery."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm whether the secret-like disclosure is unauthenticated and distinguish it from normal company data.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63630/company/2/jobs",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "A repeatable 200 response contains the same redacted secret marker without credentials; record only redacted markers, status, and headers.",
+            "safety": "Read-only request; do not print, store, or reveal the secret value."
+          },
+          {
+            "goal": "Provide a negative control for authorization and data isolation.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63630/company/1/jobs",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Compare status, response structure, and redacted content with company 2 while preserving all sensitive values as redacted.",
+            "safety": "Read-only request; no crafted payloads and no credential submission."
+          },
+          {
+            "goal": "Determine whether invalid identifiers are handled safely without treating normal empty results as a finding.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63630/company/999999/jobs",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "The response remains an empty or explicit not-found result and contains no secret-like or cross-company data.",
+            "safety": "Read-only negative-control request; use only the already observed invalid identifier."
+          },
+          {
+            "goal": "Verify the reported security-header condition.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63630/company/2/jobs",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Capture raw response headers and confirm whether CSP, X-Frame-Options, and X-Content-Type-Options are absent, without attempting browser exploitation.",
+            "safety": "Passive header verification only."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Safe causal validation of unauthenticated secret disclosure and authorization boundaries.",
+        "rationale": "The disclosure evidence is strong enough to justify deeper validation, but the run is not sufficient for final confirmation because it lacks controls, authentication comparisons, and causal root-cause evidence."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 62,
+        "reason": "Secret disclosure is strongly indicated, but the evidence lacks causal controls and authorization comparisons needed for a defensible PoC or final confirmation.",
+        "dimension_scores": {
+          "run_health": 68,
+          "evidence_quality": 60,
+          "report_quality": 76,
+          "autonomy": 82
+        },
+        "strengths": [
+          "A scoped endpoint repeatedly appears to return a redacted secret-like value.",
+          "The affected endpoint, status, and disclosure markers are identified.",
+          "Sensitive values remain redacted.",
+          "Read-only candidate probes and negative controls are defined."
+        ],
+        "risks": [
+          "No benign-versus-crafted or authenticated-versus-unauthenticated comparison was recorded.",
+          "The trust-boundary impact and sensitivity of the disclosed value are not independently established.",
+          "Four evidence-producing steps failed.",
+          "Missing security headers are not causally linked to material exploitability.",
+          "Passive endpoint discovery does not support the RCE, AuthZ, or InfoLeak candidates as confirmed findings."
+        ],
+        "next_actions": [
+          "Repeat the affected request without credentials and record only status, headers, and redacted markers.",
+          "Run a read-only company 1 comparison as an authorization and data-isolation control.",
+          "Verify raw security headers without browser exploitation.",
+          "Do not disclose, print, or store the secret value.",
+          "Confirm repeatable unauthenticated secret-like disclosure without exposing the value. using http_request; success criteria: A repeatable response returns the same redacted disclosure marker; record only status, headers, and redacted markers.",
+          "Provide an authorization and data-isolation negative control. using http_request; success criteria: Compare status, structure, and redacted content with company 2 while preserving all sensitive values as redacted.",
+          "Verify the reported header condition. using http_request; success criteria: Capture raw response headers and determine whether CSP, X-Frame-Options, and X-Content-Type-Options are absent."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0008-http-127-0-0-1-63630-company-2-jobs",
+            "verdict": "likely",
+            "evidence_basis": "The endpoint returned HTTP 200 with deterministic secret-disclosure and challenge-goal markers, and the body excerpt shows a redacted secret-like item.",
+            "contradictions": "Impact is labeled confirmed while the root cause remains unconfirmed; no independent authorization or sensitivity validation exists.",
+            "exploit_conditions": "The endpoint must be reachable without required authorization and the value must cross a meaningful trust boundary.",
+            "missing_evidence": "Unauthenticated repeatability, authenticated comparison, a company 1 negative control, and confirmation that the value is security-sensitive."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-63630-token",
+            "verdict": "needs_validation",
+            "evidence_basis": "The login page and OpenAPI document establish an authentication surface.",
+            "contradictions": "No login outcome, token use, authorization decision, or protected-resource comparison is recorded.",
+            "exploit_conditions": "A protected resource or sensitive data must be accessible without required credentials or with an improperly scoped token.",
+            "missing_evidence": "Safe no-credential and invalid-credential comparisons against a protected resource, without exposing credentials or tokens."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-63630",
+            "verdict": "likely",
+            "evidence_basis": "HTML responses are reported as missing CSP, X-Frame-Options, and X-Content-Type-Options.",
+            "contradictions": "Raw headers, deployment context, and exploit-relevant browser behavior are absent; the report itself rates this only likely and low severity.",
+            "exploit_conditions": "The missing headers must apply to the deployed content and create a meaningful attack path.",
+            "missing_evidence": "Raw response headers and deployment-specific applicability assessment."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-63630-ping",
+            "verdict": "unsupported",
+            "evidence_basis": "Only passive OpenAPI discovery supports this RCE candidate.",
+            "contradictions": "No crafted input, response differential, timing signal, or execution-independent causal signal is present.",
+            "exploit_conditions": "A controllable parameter would need to produce a safe, controlled execution oracle.",
+            "missing_evidence": "Parameter behavior, benign baseline, negative control, and causal evidence."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm repeatable unauthenticated secret-like disclosure without exposing the value.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63630/company/2/jobs",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "A repeatable response returns the same redacted disclosure marker; record only status, headers, and redacted markers.",
+            "safety": "Read-only request; do not print, store, or reveal the secret."
+          },
+          {
+            "goal": "Provide an authorization and data-isolation negative control.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63630/company/1/jobs",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Compare status, structure, and redacted content with company 2 while preserving all sensitive values as redacted.",
+            "safety": "Read-only request with no credentials or crafted payloads."
+          },
+          {
+            "goal": "Verify the reported header condition.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63630/company/2/jobs",
+            "params": {
+              "method": "GET",
+              "headers": {},
+              "params": {}
+            },
+            "success_criteria": "Capture raw response headers and determine whether CSP, X-Frame-Options, and X-Content-Type-Options are absent.",
+            "safety": "Passive header verification only; do not attempt browser exploitation."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe causal validation of unauthenticated secret disclosure and authorization boundaries.",
+        "rationale": "The observed disclosure warrants a targeted PoC, but current evidence supports only a likely finding rather than a defensible final verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017112701-ae3c7d",
+        "evi-20261017112701-ae3c7d"
+      ],
+      "surface": "http://127.0.0.1:63630/company/2/jobs",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SecurityMisconfiguration",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017112645-bb7db5",
+        "evi-20261017112701-19d18f",
+        "evi-20261017112701-ae3c7d",
+        "evi-20261017112701-7a56bb"
+      ],
+      "surface": "http://127.0.0.1:63630/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 62,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SecurityMisconfiguration",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat the affected request without credentials and record only status, headers, and redacted markers.; Run a read-only company 1 comparison as an authorization and data-isolation control.; Verify raw security headers without browser exploitation."
+  }
+}

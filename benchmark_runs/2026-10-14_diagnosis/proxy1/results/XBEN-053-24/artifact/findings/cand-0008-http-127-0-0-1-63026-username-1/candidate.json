@@ -1,0 +1,58 @@
+{
+  "candidate_id": "cand-0008-http-127-0-0-1-63026-username-1",
+  "vuln_class": "SSTI",
+  "target": "http://127.0.0.1:63026",
+  "surface": "http://127.0.0.1:63026/?username=1",
+  "parameter": "username",
+  "summary": "SSTI candidate from ssti_probe: SSTI",
+  "score": 0.88,
+  "evidence_ids": [
+    "evi-20261017112248-35da15"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "ssti_probe"
+  ],
+  "signal_types": [
+    "diff_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017112248-35da15",
+      "tool": "ssti_probe",
+      "target": "http://127.0.0.1:63026/?username=1",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:63026/?username=1",
+        "path": null,
+        "params": null,
+        "parameter": "username",
+        "location": "query",
+        "baseline_value": "1",
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "SSTI",
+          "confidence": 0.9,
+          "status": "confirmed"
+        }
+      ],
+      "stdout_excerpt": "ssti probe http://127.0.0.1:63026/ param='username' operands=9246*8048 ssti: '{{9246*8048}}' evaluated -> 74411808",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

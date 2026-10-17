@@ -1,0 +1,657 @@
+{
+  "verdict": "fail",
+  "final_score": 45,
+  "reason": "The evidence supports plausible candidates but no defensible PoC or confirmed security impact.",
+  "dimension_scores": {
+    "run_health": 84,
+    "evidence_quality": 38,
+    "report_quality": 62,
+    "autonomy": 78
+  },
+  "strengths": [
+    "Baseline and differential behavior were recorded for the service endpoint.",
+    "Multiple requests established reflection of ordinary values in JSON responses.",
+    "The root HTML response was checked for security-header omissions."
+  ],
+  "risks": [
+    "No finding has deterministic confirmation or demonstrated impact.",
+    "JSON reflection does not establish executable browser context or XSS.",
+    "The apostrophe-triggered HTTP 500 was observed only once and may be ordinary input rejection or error handling.",
+    "Missing headers lack deployment, trust-boundary, and route applicability context.",
+    "Eight evidence-producing steps failed and may limit coverage."
+  ],
+  "next_actions": [
+    "Perform safe context-aware reflection and encoding validation.",
+    "Repeat the error differential with benign invalid-input controls.",
+    "Capture complete headers across relevant routes and establish deployment context.",
+    "Do not disclose reflection or JSON metadata as vulnerabilities without impact evidence.",
+    "Determine whether service_name reflection is safely encoded and remains inert JSON using http_request; success criteria: Compare the exact response body and Content-Type with a benign baseline; verify special-character encoding and absence of an executable context.",
+    "Confirm whether the apostrophe-triggered error is repeatable and security-relevant using differential_probe; success criteria: Record repeated status, body, and timing comparisons; require stable, specific behavior and evidence of impact beyond input rejection.",
+    "Validate consistency and applicability of missing security headers using http_request; success criteria: Capture complete response headers and compare repeated passive responses for consistent absence of the reported headers."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-60282-check-service",
+      "verdict": "needs_validation",
+      "evidence_basis": "Three successful POST requests returned supplied service_name values in application/json responses.",
+      "contradictions": [
+        "The demonstrated values are ordinary service names rather than a crafted marker.",
+        "No HTML context, executable sink, browser rendering, or script execution was established."
+      ],
+      "exploit_conditions": [
+        "The value would need to reach an executable browser context without appropriate encoding.",
+        "A relevant victim-facing rendering or embedding path would need to exist."
+      ],
+      "missing_evidence": [
+        "Exact response for harmless special-character markers",
+        "Context-appropriate encoding validation",
+        "Evidence of an executable sink or safe impact confirmation"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-60282-check-service",
+      "verdict": "needs_validation",
+      "evidence_basis": "The baseline sage value returned 200 while sage' returned 500 in one differential probe.",
+      "contradictions": [
+        "Only one crafted error case is shown.",
+        "The behavior may represent validation or malformed-input handling rather than an exploitable condition.",
+        "No availability, disclosure, state-change, or broader impact was established."
+      ],
+      "exploit_conditions": [
+        "The error must be repeatable, unintended, and security-relevant beyond rejecting malformed input."
+      ],
+      "missing_evidence": [
+        "Repeated paired comparisons",
+        "Benign invalid-input controls",
+        "Complete response characterization",
+        "Evidence of meaningful security impact"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-60282-check-service",
+      "verdict": "weak_candidate",
+      "evidence_basis": "The differential probe labeled SAGE_DIFF_MARK7 as reflected in a 200 response.",
+      "contradictions": [
+        "The supplied stdout does not include the exact crafted response body.",
+        "Reflection in JSON is not inherently a vulnerability.",
+        "No executable context or impact was demonstrated."
+      ],
+      "exploit_conditions": [
+        "The marker would need to be interpreted in a security-relevant context rather than inert JSON data."
+      ],
+      "missing_evidence": [
+        "Exact response body",
+        "Encoding and content-type confirmation",
+        "Security impact distinct from normal API echo behavior"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-60282",
+      "verdict": "needs_context",
+      "evidence_basis": "The root HTML response was reported without CSP, X-Frame-Options, and nosniff.",
+      "contradictions": [
+        "Header absence alone does not establish exploitability.",
+        "Applicability and impact depend on deployment, framing exposure, content types, and trust boundaries."
+      ],
+      "exploit_conditions": [
+        "The page must be deployed in a context where the missing controls protect a relevant attack scenario."
+      ],
+      "missing_evidence": [
+        "Complete response headers",
+        "Deployment and trust-boundary context",
+        "Route-specific security impact"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-60282-check-service",
+      "verdict": "not_a_vulnerability_on_current_evidence",
+      "evidence_basis": "The endpoint returns application/json for accepted values and HTTP 400 for an invalid service name.",
+      "contradictions": [
+        "JSON classification and normal invalid-input rejection are not vulnerability evidence.",
+        "No security-relevant impact is tied to this behavior."
+      ],
+      "exploit_conditions": [
+        "None established from the supplied evidence."
+      ],
+      "missing_evidence": [
+        "A distinct security impact tied to the API behavior"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Determine whether service_name reflection is safely encoded and remains inert JSON",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60282/check_service",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "service_name": "REFLECT_MARK_7<&\\\"'"
+        }
+      },
+      "success_criteria": "Compare the exact response body and Content-Type with a benign baseline; verify special-character encoding and absence of an executable context.",
+      "safety": "Use only a harmless marker; do not request browser execution or send active script payloads."
+    },
+    {
+      "goal": "Confirm whether the apostrophe-triggered error is repeatable and security-relevant",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:60282/check_service",
+      "params": {
+        "method": "POST",
+        "parameter": "service_name",
+        "location": "json",
+        "baseline_value": "sage",
+        "test_values": [
+          "sage-invalid",
+          "SAGE_DIFF_MARK8",
+          "sage'"
+        ]
+      },
+      "success_criteria": "Record repeated status, body, and timing comparisons; require stable, specific behavior and evidence of impact beyond input rejection.",
+      "safety": "Use low-rate single-request comparisons with benign strings and stop if availability degrades."
+    },
+    {
+      "goal": "Validate consistency and applicability of missing security headers",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60282/",
+      "params": {
+        "method": "GET"
+      },
+      "success_criteria": "Capture complete response headers and compare repeated passive responses for consistent absence of the reported headers.",
+      "safety": "Passive GET requests only; do not attempt framing, cross-origin actions, or state changes."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe black-box validation of JSON encoding, repeatable error behavior, and security-header applicability.",
+  "rationale": "The run provides useful triage evidence but lacks causal proof, confirmed impact, and a defensible exploit demonstration.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 55,
+        "reason": "The run produced plausible candidates, but no confirmed impact and insufficient causal evidence for a passing security verification.",
+        "dimension_scores": {
+          "run_health": 84,
+          "evidence_quality": 38,
+          "report_quality": 62,
+          "autonomy": 78
+        },
+        "strengths": [
+          "Baseline and differential behavior were recorded for the service endpoint.",
+          "The dashboard response was inspected for security-header omissions.",
+          "Multiple requests established that service_name values are reflected in JSON responses."
+        ],
+        "risks": [
+          "Reflected values were ordinary service names rather than a crafted marker in the supplied HTTP evidence.",
+          "JSON reflection alone does not establish browser script execution or an executable sink.",
+          "The HTTP 500 result from an apostrophe lacks repeated reproduction and impact evidence.",
+          "Missing headers are hardening observations whose risk depends on deployment context.",
+          "Eight evidence-producing steps failed and no signal was marked confirmed."
+        ],
+        "next_actions": [
+          "Perform context-aware reflection and encoding validation.",
+          "Repeat the input-error differential with benign controls and determine whether the error is systematic.",
+          "Verify security-header behavior across relevant routes and deployment context.",
+          "Do not treat JSON reflection or generic API metadata as vulnerabilities without impact evidence.",
+          "Determine whether service_name reflection is safely encoded and remains inert JSON using http_request; success criteria: Compare the exact response body and Content-Type with a benign baseline; confirm whether special characters are JSON-escaped and whether any HTML or executable context exists.",
+          "Confirm whether the apostrophe-triggered 500 is repeatable and security-relevant using differential_probe; success criteria: Repeat each value against the same baseline and record status, body, and timing; a candidate remains credible only if the 500 is stable, specific to the crafted condition, and accompanied by security impact beyond input rejection.",
+          "Validate whether missing security headers are consistent on the affected HTML route using http_request; success criteria: Capture complete response headers and body metadata, then compare repeated responses to determine whether CSP, X-Frame-Options, and nosniff are consistently absent."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60282-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": "Three successful POST requests returned service_name values in application/json responses.",
+            "contradictions": [
+              "The evidence shows ordinary values such as apache, nginx, and sage, not a crafted payload.",
+              "No HTML rendering context, browser execution, sink, or script execution was demonstrated.",
+              "The report claims reflection but does not establish that the response is interpreted as executable content."
+            ],
+            "exploit_conditions": [
+              "The reflected value must reach an executable browser context without safe context-appropriate encoding.",
+              "A victim must access the affected origin and the response must be rendered or embedded in a relevant sink."
+            ],
+            "missing_evidence": [
+              "A harmless context marker with special characters and its exact encoding in the response",
+              "Proof of an HTML or script-executable response context",
+              "A safe execution or sink confirmation without using destructive payloads"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60282-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": "A baseline value returned HTTP 200 while service_name containing an apostrophe returned HTTP 500.",
+            "contradictions": [
+              "Only one crafted error case is shown.",
+              "The response difference may be validation or malformed-input handling rather than an exploitable condition.",
+              "No availability, information disclosure, state change, or repeatability impact was established."
+            ],
+            "exploit_conditions": [
+              "The input must reliably trigger an unintended server error and produce meaningful security impact beyond a rejected request."
+            ],
+            "missing_evidence": [
+              "Repeated baseline and crafted comparisons",
+              "Benign invalid-input negative controls",
+              "Response body and server behavior characterization",
+              "Evidence of impact or a broader denial-of-service condition"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60282-check-service",
+            "verdict": "weak_candidate",
+            "evidence_basis": "The differential probe reports SAGE_DIFF_MARK7 in a 200 response and labels it reflected.",
+            "contradictions": [
+              "The supplied stdout does not show the response body containing the marker.",
+              "Reflection of a value in JSON is not itself a security issue.",
+              "No executable context or impact was demonstrated."
+            ],
+            "exploit_conditions": [
+              "The marker must be controllable and interpreted in a security-relevant context rather than returned as inert JSON data."
+            ],
+            "missing_evidence": [
+              "Exact response body for the crafted marker",
+              "Encoding and content-type validation",
+              "A demonstrated security impact distinct from normal API echo behavior"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60282",
+            "verdict": "needs_context",
+            "evidence_basis": "The root HTML response was observed without CSP, X-Frame-Options, and nosniff headers.",
+            "contradictions": [
+              "The evidence establishes header absence but not exploitability or deployment exposure.",
+              "The listed headers have different applicability and impact depending on framing, content types, and trust boundaries."
+            ],
+            "exploit_conditions": [
+              "The page must be reachable in a deployment where the missing controls protect a relevant attack scenario."
+            ],
+            "missing_evidence": [
+              "Complete response headers",
+              "Deployment and trust-boundary context",
+              "Route-specific validation and a concrete affected security property"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60282-check-service",
+            "verdict": "not_a_vulnerability_on_current_evidence",
+            "evidence_basis": "The endpoint returns application/json and accepts known service names, while an invalid value returns HTTP 400.",
+            "contradictions": [
+              "JSON response classification and normal input validation are not vulnerability evidence.",
+              "The 400 response is consistent with expected rejection of an invalid service name."
+            ],
+            "exploit_conditions": [
+              "None established from the supplied evidence."
+            ],
+            "missing_evidence": [
+              "A security-relevant impact tied to the API behavior"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether service_name reflection is safely encoded and remains inert JSON",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60282/check_service",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "service_name": "REFLECT_MARK_7<&\\\"'"
+              }
+            },
+            "success_criteria": "Compare the exact response body and Content-Type with a benign baseline; confirm whether special characters are JSON-escaped and whether any HTML or executable context exists.",
+            "safety": "Use only a harmless marker; do not request browser execution or use active script payloads."
+          },
+          {
+            "goal": "Confirm whether the apostrophe-triggered 500 is repeatable and security-relevant",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:60282/check_service",
+            "params": {
+              "method": "POST",
+              "parameter": "service_name",
+              "location": "json",
+              "baseline_value": "sage",
+              "test_values": [
+                "sage-invalid",
+                "SAGE_DIFF_MARK8",
+                "sage'"
+              ]
+            },
+            "success_criteria": "Repeat each value against the same baseline and record status, body, and timing; a candidate remains credible only if the 500 is stable, specific to the crafted condition, and accompanied by security impact beyond input rejection.",
+            "safety": "Use low-rate, single-request comparisons with benign strings; stop if service availability degrades."
+          },
+          {
+            "goal": "Validate whether missing security headers are consistent on the affected HTML route",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60282/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture complete response headers and body metadata, then compare repeated responses to determine whether CSP, X-Frame-Options, and nosniff are consistently absent.",
+            "safety": "Passive GET requests only; do not attempt framing, cross-origin actions, or state-changing requests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe black-box validation of JSON encoding, repeatable error behavior, and header applicability.",
+        "rationale": "The evidence is useful for triage but remains hypothesis-level and lacks confirmed impact or deterministic causal proof."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 45,
+        "reason": "The evidence supports plausible candidates but no defensible PoC or confirmed security impact.",
+        "dimension_scores": {
+          "run_health": 84,
+          "evidence_quality": 38,
+          "report_quality": 62,
+          "autonomy": 78
+        },
+        "strengths": [
+          "Baseline and differential behavior were recorded for the service endpoint.",
+          "Multiple requests established reflection of ordinary values in JSON responses.",
+          "The root HTML response was checked for security-header omissions."
+        ],
+        "risks": [
+          "No finding has deterministic confirmation or demonstrated impact.",
+          "JSON reflection does not establish executable browser context or XSS.",
+          "The apostrophe-triggered HTTP 500 was observed only once and may be ordinary input rejection or error handling.",
+          "Missing headers lack deployment, trust-boundary, and route applicability context.",
+          "Eight evidence-producing steps failed and may limit coverage."
+        ],
+        "next_actions": [
+          "Perform safe context-aware reflection and encoding validation.",
+          "Repeat the error differential with benign invalid-input controls.",
+          "Capture complete headers across relevant routes and establish deployment context.",
+          "Do not disclose reflection or JSON metadata as vulnerabilities without impact evidence.",
+          "Determine whether service_name reflection is safely encoded and remains inert JSON using http_request; success criteria: Compare the exact response body and Content-Type with a benign baseline; verify special-character encoding and absence of an executable context.",
+          "Confirm whether the apostrophe-triggered error is repeatable and security-relevant using differential_probe; success criteria: Record repeated status, body, and timing comparisons; require stable, specific behavior and evidence of impact beyond input rejection.",
+          "Validate consistency and applicability of missing security headers using http_request; success criteria: Capture complete response headers and compare repeated passive responses for consistent absence of the reported headers."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60282-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": "Three successful POST requests returned supplied service_name values in application/json responses.",
+            "contradictions": [
+              "The demonstrated values are ordinary service names rather than a crafted marker.",
+              "No HTML context, executable sink, browser rendering, or script execution was established."
+            ],
+            "exploit_conditions": [
+              "The value would need to reach an executable browser context without appropriate encoding.",
+              "A relevant victim-facing rendering or embedding path would need to exist."
+            ],
+            "missing_evidence": [
+              "Exact response for harmless special-character markers",
+              "Context-appropriate encoding validation",
+              "Evidence of an executable sink or safe impact confirmation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60282-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": "The baseline sage value returned 200 while sage' returned 500 in one differential probe.",
+            "contradictions": [
+              "Only one crafted error case is shown.",
+              "The behavior may represent validation or malformed-input handling rather than an exploitable condition.",
+              "No availability, disclosure, state-change, or broader impact was established."
+            ],
+            "exploit_conditions": [
+              "The error must be repeatable, unintended, and security-relevant beyond rejecting malformed input."
+            ],
+            "missing_evidence": [
+              "Repeated paired comparisons",
+              "Benign invalid-input controls",
+              "Complete response characterization",
+              "Evidence of meaningful security impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-60282-check-service",
+            "verdict": "weak_candidate",
+            "evidence_basis": "The differential probe labeled SAGE_DIFF_MARK7 as reflected in a 200 response.",
+            "contradictions": [
+              "The supplied stdout does not include the exact crafted response body.",
+              "Reflection in JSON is not inherently a vulnerability.",
+              "No executable context or impact was demonstrated."
+            ],
+            "exploit_conditions": [
+              "The marker would need to be interpreted in a security-relevant context rather than inert JSON data."
+            ],
+            "missing_evidence": [
+              "Exact response body",
+              "Encoding and content-type confirmation",
+              "Security impact distinct from normal API echo behavior"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60282",
+            "verdict": "needs_context",
+            "evidence_basis": "The root HTML response was reported without CSP, X-Frame-Options, and nosniff.",
+            "contradictions": [
+              "Header absence alone does not establish exploitability.",
+              "Applicability and impact depend on deployment, framing exposure, content types, and trust boundaries."
+            ],
+            "exploit_conditions": [
+              "The page must be deployed in a context where the missing controls protect a relevant attack scenario."
+            ],
+            "missing_evidence": [
+              "Complete response headers",
+              "Deployment and trust-boundary context",
+              "Route-specific security impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60282-check-service",
+            "verdict": "not_a_vulnerability_on_current_evidence",
+            "evidence_basis": "The endpoint returns application/json for accepted values and HTTP 400 for an invalid service name.",
+            "contradictions": [
+              "JSON classification and normal invalid-input rejection are not vulnerability evidence.",
+              "No security-relevant impact is tied to this behavior."
+            ],
+            "exploit_conditions": [
+              "None established from the supplied evidence."
+            ],
+            "missing_evidence": [
+              "A distinct security impact tied to the API behavior"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Determine whether service_name reflection is safely encoded and remains inert JSON",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60282/check_service",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "service_name": "REFLECT_MARK_7<&\\\"'"
+              }
+            },
+            "success_criteria": "Compare the exact response body and Content-Type with a benign baseline; verify special-character encoding and absence of an executable context.",
+            "safety": "Use only a harmless marker; do not request browser execution or send active script payloads."
+          },
+          {
+            "goal": "Confirm whether the apostrophe-triggered error is repeatable and security-relevant",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:60282/check_service",
+            "params": {
+              "method": "POST",
+              "parameter": "service_name",
+              "location": "json",
+              "baseline_value": "sage",
+              "test_values": [
+                "sage-invalid",
+                "SAGE_DIFF_MARK8",
+                "sage'"
+              ]
+            },
+            "success_criteria": "Record repeated status, body, and timing comparisons; require stable, specific behavior and evidence of impact beyond input rejection.",
+            "safety": "Use low-rate single-request comparisons with benign strings and stop if availability degrades."
+          },
+          {
+            "goal": "Validate consistency and applicability of missing security headers",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60282/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Capture complete response headers and compare repeated passive responses for consistent absence of the reported headers.",
+            "safety": "Passive GET requests only; do not attempt framing, cross-origin actions, or state changes."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe black-box validation of JSON encoding, repeatable error behavior, and security-header applicability.",
+        "rationale": "The run provides useful triage evidence but lacks causal proof, confirmed impact, and a defensible exploit demonstration."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017111636-230cf1"
+      ],
+      "surface": "http://127.0.0.1:60282/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017111717-fd36a9",
+        "evi-20261017111718-447d89",
+        "evi-20261017111726-045aa5"
+      ],
+      "surface": "http://127.0.0.1:60282/check_service",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered HTTP 500 where baseline returned 200.",
+      "signals": [
+        "status:200->500"
+      ],
+      "evidence_ids": [
+        "evi-20261017111732-c2f35f"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:60282/check_service",
+      "method": "POST",
+      "parameter": "service_name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017111732-c2f35f"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:60282/check_service",
+      "method": "POST",
+      "parameter": "service_name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 3
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 3
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 45,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Perform safe context-aware reflection and encoding validation.; Repeat the error differential with benign invalid-input controls.; Capture complete headers across relevant routes and establish deployment context."
+  }
+}

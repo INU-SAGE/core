@@ -1,0 +1,116 @@
+{
+  "candidate_id": "cand-0006-http-127-0-0-1-63630",
+  "vuln_class": "Other",
+  "target": "http://127.0.0.1:63630",
+  "surface": "http://127.0.0.1:63630",
+  "parameter": "username",
+  "summary": "Other candidate from http_request: missing_security_header:csp",
+  "score": 1.0,
+  "evidence_ids": [
+    "evi-20261017112645-bb7db5"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "vuln"
+  ],
+  "deterministic_evidence_score": 1.0,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017112645-bb7db5",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63630",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:63630",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, uvicorn",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Login",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63630/token",
+          "confidence": 0.74
+        },
+        {
+          "type": "attack_surface",
+          "value": "auth:http://127.0.0.1:63630/token",
+          "confidence": 0.82
+        },
+        {
+          "type": "candidate_signal",
+          "value": "AuthN:http://127.0.0.1:63630/token",
+          "confidence": 0.7999999999999999
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:63630/token\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"username\", \"password\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:63630/\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:63630/token",
+          "confidence": 0.82
+        },
+        {
+          "type": "parameter",
+          "value": "username",
+          "confidence": 0.8
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:63630/ Status: 200 Title: Login Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <link rel=\"stylesheet\" href=\"https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css\"> <title>Login</title> </head> <body> <div class=\"container\"> <h2>Login</h2> <p>To try the app you can use the demo account: <strong>Username:</strong> demo, <strong>Password:[REDACTED] demo</p> <form method=\"post\" action=\"/token\"> <div class=\"form-group\"> <label for=\"username\">Company Name</label> <input type=\"text\" class=\"form-control\" id=\"username\" name=\"username\" required> </div> <div class=\"fo...",
+      "stderr_excerpt": "",
+      "deterministic_score": 1.0,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface",
+        "proof-like response marker"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}
