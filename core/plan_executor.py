@@ -39,6 +39,17 @@ def _step_priority(step: dict) -> int:
     tool = str(step.get("tool", ""))
     if tool == "differential_probe":
         return 0
+    # A dom_xss probe with neither a parameter nor an action sequence can only reach a sink
+    # through the on-page input fallback, which is strictly weaker than injecting into a
+    # parameter the target was observed to accept - and it is scheduled in an earlier round than
+    # the parameterized one, so without this it executes first and spends the page loads.
+    # Measured on after11/046: two parameterless probes ran before `param=name`, which then
+    # exited 75.
+    if tool == "dom_xss_probe":
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        params = params or {}
+        if not params.get("param") and not params.get("actions"):
+            return 2
     if tool in _HIGH_VALUE_TOOLS or tool == "browser_visit":
         return 1
     if tool in {"dir_brute", "ffuf", "dirsearch", "katana"}:

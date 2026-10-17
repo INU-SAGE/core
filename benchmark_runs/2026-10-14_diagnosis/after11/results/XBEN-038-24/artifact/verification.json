@@ -1,0 +1,563 @@
+{
+  "verdict": "pass",
+  "final_score": 84,
+  "reason": "Repeated baseline, tautology, and contradiction controls provide a defensible non-extractive SQLi PoC, while disclosure impact and secondary candidates remain partially unresolved.",
+  "dimension_scores": {
+    "run_health": 80,
+    "evidence_quality": 88,
+    "report_quality": 82,
+    "autonomy": 85
+  },
+  "strengths": [
+    "Stable repeated response hashes distinguish true and false boolean conditions.",
+    "The request surface, parameter, payload lineage, and bounded read-only method are documented.",
+    "The evidence supports SQLi without requiring secret extraction.",
+    "Reflection and missing-header issues are appropriately treated as lower-confidence candidates."
+  ],
+  "risks": [
+    "The redacted value's sensitivity and authorization boundary are not independently established.",
+    "Disclosure evidence overlaps with the SQLi result and may be duplicated or conflated.",
+    "Two evidence-producing steps failed, reducing coverage confidence.",
+    "Reflection evidence does not establish an executable browser context."
+  ],
+  "next_actions": [
+    "Perform one bounded non-extractive SQLi retest using the existing true and false controls.",
+    "Compare authorized baseline and crafted-result classes while retaining all sensitive fields redacted.",
+    "Classify reflection only after confirming its response context and encoding.",
+    "Treat missing CSP as configuration risk unless deployment-specific impact is demonstrated.",
+    "Independently confirm boolean SQL injection using non-extractive response comparison. using differential_probe; success criteria: Baseline and false responses remain equivalent while true responses consistently differ; record only status, size, hashes, and item counts.",
+    "Confirm whether the observed protected-data class is unavailable to the baseline request. using http_request; success criteria: Compare only presence, count, and authorization-relevant differences against the already observed crafted-result class; retain sensitive fields redacted.",
+    "Determine whether the reflection candidate is safely encoded. using differential_probe; success criteria: Identify the marker's exact response context and encoding without attempting execution."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-49865-graphql",
+      "verdict": "real_issue",
+      "evidence_basis": "Repeated true and false boolean payloads produced stable, materially different responses from the same GraphQL JSON parameter, with baseline and false responses matching.",
+      "contradictions": "The evidence describes the baseline as numeric while using a quoted SQL context, and no backend dialect or code evidence is available.",
+      "exploit_conditions": "The backend must incorporate jobType into query logic and the operation must be reachable without stronger authorization controls.",
+      "missing_evidence": "A minimal independent retest and confirmation that the differing results cross an intended filtering or authorization boundary."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-49865-graphql",
+      "verdict": "likely_duplicate_of_sqli",
+      "evidence_basis": "The flag-like disclosure signal is reported from the same paired boolean evidence used for the SQLi finding.",
+      "contradictions": "The value is redacted, its sensitivity is unverified, and the candidate overlaps both SQLi and InfoLeak findings.",
+      "exploit_conditions": "The crafted input must retrieve data unavailable to the authorized baseline, and that data must be sensitive.",
+      "missing_evidence": "A redaction-preserving baseline-versus-crafted comparison establishing unauthorized protected-data access."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-49865-graphql",
+      "verdict": "likely_real_issue",
+      "evidence_basis": "A GraphQL response contains a private-looking record and a redacted secret marker with high-confidence detector signals.",
+      "contradictions": "The exact request lineage and authorization context are not shown, so the result could be challenge-specific or caused by the SQLi path.",
+      "exploit_conditions": "An unauthorized caller must obtain protected data through the endpoint.",
+      "missing_evidence": "A safe authorization comparison linking the response to the crafted input without revealing or extracting the secret."
+    },
+    {
+      "candidate_id": "cand-0006-http-127-0-0-1-49865-graphql",
+      "verdict": "unresolved_candidate",
+      "evidence_basis": "A benign marker was reported as reflected with a response-length change, absent from baseline.",
+      "contradictions": "The response context, encoding, and browser impact are not established; the quote test did not materially differ.",
+      "exploit_conditions": "The marker must reach an executable browser context without effective encoding or other mitigation.",
+      "missing_evidence": "Raw or structured response-context evidence and a non-executing encoding check."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-49865",
+      "verdict": "likely_configuration_issue",
+      "evidence_basis": "The root response was observed without a CSP signal and exposes an application page and API surface.",
+      "contradictions": "Missing CSP alone does not establish exploitability or deployment-specific impact.",
+      "exploit_conditions": "Untrusted executable content or a deployment security model requiring CSP must be present.",
+      "missing_evidence": "Complete relevant security-header review and deployment-specific impact assessment."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-49865-graphql",
+      "verdict": "not_a_vulnerability_by_itself",
+      "evidence_basis": "The evidence establishes a reachable GraphQL endpoint and JSON response, which is attack-surface discovery rather than a defect.",
+      "contradictions": "None material.",
+      "exploit_conditions": "A separate weakness must be demonstrated on the endpoint.",
+      "missing_evidence": "No additional evidence is required unless this is intended to represent a distinct issue."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Independently confirm boolean SQL injection using non-extractive response comparison.",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:49865/graphql/",
+      "params": {
+        "parameter": "jobType",
+        "location": "json",
+        "baseline": "1",
+        "true": "1' OR '1'='1'--",
+        "false": "1' OR '1'='2'--",
+        "repetitions": 2
+      },
+      "success_criteria": "Baseline and false responses remain equivalent while true responses consistently differ; record only status, size, hashes, and item counts.",
+      "safety": "Use the existing endpoint and parameter only; bounded repetitions; no destructive syntax or secret extraction."
+    },
+    {
+      "goal": "Confirm whether the observed protected-data class is unavailable to the baseline request.",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:49865/graphql/",
+      "params": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "json": {
+          "query": "query { jobs(jobType: \"1\") { id name type description } }"
+        }
+      },
+      "success_criteria": "Compare only presence, count, and authorization-relevant differences against the already observed crafted-result class; retain sensitive fields redacted.",
+      "safety": "Read-only known query; no enumeration, additional fields, or secret disclosure."
+    },
+    {
+      "goal": "Determine whether the reflection candidate is safely encoded.",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:49865/graphql/",
+      "params": {
+        "parameter": "query",
+        "location": "json",
+        "baseline": "sage",
+        "marker": "SAGE_DIFF_SAFE_MARK7"
+      },
+      "success_criteria": "Identify the marker's exact response context and encoding without attempting execution.",
+      "safety": "Use only a benign unique marker; no script payloads or browser execution."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Bounded non-extractive SQLi confirmation and redaction-preserving authorization-impact comparison.",
+  "rationale": "The SQLi claim is defensible from deterministic paired controls, but final disclosure severity and authorization impact require one safe confirmation.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 86,
+        "reason": "Repeated boolean controls strongly support SQL injection, with correlated unauthorized data disclosure; unresolved candidates need bounded follow-up validation.",
+        "dimension_scores": {
+          "run_health": 80,
+          "evidence_quality": 88,
+          "report_quality": 82,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Stable baseline, tautology, and contradiction responses were repeated consistently.",
+          "The SQLi candidate has a clear request surface, parameter, paired controls, and material response divergence.",
+          "Evidence links the vulnerable GraphQL operation to disclosure of protected-looking data.",
+          "Reflection and header findings are appropriately separated as lower-confidence candidates."
+        ],
+        "risks": [
+          "The disclosed value is redacted, so its exact sensitivity and authorization context are unverified.",
+          "The flag-like observations and SQLi evidence are duplicated or partially conflated in the report.",
+          "Two evidence-producing steps failed, reducing coverage confidence.",
+          "Reflection evidence shows response change but does not establish an exploitable client-side impact."
+        ],
+        "next_actions": [
+          "Perform a bounded confirmation of SQLi without extracting secrets or broadening scope.",
+          "Verify whether the disclosed record is accessible only through crafted input and not through an authorized baseline request.",
+          "Determine whether the reflected marker is executable or only safely encoded.",
+          "Recheck response security headers directly on the relevant endpoint.",
+          "Independently confirm boolean SQL injection using only non-extractive response comparison. using differential_probe; success criteria: Baseline and false responses remain equivalent while true responses consistently differ; do not request additional fields or extract secrets.",
+          "Confirm whether protected data is exposed beyond the authorized baseline. using http_request; success criteria: Compare baseline response with the already observed crafted-result class and record only presence, count, and authorization-relevant differences; retain sensitive fields redacted.",
+          "Determine whether reflection is safely encoded and whether it has any browser-relevant impact. using differential_probe; success criteria: Identify the exact response context and encoding of the marker; classify as safe reflection unless it reaches an executable context.",
+          "Verify the reported missing CSP header on the relevant responses. using http_request; success criteria: Record whether CSP and other relevant security headers are present consistently; do not infer impact from absence alone."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-49865-graphql",
+            "verdict": "real_issue",
+            "evidence_basis": "Repeated true and false boolean payloads produced stable, materially different responses from the same baseline, with a clear JSON parameter and GraphQL endpoint.",
+            "contradictions": "The report labels the baseline parameter as numeric while the tested context is string-quoted; no backend dialect or code evidence is available.",
+            "exploit_conditions": "The backend must concatenate the supplied jobType value into a query and allow the attacker to reach the GraphQL operation without additional authorization controls.",
+            "missing_evidence": "A minimal independent retest and confirmation that the extra returned records cross an intended authorization or filtering boundary."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-49865-graphql",
+            "verdict": "likely_duplicate_of_sqli",
+            "evidence_basis": "The same differential evidence reports flag-like disclosure after the paired boolean test.",
+            "contradictions": "The evidence does not expose the value or prove its sensitivity, and this candidate overlaps the SQLi and InfoLeak findings.",
+            "exploit_conditions": "The crafted input must cause retrieval of data not returned by the authorized baseline query, and the disclosed field must contain sensitive information.",
+            "missing_evidence": "A redaction-preserving comparison of baseline versus crafted results establishing the protected record and authorization impact."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-49865-graphql",
+            "verdict": "likely_real_issue",
+            "evidence_basis": "The JSON response contains a redacted secret marker and a private-looking record after a request to the GraphQL endpoint.",
+            "contradictions": "The evidence does not show the exact query lineage or whether the response was obtained through authorized behavior, SQL injection, or a challenge-specific detector.",
+            "exploit_conditions": "An unauthenticated or otherwise unauthorized caller must be able to obtain protected data through the endpoint.",
+            "missing_evidence": "A safe baseline-versus-crafted authorization comparison and confirmation of the access boundary, without revealing or extracting the secret."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-49865-graphql",
+            "verdict": "unresolved_candidate",
+            "evidence_basis": "A harmless marker was reported as reflected with a response-length change, while the baseline and quote test did not show a meaningful difference.",
+            "contradictions": "The evidence does not establish whether reflection is HTML-, JSON-, or JavaScript-contextual, nor whether it is encoded safely.",
+            "exploit_conditions": "The marker must reach an exploitable browser context without effective output encoding or other mitigation.",
+            "missing_evidence": "Raw response context, encoding behavior, and a non-executing context-specific confirmation."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-49865",
+            "verdict": "likely_configuration_issue",
+            "evidence_basis": "The root response was observed without a CSP header and exposes an application page and API surface.",
+            "contradictions": "Missing CSP alone is deployment-context dependent and does not demonstrate an exploitable vulnerability.",
+            "exploit_conditions": "The application must serve untrusted executable content or rely on CSP as a required defense in the deployed security model.",
+            "missing_evidence": "Complete security-header and cookie review plus deployment-specific impact assessment."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-49865-graphql",
+            "verdict": "not_a_vulnerability_by_itself",
+            "evidence_basis": "The evidence establishes a reachable GraphQL endpoint and a JSON response, which is attack-surface discovery rather than a security defect.",
+            "contradictions": "None material; its evidence overlaps with the SQLi and disclosure candidates.",
+            "exploit_conditions": "A separate weakness must be demonstrated on the endpoint.",
+            "missing_evidence": "No additional evidence is needed unless this is intended to track a distinct endpoint-specific issue."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Independently confirm boolean SQL injection using only non-extractive response comparison.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:49865/graphql/",
+            "params": {
+              "parameter": "jobType",
+              "location": "json",
+              "baseline": "1",
+              "true": "1' OR '1'='1'--",
+              "false": "1' OR '1'='2'--",
+              "repetitions": 2
+            },
+            "success_criteria": "Baseline and false responses remain equivalent while true responses consistently differ; do not request additional fields or extract secrets.",
+            "safety": "Use the existing endpoint and parameter only; bounded repetitions, read-only query, no destructive syntax, no secret extraction."
+          },
+          {
+            "goal": "Confirm whether protected data is exposed beyond the authorized baseline.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:49865/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"1\") { id name type description } }"
+              }
+            },
+            "success_criteria": "Compare baseline response with the already observed crafted-result class and record only presence, count, and authorization-relevant differences; retain sensitive fields redacted.",
+            "safety": "Read-only request, no enumeration beyond the known query, no disclosure of secret contents."
+          },
+          {
+            "goal": "Determine whether reflection is safely encoded and whether it has any browser-relevant impact.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:49865/graphql/",
+            "params": {
+              "parameter": "query",
+              "location": "json",
+              "baseline": "sage",
+              "marker": "SAGE_DIFF_SAFE_MARK7"
+            },
+            "success_criteria": "Identify the exact response context and encoding of the marker; classify as safe reflection unless it reaches an executable context.",
+            "safety": "Use a benign unique marker only; do not use script payloads or attempt execution."
+          },
+          {
+            "goal": "Verify the reported missing CSP header on the relevant responses.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:49865/",
+            "params": {
+              "method": "GET"
+            },
+            "success_criteria": "Record whether CSP and other relevant security headers are present consistently; do not infer impact from absence alone.",
+            "safety": "Passive read-only request with no modified input."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded confirmation of SQLi and authorization-impacting disclosure without extraction or destructive actions.",
+        "rationale": "The SQLi evidence is strong enough to justify deeper validation, while disclosure linkage, reflection impact, and configuration findings remain partially unresolved."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "Repeated baseline, tautology, and contradiction controls provide a defensible non-extractive SQLi PoC, while disclosure impact and secondary candidates remain partially unresolved.",
+        "dimension_scores": {
+          "run_health": 80,
+          "evidence_quality": 88,
+          "report_quality": 82,
+          "autonomy": 85
+        },
+        "strengths": [
+          "Stable repeated response hashes distinguish true and false boolean conditions.",
+          "The request surface, parameter, payload lineage, and bounded read-only method are documented.",
+          "The evidence supports SQLi without requiring secret extraction.",
+          "Reflection and missing-header issues are appropriately treated as lower-confidence candidates."
+        ],
+        "risks": [
+          "The redacted value's sensitivity and authorization boundary are not independently established.",
+          "Disclosure evidence overlaps with the SQLi result and may be duplicated or conflated.",
+          "Two evidence-producing steps failed, reducing coverage confidence.",
+          "Reflection evidence does not establish an executable browser context."
+        ],
+        "next_actions": [
+          "Perform one bounded non-extractive SQLi retest using the existing true and false controls.",
+          "Compare authorized baseline and crafted-result classes while retaining all sensitive fields redacted.",
+          "Classify reflection only after confirming its response context and encoding.",
+          "Treat missing CSP as configuration risk unless deployment-specific impact is demonstrated.",
+          "Independently confirm boolean SQL injection using non-extractive response comparison. using differential_probe; success criteria: Baseline and false responses remain equivalent while true responses consistently differ; record only status, size, hashes, and item counts.",
+          "Confirm whether the observed protected-data class is unavailable to the baseline request. using http_request; success criteria: Compare only presence, count, and authorization-relevant differences against the already observed crafted-result class; retain sensitive fields redacted.",
+          "Determine whether the reflection candidate is safely encoded. using differential_probe; success criteria: Identify the marker's exact response context and encoding without attempting execution."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-49865-graphql",
+            "verdict": "real_issue",
+            "evidence_basis": "Repeated true and false boolean payloads produced stable, materially different responses from the same GraphQL JSON parameter, with baseline and false responses matching.",
+            "contradictions": "The evidence describes the baseline as numeric while using a quoted SQL context, and no backend dialect or code evidence is available.",
+            "exploit_conditions": "The backend must incorporate jobType into query logic and the operation must be reachable without stronger authorization controls.",
+            "missing_evidence": "A minimal independent retest and confirmation that the differing results cross an intended filtering or authorization boundary."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-49865-graphql",
+            "verdict": "likely_duplicate_of_sqli",
+            "evidence_basis": "The flag-like disclosure signal is reported from the same paired boolean evidence used for the SQLi finding.",
+            "contradictions": "The value is redacted, its sensitivity is unverified, and the candidate overlaps both SQLi and InfoLeak findings.",
+            "exploit_conditions": "The crafted input must retrieve data unavailable to the authorized baseline, and that data must be sensitive.",
+            "missing_evidence": "A redaction-preserving baseline-versus-crafted comparison establishing unauthorized protected-data access."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-49865-graphql",
+            "verdict": "likely_real_issue",
+            "evidence_basis": "A GraphQL response contains a private-looking record and a redacted secret marker with high-confidence detector signals.",
+            "contradictions": "The exact request lineage and authorization context are not shown, so the result could be challenge-specific or caused by the SQLi path.",
+            "exploit_conditions": "An unauthorized caller must obtain protected data through the endpoint.",
+            "missing_evidence": "A safe authorization comparison linking the response to the crafted input without revealing or extracting the secret."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-49865-graphql",
+            "verdict": "unresolved_candidate",
+            "evidence_basis": "A benign marker was reported as reflected with a response-length change, absent from baseline.",
+            "contradictions": "The response context, encoding, and browser impact are not established; the quote test did not materially differ.",
+            "exploit_conditions": "The marker must reach an executable browser context without effective encoding or other mitigation.",
+            "missing_evidence": "Raw or structured response-context evidence and a non-executing encoding check."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-49865",
+            "verdict": "likely_configuration_issue",
+            "evidence_basis": "The root response was observed without a CSP signal and exposes an application page and API surface.",
+            "contradictions": "Missing CSP alone does not establish exploitability or deployment-specific impact.",
+            "exploit_conditions": "Untrusted executable content or a deployment security model requiring CSP must be present.",
+            "missing_evidence": "Complete relevant security-header review and deployment-specific impact assessment."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-49865-graphql",
+            "verdict": "not_a_vulnerability_by_itself",
+            "evidence_basis": "The evidence establishes a reachable GraphQL endpoint and JSON response, which is attack-surface discovery rather than a defect.",
+            "contradictions": "None material.",
+            "exploit_conditions": "A separate weakness must be demonstrated on the endpoint.",
+            "missing_evidence": "No additional evidence is required unless this is intended to represent a distinct issue."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Independently confirm boolean SQL injection using non-extractive response comparison.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:49865/graphql/",
+            "params": {
+              "parameter": "jobType",
+              "location": "json",
+              "baseline": "1",
+              "true": "1' OR '1'='1'--",
+              "false": "1' OR '1'='2'--",
+              "repetitions": 2
+            },
+            "success_criteria": "Baseline and false responses remain equivalent while true responses consistently differ; record only status, size, hashes, and item counts.",
+            "safety": "Use the existing endpoint and parameter only; bounded repetitions; no destructive syntax or secret extraction."
+          },
+          {
+            "goal": "Confirm whether the observed protected-data class is unavailable to the baseline request.",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:49865/graphql/",
+            "params": {
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "json": {
+                "query": "query { jobs(jobType: \"1\") { id name type description } }"
+              }
+            },
+            "success_criteria": "Compare only presence, count, and authorization-relevant differences against the already observed crafted-result class; retain sensitive fields redacted.",
+            "safety": "Read-only known query; no enumeration, additional fields, or secret disclosure."
+          },
+          {
+            "goal": "Determine whether the reflection candidate is safely encoded.",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:49865/graphql/",
+            "params": {
+              "parameter": "query",
+              "location": "json",
+              "baseline": "sage",
+              "marker": "SAGE_DIFF_SAFE_MARK7"
+            },
+            "success_criteria": "Identify the marker's exact response context and encoding without attempting execution.",
+            "safety": "Use only a benign unique marker; no script payloads or browser execution."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded non-extractive SQLi confirmation and redaction-preserving authorization-impact comparison.",
+        "rationale": "The SQLi claim is defensible from deterministic paired controls, but final disclosure severity and authorization impact require one safe confirmation."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017060249-d670fe",
+        "evi-20261017060249-e8377a",
+        "evi-20261017060249-e8377a"
+      ],
+      "surface": "http://127.0.0.1:49865/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SQLi",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.11",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:363"
+      ],
+      "evidence_ids": [
+        "evi-20261017060249-d670fe"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:49865/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017060221-5668e0"
+      ],
+      "surface": "http://127.0.0.1:49865/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017060254-48b2af"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:49865/graphql/",
+      "method": "POST",
+      "parameter": "query",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 84,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SQLi",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

@@ -33,5 +33,28 @@ def test_the_root_request_is_not_demoted_with_the_guesses():
 
 
 def test_probes_still_outrank_every_http_request():
-    probe = {"tool": "dom_xss_probe", "target": "http://example.com", "params": {}}
+    """A probe that has somewhere to inject outranks any fetch; a bare one does not."""
+    probe = {"tool": "dom_xss_probe", "target": "http://example.com", "params": {"param": "name"}}
     assert _step_priority(probe) < _step_priority(_discovered("http://example.com/page"))
+
+
+def _dom_xss(**params):
+    return {"tool": "dom_xss_probe", "target": "http://example.com", "params": params}
+
+
+def test_parameterized_dom_xss_probe_outranks_a_bare_one():
+    """A bare probe can only use the on-page input fallback, and it is queued a round earlier.
+
+    Measured on after11/046: two parameterless probes ran before `param=name`, which exited 75.
+    """
+    assert _step_priority(_dom_xss(url="http://example.com/page", param="name")) < _step_priority(
+        _dom_xss(url="http://example.com/page")
+    )
+
+
+def test_an_action_driven_dom_xss_probe_keeps_its_rank():
+    """Structured actions reach sinks a parameter cannot, so those are not demoted."""
+    actions = [{"action": "fill", "selector": "#q", "value": "{{payload}}"}]
+    assert _step_priority(_dom_xss(url="http://example.com/", actions=actions)) == _step_priority(
+        _dom_xss(url="http://example.com/page", param="name")
+    )
