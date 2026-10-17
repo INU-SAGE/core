@@ -1,0 +1,87 @@
+{
+  "evidence_id": "evi-20261017110136-b71ebf",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:56444/page",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:56444/page",
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56444/page",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=utf-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/1.0.1 Python/2.7.18",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "title:Dalgona - Star",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56444/static/assets/fav-icon.png",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56444/static/css/style.css",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56444/static/css/xss/xss21.css",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56444/static/img/logo5_white.png",
+      "confidence": 0.74
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:56444/static/img/cookies/new_star.png",
+      "confidence": 0.74
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"http://127.0.0.1:56444/page\", \"method\": \"GET\", \"enctype\": \"\", \"fields\": [\"name\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:56444/page\"}",
+      "confidence": 0.85
+    },
+    {
+      "type": "parameter",
+      "value": "name",
+      "confidence": 0.8
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:56444/page Status: 200 Title: Dalgona - Star Body: <html> <head> <link rel=\"shortcut icon\" href=\"static/assets/fav-icon.png\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/style.css\"> <link rel=\"stylesheet\" type=\"text/css\" href=\"static/css/xss/xss21.css\"> <title>Dalgona - Star</title> </head> <article class=\"widget widget__login\"> <div class=\"widget__content\"> <div class=\"box\"> <form class=\"box-form\"> <img class=\"text-img\" src=\"static/img/logo5_white.png\"> <div class=\"solution-text\"><img src=\"static/img/cookies/new_star.png\" alt=\"Start\" width=\"150\" height=\"150\"><br>Let the game begin. Good Luck</div> <input type=text name=name placeholder=\"Enter your name.....",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.5,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation"
+  ]
+}
