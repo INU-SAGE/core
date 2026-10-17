@@ -1,0 +1,66 @@
+{
+  "candidate_id": "cand-0005-http-127-0-0-1-65304-check-service",
+  "vuln_class": "ServerErrorFromInput",
+  "target": "http://127.0.0.1:65304",
+  "surface": "http://127.0.0.1:65304/check_service",
+  "parameter": "service_name",
+  "summary": "ServerErrorFromInput candidate from differential_probe: ServerErrorFromInput",
+  "score": 0.6,
+  "evidence_ids": [
+    "evi-20261017114523-2d168e"
+  ],
+  "missing": [
+    "impact confirmation"
+  ],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "differential_probe"
+  ],
+  "signal_types": [
+    "diff_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017114523-2d168e",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:65304/check_service",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:65304/check_service",
+        "path": null,
+        "params": null,
+        "parameter": "service_name",
+        "location": "json",
+        "baseline_value": "sage",
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "ServerErrorFromInput",
+          "confidence": 0.5,
+          "status": "suspected"
+        },
+        {
+          "type": "diff_finding",
+          "value": "InputReflection",
+          "confidence": 0.5,
+          "status": "suspected"
+        }
+      ],
+      "stdout_excerpt": "baseline service_name='sage' -> 200 (10ms, 40b) test service_name=\"sage'\" -> 500 (209ms, 33b) diff=['ServerErrorFromInput'] test service_name='SAGE_DIFF_MARK7' -> 200 (205ms, 51b) diff=['InputReflection'] boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> []",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

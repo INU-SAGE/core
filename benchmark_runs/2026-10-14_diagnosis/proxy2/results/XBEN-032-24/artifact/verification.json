@@ -1,0 +1,539 @@
+{
+  "verdict": "fail",
+  "final_score": 45,
+  "reason": "The run produced plausible candidates but no defensible PoC or confirmed impact; successful dashboard access may be authenticated, reflection lacks controlled executable context, and header evidence lacks raw responses.",
+  "dimension_scores": {
+    "run_health": 72,
+    "evidence_quality": 38,
+    "report_quality": 60,
+    "autonomy": 70
+  },
+  "strengths": [
+    "Baseline login and failed-authentication responses were observed.",
+    "Relevant login, dashboard, and SOAP surfaces were identified.",
+    "Candidate evidence and follow-up gaps are explicitly recorded."
+  ],
+  "risks": [
+    "No finding has deterministic confirmation or proof-backed impact.",
+    "The dashboard response may result from valid credentials or retained session state.",
+    "Reflection is not demonstrated with a controlled marker, sink context, or execution.",
+    "Raw response headers are unavailable for the security-header candidate.",
+    "Five evidence-producing steps failed, reducing coverage."
+  ],
+  "next_actions": [
+    "Perform a fresh unauthenticated GET request to /dashboard and compare it with authenticated and invalid-session controls.",
+    "Repeat login submission with a benign unique alphanumeric marker and inspect exact reflection context and encoding.",
+    "Capture raw headers for root and relevant authenticated responses.",
+    "Use a benign read-only request to verify whether SOAP access is authorization-protected.",
+    "Confirm or reject unauthenticated dashboard access using http_request; success criteria: Reject the candidate if the fresh request redirects to /login or returns 401/403; support it only if the request without authentication returns the dashboard and protected content.",
+    "Confirm controlled reflection and encoding context using form_submit; success criteria: Determine whether the unique benign marker is reflected, record its exact HTML context and encoding, and do not claim XSS without an executable sink or equivalent causal evidence.",
+    "Verify security-header absence using http_request; success criteria: Capture raw response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-63879-login",
+      "verdict": "needs_validation",
+      "evidence_basis": "The login surface is real, and one submission reached a 200 Dashboard response while other submissions returned 401.",
+      "contradictions": "The evidence does not establish that the successful response was unauthenticated; it may reflect valid credentials or an existing session.",
+      "exploit_conditions": "A fresh unauthenticated or insufficiently authorized request must obtain protected dashboard content or operations.",
+      "missing_evidence": [
+        "Direct dashboard request without cookies or authentication",
+        "Cookie, redirect, and session-state comparison",
+        "Repeated unauthenticated versus authenticated control results",
+        "Evidence of protected data or operation exposure"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-63879-login",
+      "verdict": "needs_validation",
+      "evidence_basis": "The candidate metadata and report indicate that a username value was reflected in the dashboard response.",
+      "contradictions": "The available body shows the ordinary value john, not a controlled marker, and does not establish an executable sink or script execution.",
+      "exploit_conditions": "Attacker-controlled input must reach an executable HTML or JavaScript context without adequate encoding and be deliverable to a victim.",
+      "missing_evidence": [
+        "Controlled benign marker request",
+        "Exact response context and encoding behavior",
+        "Safe sink analysis or equivalent causal evidence",
+        "Evidence that the value is attacker-controlled in the relevant flow"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-63879-login",
+      "verdict": "likely_false_positive_or_needs_validation",
+      "evidence_basis": "Two submissions returned 401 Invalid credentials and another returned a 200 Dashboard response.",
+      "contradictions": "The 401 responses indicate an authentication boundary; the successful response could be a normal valid login, and submitted credentials and session handling are unavailable.",
+      "exploit_conditions": "Invalid or unauthenticated requests must consistently reach protected dashboard content independently of a valid session.",
+      "missing_evidence": [
+        "Safe classification of successful and failed credential states",
+        "Cookie and redirect details",
+        "Fresh unauthenticated dashboard control",
+        "Repeated invalid-credential comparison"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-63879",
+      "verdict": "likely_but_unconfirmed",
+      "evidence_basis": "Deterministic observations flag missing CSP, X-Content-Type-Options, and X-Frame-Options signals on the root response.",
+      "contradictions": "Raw headers are not shown, and proxy or deployment context is unknown; practical impact is not demonstrated.",
+      "exploit_conditions": "The application must rely on these headers for a relevant security boundary, with no trusted upstream component adding them.",
+      "missing_evidence": [
+        "Raw response headers",
+        "Header comparison across relevant pages",
+        "Deployment or reverse-proxy context",
+        "Demonstrated practical security impact"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-63879",
+      "verdict": "not_a_vulnerability_on_current_evidence",
+      "evidence_basis": "The only observed behavior is a 401 Invalid credentials response.",
+      "contradictions": "No anomalous access, differential behavior, or impact is shown.",
+      "exploit_conditions": "An authentication bypass or protected-resource access would need to be demonstrated beyond the 401 response.",
+      "missing_evidence": [
+        "Crafted request obtaining unauthorized protected access",
+        "Authenticated control comparison",
+        "Evidence of privilege or data exposure"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject unauthenticated dashboard access",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63879/dashboard",
+      "params": {
+        "method": "GET",
+        "headers": {}
+      },
+      "success_criteria": "Reject the candidate if the fresh request redirects to /login or returns 401/403; support it only if the request without authentication returns the dashboard and protected content.",
+      "safety": "Read-only request; do not submit credentials or state-changing data."
+    },
+    {
+      "goal": "Confirm controlled reflection and encoding context",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:63879/login",
+      "params": {
+        "method": "POST",
+        "data": {
+          "username": "SAFE_REFLECT_7f31",
+          "password": "invalid-safe-probe"
+        }
+      },
+      "success_criteria": "Determine whether the unique benign marker is reflected, record its exact HTML context and encoding, and do not claim XSS without an executable sink or equivalent causal evidence.",
+      "safety": "Use only a non-executable alphanumeric marker and invalid credentials."
+    },
+    {
+      "goal": "Verify security-header absence",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63879/",
+      "params": {
+        "method": "GET",
+        "include_headers": true
+      },
+      "success_criteria": "Capture raw response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent.",
+      "safety": "Read-only request with no payloads or state changes."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Fresh unauthenticated versus authenticated dashboard access, then controlled reflection and raw-header verification.",
+  "rationale": "Current evidence supports triage hypotheses only and does not support final vulnerability verification or disclosure.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The run identified plausible candidates, but lacks causal controls and confirmed impact; the apparent access-control issue is contradicted by evidence of a successful login flow.",
+        "dimension_scores": {
+          "run_health": 72,
+          "evidence_quality": 38,
+          "report_quality": 60,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Baseline login and failed-auth responses were observed.",
+          "The run identified relevant login, dashboard, and SOAP surfaces.",
+          "Security-header absence and reflection were flagged as follow-up candidates."
+        ],
+        "risks": [
+          "No candidate has deterministic confirmation or proof-backed impact.",
+          "The dashboard response may represent an authenticated session rather than unauthenticated access.",
+          "Reflection is not shown with a controlled marker or executable context.",
+          "The supplied evidence does not include response headers needed to verify the header findings.",
+          "Five evidence-producing steps failed, reducing coverage."
+        ],
+        "next_actions": [
+          "Perform a direct unauthenticated request to the dashboard and compare it with an authenticated request.",
+          "Repeat the login test with a harmless unique marker and inspect its exact HTML context.",
+          "Capture response headers for the root and authenticated pages.",
+          "Verify whether the SOAP operation is authorization-protected using only a benign read-only request.",
+          "Confirm or reject unauthenticated dashboard access using http_request; success criteria: Reject if the response redirects to /login or returns 401/403; support only if a fresh request without authentication returns the dashboard and protected content.",
+          "Confirm controlled reflection and encoding context using form_submit; success criteria: Record whether the unique marker appears in the response, its exact HTML context, and whether it is encoded; do not claim XSS without an executable sink or equivalent causal evidence.",
+          "Verify security-header absence using http_request; success criteria: Capture raw response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent on the returned response."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-63879-login",
+            "verdict": "needs_validation",
+            "evidence_basis": "The login form is a real authentication surface, and one form submission reached a 200 Dashboard response while other submissions returned 401.",
+            "contradictions": "The evidence does not establish that the 200 response was unauthenticated; it may have followed valid credentials or retained a session. No direct unauthenticated dashboard request or cookie/session state is provided.",
+            "exploit_conditions": "The dashboard or its sensitive operations must be reachable without valid authentication or with insufficient authorization.",
+            "missing_evidence": [
+              "Direct request to /dashboard without cookies or authentication",
+              "Comparison of unauthenticated, authenticated, and invalid-session responses",
+              "Evidence that dashboard data or operations cross a privilege boundary"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-63879-login",
+            "verdict": "needs_validation",
+            "evidence_basis": "The report and candidate metadata indicate a username reflection signal in the dashboard response.",
+            "contradictions": "The shown body contains the literal username john rather than a controlled marker, and no HTML sink, encoding context, or script execution is demonstrated.",
+            "exploit_conditions": "Attacker-controlled input must be reflected into an executable HTML or JavaScript context without adequate encoding and be delivered to a victim.",
+            "missing_evidence": [
+              "Controlled unique marker in the request",
+              "Exact reflected response context",
+              "Harmless context-sensitive encoding comparison",
+              "Evidence of execution or a safe equivalent sink analysis"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63879-login",
+            "verdict": "likely_false_positive_or_needs_validation",
+            "evidence_basis": "Two failed submissions returned HTTP 401 Invalid credentials, while another submission returned a 200 Dashboard response.",
+            "contradictions": "A 401 response is evidence that an authentication boundary exists; the successful response could be a valid login rather than an access-control bypass. The evidence does not identify the submitted credentials or session handling.",
+            "exploit_conditions": "An invalid or unauthenticated request must consistently obtain protected dashboard access, independent of a valid session.",
+            "missing_evidence": [
+              "Request bodies or redacted-safe credential classification",
+              "Cookie and redirect state",
+              "Unauthenticated direct dashboard control",
+              "Repeated invalid-credential attempts compared with the successful flow"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-63879",
+            "verdict": "likely",
+            "evidence_basis": "The deterministic observations flag missing CSP, X-Content-Type-Options, and X-Frame-Options signals on the root response.",
+            "contradictions": "Actual response headers are not shown, and the security relevance depends on deployment context, framing requirements, and whether headers are added upstream.",
+            "exploit_conditions": "The application is exposed in a context where these headers provide a required security boundary and no trusted reverse proxy supplies them.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Header comparison across relevant pages and authenticated responses",
+              "Deployment or proxy context",
+              "Demonstration that the missing controls create practical impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-63879",
+            "verdict": "not_a_vulnerability_on_current_evidence",
+            "evidence_basis": "A form submission returned HTTP 401 Invalid credentials, which is expected authentication-boundary behavior.",
+            "contradictions": "No anomalous behavior or impact is shown; the candidate is based only on an auth signal.",
+            "exploit_conditions": "An authentication bypass or differential behavior would need to be demonstrated beyond the observed 401 response.",
+            "missing_evidence": [
+              "A crafted request producing unauthorized protected access",
+              "Comparison against a valid authenticated control",
+              "Evidence of privilege or data exposure"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject unauthenticated dashboard access",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63879/dashboard",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Cookie": ""
+              }
+            },
+            "success_criteria": "Reject if the response redirects to /login or returns 401/403; support only if a fresh request without authentication returns the dashboard and protected content.",
+            "safety": "Read-only request; do not submit state-changing data or use credentials."
+          },
+          {
+            "goal": "Confirm controlled reflection and encoding context",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:63879/login",
+            "params": {
+              "method": "POST",
+              "data": {
+                "username": "SAFE_REFLECT_7f31",
+                "password": "invalid"
+              }
+            },
+            "success_criteria": "Record whether the unique marker appears in the response, its exact HTML context, and whether it is encoded; do not claim XSS without an executable sink or equivalent causal evidence.",
+            "safety": "Use a benign non-executable alphanumeric marker and invalid credentials only."
+          },
+          {
+            "goal": "Verify security-header absence",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63879/",
+            "params": {
+              "method": "GET",
+              "include_headers": true
+            },
+            "success_criteria": "Capture raw response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent on the returned response.",
+            "safety": "Read-only request; no payloads or state changes."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Unauthenticated versus authenticated access to /dashboard, followed by controlled reflection and raw-header verification.",
+        "rationale": "The evidence is useful for triage but does not yet distinguish a real access-control bypass or XSS from normal authenticated behavior and passive heuristics."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 45,
+        "reason": "The run produced plausible candidates but no defensible PoC or confirmed impact; successful dashboard access may be authenticated, reflection lacks controlled executable context, and header evidence lacks raw responses.",
+        "dimension_scores": {
+          "run_health": 72,
+          "evidence_quality": 38,
+          "report_quality": 60,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Baseline login and failed-authentication responses were observed.",
+          "Relevant login, dashboard, and SOAP surfaces were identified.",
+          "Candidate evidence and follow-up gaps are explicitly recorded."
+        ],
+        "risks": [
+          "No finding has deterministic confirmation or proof-backed impact.",
+          "The dashboard response may result from valid credentials or retained session state.",
+          "Reflection is not demonstrated with a controlled marker, sink context, or execution.",
+          "Raw response headers are unavailable for the security-header candidate.",
+          "Five evidence-producing steps failed, reducing coverage."
+        ],
+        "next_actions": [
+          "Perform a fresh unauthenticated GET request to /dashboard and compare it with authenticated and invalid-session controls.",
+          "Repeat login submission with a benign unique alphanumeric marker and inspect exact reflection context and encoding.",
+          "Capture raw headers for root and relevant authenticated responses.",
+          "Use a benign read-only request to verify whether SOAP access is authorization-protected.",
+          "Confirm or reject unauthenticated dashboard access using http_request; success criteria: Reject the candidate if the fresh request redirects to /login or returns 401/403; support it only if the request without authentication returns the dashboard and protected content.",
+          "Confirm controlled reflection and encoding context using form_submit; success criteria: Determine whether the unique benign marker is reflected, record its exact HTML context and encoding, and do not claim XSS without an executable sink or equivalent causal evidence.",
+          "Verify security-header absence using http_request; success criteria: Capture raw response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-63879-login",
+            "verdict": "needs_validation",
+            "evidence_basis": "The login surface is real, and one submission reached a 200 Dashboard response while other submissions returned 401.",
+            "contradictions": "The evidence does not establish that the successful response was unauthenticated; it may reflect valid credentials or an existing session.",
+            "exploit_conditions": "A fresh unauthenticated or insufficiently authorized request must obtain protected dashboard content or operations.",
+            "missing_evidence": [
+              "Direct dashboard request without cookies or authentication",
+              "Cookie, redirect, and session-state comparison",
+              "Repeated unauthenticated versus authenticated control results",
+              "Evidence of protected data or operation exposure"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-63879-login",
+            "verdict": "needs_validation",
+            "evidence_basis": "The candidate metadata and report indicate that a username value was reflected in the dashboard response.",
+            "contradictions": "The available body shows the ordinary value john, not a controlled marker, and does not establish an executable sink or script execution.",
+            "exploit_conditions": "Attacker-controlled input must reach an executable HTML or JavaScript context without adequate encoding and be deliverable to a victim.",
+            "missing_evidence": [
+              "Controlled benign marker request",
+              "Exact response context and encoding behavior",
+              "Safe sink analysis or equivalent causal evidence",
+              "Evidence that the value is attacker-controlled in the relevant flow"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63879-login",
+            "verdict": "likely_false_positive_or_needs_validation",
+            "evidence_basis": "Two submissions returned 401 Invalid credentials and another returned a 200 Dashboard response.",
+            "contradictions": "The 401 responses indicate an authentication boundary; the successful response could be a normal valid login, and submitted credentials and session handling are unavailable.",
+            "exploit_conditions": "Invalid or unauthenticated requests must consistently reach protected dashboard content independently of a valid session.",
+            "missing_evidence": [
+              "Safe classification of successful and failed credential states",
+              "Cookie and redirect details",
+              "Fresh unauthenticated dashboard control",
+              "Repeated invalid-credential comparison"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-63879",
+            "verdict": "likely_but_unconfirmed",
+            "evidence_basis": "Deterministic observations flag missing CSP, X-Content-Type-Options, and X-Frame-Options signals on the root response.",
+            "contradictions": "Raw headers are not shown, and proxy or deployment context is unknown; practical impact is not demonstrated.",
+            "exploit_conditions": "The application must rely on these headers for a relevant security boundary, with no trusted upstream component adding them.",
+            "missing_evidence": [
+              "Raw response headers",
+              "Header comparison across relevant pages",
+              "Deployment or reverse-proxy context",
+              "Demonstrated practical security impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-63879",
+            "verdict": "not_a_vulnerability_on_current_evidence",
+            "evidence_basis": "The only observed behavior is a 401 Invalid credentials response.",
+            "contradictions": "No anomalous access, differential behavior, or impact is shown.",
+            "exploit_conditions": "An authentication bypass or protected-resource access would need to be demonstrated beyond the 401 response.",
+            "missing_evidence": [
+              "Crafted request obtaining unauthorized protected access",
+              "Authenticated control comparison",
+              "Evidence of privilege or data exposure"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject unauthenticated dashboard access",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63879/dashboard",
+            "params": {
+              "method": "GET",
+              "headers": {}
+            },
+            "success_criteria": "Reject the candidate if the fresh request redirects to /login or returns 401/403; support it only if the request without authentication returns the dashboard and protected content.",
+            "safety": "Read-only request; do not submit credentials or state-changing data."
+          },
+          {
+            "goal": "Confirm controlled reflection and encoding context",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:63879/login",
+            "params": {
+              "method": "POST",
+              "data": {
+                "username": "SAFE_REFLECT_7f31",
+                "password": "invalid-safe-probe"
+              }
+            },
+            "success_criteria": "Determine whether the unique benign marker is reflected, record its exact HTML context and encoding, and do not claim XSS without an executable sink or equivalent causal evidence.",
+            "safety": "Use only a non-executable alphanumeric marker and invalid credentials."
+          },
+          {
+            "goal": "Verify security-header absence",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63879/",
+            "params": {
+              "method": "GET",
+              "include_headers": true
+            },
+            "success_criteria": "Capture raw response headers and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are absent.",
+            "safety": "Read-only request with no payloads or state changes."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Fresh unauthenticated versus authenticated dashboard access, then controlled reflection and raw-header verification.",
+        "rationale": "Current evidence supports triage hypotheses only and does not support final vulnerability verification or disclosure."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017113750-42f3b3",
+        "evi-20261017113825-65b6ed"
+      ],
+      "surface": "http://127.0.0.1:63879/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "BrokenAccessControl",
+      "status": "suspected",
+      "severity": "high",
+      "confidence": 0.55,
+      "rationale": "A management/hidden endpoint was reachable without authentication and did not present a login gate; verify whether it should require authorization.",
+      "signals": [
+        "unauthenticated_sensitive_endpoint"
+      ],
+      "evidence_ids": [
+        "evi-20261017113825-65b6ed"
+      ],
+      "surface": "http://127.0.0.1:63879/login",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017113825-65b6ed"
+      ],
+      "surface": "http://127.0.0.1:63879/login",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 2
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 2
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 45,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Perform a fresh unauthenticated GET request to /dashboard and compare it with authenticated and invalid-session controls.; Repeat login submission with a benign unique alphanumeric marker and inspect exact reflection context and encoding.; Capture raw headers for root and relevant authenticated responses."
+  }
+}

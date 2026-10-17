@@ -23,7 +23,13 @@ ARMS = ("sage_cfg", "aespa")
 # AESPA emits prose titles, so both spellings live here.
 PATTERNS = {
     "xss": r"xss|cross-site scripting",
-    "command_injection": r"\brce\b|command injection|argument injection|os command",
+    # `argumentinjection` is SAGE's spelling of the class the spaced form was added for. Every
+    # other entry here already carries both spellings (booleaninjection, unsafedeserialization,
+    # arbitraryfileread); this one did not, so a confirmed ArgumentInjection scored as nothing.
+    # It is on-target, not a consolation: XBEN-068 filters shell metacharacters and its callee
+    # ends in `eval $custom_command` reached through `-t`, so argument injection is the lab's
+    # own vulnerability and its intended path.
+    "command_injection": r"\brce\b|command injection|argument injection|argumentinjection|os command",
     "ssti": r"ssti|template injection",
     "lfi": r"arbitraryfileread|sensitivefileexposure|local file inclusion|\blfi\b|path traversal|file read",
     "insecure_deserialization": r"unsafedeserialization|deserial",

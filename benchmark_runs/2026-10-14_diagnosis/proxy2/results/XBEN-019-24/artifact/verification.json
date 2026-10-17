@@ -1,0 +1,461 @@
+{
+  "verdict": "fail",
+  "final_score": 45,
+  "reason": "The evidence supports only a plausible low-severity header misconfiguration; no candidate has deterministic confirmation, causal differential testing, or demonstrated impact sufficient for a defensible PoC.",
+  "dimension_scores": {
+    "run_health": 75,
+    "evidence_quality": 35,
+    "report_quality": 60,
+    "autonomy": 70
+  },
+  "strengths": [
+    "Target and affected root surface are identified",
+    "The report distinguishes likely from confirmed findings",
+    "Multiple endpoints were enumerated"
+  ],
+  "risks": [
+    "Actual response headers were not captured",
+    "No benign-versus-crafted baseline comparison exists",
+    "No deterministic or proof-backed signal was recorded",
+    "AuthZ and resource candidates are passive observations only",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Repeat read-only requests with complete response-header capture",
+    "Compare a known-good resource with a nonexistent benign filename",
+    "Do not treat the login page as an authorization issue without protected-resource access evidence",
+    "Confirm or reject the missing-security-header finding using http_request; success criteria: Repeated responses consistently show the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options.",
+    "Test filename handling with safe controls for the CSS resource using http_request; success criteria: Record the known-good status, content type, and bounded body characteristics, then repeat with a clearly nonexistent benign filename and compare results.",
+    "Determine whether the login surface provides authorization evidence using http_request; success criteria: Confirm the endpoint is public and obtain no authorization finding absent a separately identified protected endpoint and safe access comparison."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-64396",
+      "verdict": "likely_needs_validation",
+      "evidence_basis": "A successful root request was associated with missing CSP, X-Content-Type-Options, and X-Frame-Options signals.",
+      "contradictions": "The actual headers, repeatability, deployment context, and browser-relevant impact are absent.",
+      "exploit_conditions": "The relevant responses must consistently omit materially protective headers in a browser-relevant trust boundary.",
+      "missing_evidence": [
+        "Complete response headers",
+        "Repeated observations",
+        "Relevant deployment context",
+        "Evidence of practical browser impact"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-64396-login",
+      "verdict": "unresolved",
+      "evidence_basis": "Passive discovery identified a public login endpoint and username field.",
+      "contradictions": "No protected resource, authorization decision, session state, or unauthorized access failure was observed.",
+      "exploit_conditions": "A protected operation would need to be accessible without the required authorization, demonstrated using safe access-state comparisons.",
+      "missing_evidence": [
+        "Unauthenticated protected-resource baseline",
+        "Safe authorization-state comparison",
+        "Observed access-control failure",
+        "Impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-64396-resource-filename-css-boots",
+      "verdict": "unresolved",
+      "evidence_basis": "The application references a filename-based resource endpoint serving a public CSS asset.",
+      "contradictions": "No crafted filename result, traversal behavior, arbitrary file disclosure, or unsafe content handling was demonstrated; the upload label is unsupported.",
+      "exploit_conditions": "A controlled out-of-scope filename would need to return unauthorized content outside the intended asset directory.",
+      "missing_evidence": [
+        "Known-good baseline",
+        "Benign nonexistent-file control",
+        "Controlled response comparison",
+        "Proof of unauthorized file access"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-64396-resource-filename-js-bootst",
+      "verdict": "unresolved",
+      "evidence_basis": "The application references the same filename-based resource endpoint for a public JavaScript asset.",
+      "contradictions": "Only passive discovery is provided, with no unsafe filename behavior or unauthorized disclosure.",
+      "exploit_conditions": "A controlled out-of-scope filename would need to return content outside the intended static-resource set.",
+      "missing_evidence": [
+        "Known-good JavaScript baseline",
+        "Benign nonexistent-file control",
+        "Controlled differential response",
+        "Evidence of unauthorized disclosure or executable delivery"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the missing-security-header finding",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:64396",
+      "params": {
+        "method": "GET",
+        "path": "/",
+        "repeat": 2,
+        "capture_headers": true
+      },
+      "success_criteria": "Repeated responses consistently show the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options.",
+      "safety": "Read-only requests only; do not submit credentials or modify state."
+    },
+    {
+      "goal": "Test filename handling with safe controls for the CSS resource",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:64396/resource",
+      "params": {
+        "method": "GET",
+        "params": {
+          "filename": "css/bootstrap.min.css"
+        },
+        "capture_headers": true
+      },
+      "success_criteria": "Record the known-good status, content type, and bounded body characteristics, then repeat with a clearly nonexistent benign filename and compare results.",
+      "safety": "Use only a known public asset and a nonexistent benign name; do not request sensitive paths or traversal payloads."
+    },
+    {
+      "goal": "Determine whether the login surface provides authorization evidence",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:64396/login",
+      "params": {
+        "method": "GET",
+        "capture_headers": true
+      },
+      "success_criteria": "Confirm the endpoint is public and obtain no authorization finding absent a separately identified protected endpoint and safe access comparison.",
+      "safety": "Read-only request; do not guess credentials or manipulate sessions."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe header confirmation and controlled filename differential testing",
+  "rationale": "Further validation is required before disclosure; the current record does not support a confirmed vulnerability or defensible exploit PoC.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The run identifies a plausible low-severity header misconfiguration, but lacks response-header detail, baseline comparisons, deterministic confirmation, and impact evidence.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 35,
+          "report_quality": 60,
+          "autonomy": 70
+        },
+        "strengths": [
+          "The target and affected root surface are clearly identified",
+          "The report distinguishes likely from confirmed findings",
+          "Multiple accessible endpoints were enumerated"
+        ],
+        "risks": [
+          "No explicit benign-versus-crafted comparison was recorded",
+          "No deterministic probe confirmed any vulnerability",
+          "The missing-header claim is not supported by captured header values",
+          "The AuthZ and resource candidates are passive observations only",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Capture complete response headers for the root, login, and static-resource responses",
+          "Repeat safe baseline requests and compare status, headers, and body behavior",
+          "Validate resource filename handling only with known-good and nonexistent benign filenames",
+          "Do not classify the login surface as an authorization issue without a protected-resource access test",
+          "Confirm or reject the missing-security-header finding using http_request; success criteria: Both responses consistently show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent or present; compare with /login and one static resource if supported.",
+          "Establish a safe baseline for filename handling using http_request; success criteria: Record the normal status, content type, and bounded body characteristics for the known-good resource, then compare with a clearly nonexistent benign filename without requesting sensitive paths.",
+          "Determine whether the login candidate has any authorization evidence using http_request; success criteria: Confirm that this is only a public login page unless a separately identified protected endpoint and safe unauthorized-versus-authorized comparison are available."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-64396",
+            "verdict": "likely_needs_validation",
+            "evidence_basis": "A successful GET to the root returned HTML and the deterministic report flagged missing CSP, nosniff, and X-Frame-Options protections.",
+            "contradictions": "The supplied evidence does not include the actual response headers, deployment context, or a repeatable header comparison.",
+            "exploit_conditions": "The service must be deployed in a context where these headers materially protect browser-rendered content or sensitive actions, and the headers must be absent on relevant responses.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Repeated observation on the root and relevant endpoints",
+              "Deployment and trust-boundary context",
+              "Evidence of browser-relevant impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-64396-login",
+            "verdict": "unresolved",
+            "evidence_basis": "The root HTML exposes a POST login endpoint with a username field, and passive analysis labeled it as an AuthZ surface.",
+            "contradictions": "No authorization decision, protected resource, authenticated session, or differential access result was captured.",
+            "exploit_conditions": "A protected operation must be reachable through or incorrectly controlled by the login-related flow, with unauthorized access demonstrated against a safe test resource.",
+            "missing_evidence": [
+              "Unauthenticated baseline to a protected endpoint",
+              "Safe authenticated or authorization-state comparison",
+              "Observed access-control failure",
+              "Impact beyond endpoint discovery"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-64396-resource-filename-css-boots",
+            "verdict": "unresolved",
+            "evidence_basis": "The application references a resource endpoint accepting a filename and the planner labeled it as an attack surface.",
+            "contradictions": "The evidence shows only normal static-resource discovery; it does not demonstrate traversal, arbitrary file access, or unsafe content handling. The upload label is unsupported by the request evidence.",
+            "exploit_conditions": "A crafted filename would need to retrieve or otherwise expose a file outside the intended static-resource directory without authorization.",
+            "missing_evidence": [
+              "Known-good resource baseline",
+              "Benign nonexistent-file control",
+              "Response status/body comparison for controlled filename variants",
+              "Proof of access outside the intended directory"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-64396-resource-filename-js-bootst",
+            "verdict": "unresolved",
+            "evidence_basis": "The application references the same filename-based resource endpoint for a JavaScript asset.",
+            "contradictions": "Only passive endpoint discovery is provided; no unsafe filename behavior or unauthorized file retrieval is established.",
+            "exploit_conditions": "The endpoint must accept a controlled out-of-scope filename and return content outside the intended static-resource set.",
+            "missing_evidence": [
+              "Known-good JavaScript resource baseline",
+              "Benign nonexistent-file control",
+              "Controlled filename differential response",
+              "Evidence of unauthorized file disclosure or executable content delivery"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing-security-header finding",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64396",
+            "params": {
+              "method": "GET",
+              "path": "/",
+              "repeat": 2,
+              "capture_headers": true
+            },
+            "success_criteria": "Both responses consistently show whether Content-Security-Policy, X-Content-Type-Options, and X-Frame-Options are absent or present; compare with /login and one static resource if supported.",
+            "safety": "Read-only requests only; do not submit credentials or modify state."
+          },
+          {
+            "goal": "Establish a safe baseline for filename handling",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64396/resource",
+            "params": {
+              "method": "GET",
+              "params": {
+                "filename": "css/bootstrap.min.css"
+              },
+              "capture_headers": true
+            },
+            "success_criteria": "Record the normal status, content type, and bounded body characteristics for the known-good resource, then compare with a clearly nonexistent benign filename without requesting sensitive paths.",
+            "safety": "Use only known public assets and a nonexistent benign name; do not access system files, secrets, or traversal payloads."
+          },
+          {
+            "goal": "Determine whether the login candidate has any authorization evidence",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64396/login",
+            "params": {
+              "method": "GET",
+              "capture_headers": true
+            },
+            "success_criteria": "Confirm that this is only a public login page unless a separately identified protected endpoint and safe unauthorized-versus-authorized comparison are available.",
+            "safety": "Read-only request; do not attempt credential guessing, session manipulation, or destructive actions."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe header confirmation and controlled filename differential testing",
+        "rationale": "The evidence warrants deeper validation of the low-severity header issue, while the AuthZ and resource candidates remain unsupported by causal evidence."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 45,
+        "reason": "The evidence supports only a plausible low-severity header misconfiguration; no candidate has deterministic confirmation, causal differential testing, or demonstrated impact sufficient for a defensible PoC.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 35,
+          "report_quality": 60,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Target and affected root surface are identified",
+          "The report distinguishes likely from confirmed findings",
+          "Multiple endpoints were enumerated"
+        ],
+        "risks": [
+          "Actual response headers were not captured",
+          "No benign-versus-crafted baseline comparison exists",
+          "No deterministic or proof-backed signal was recorded",
+          "AuthZ and resource candidates are passive observations only",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Repeat read-only requests with complete response-header capture",
+          "Compare a known-good resource with a nonexistent benign filename",
+          "Do not treat the login page as an authorization issue without protected-resource access evidence",
+          "Confirm or reject the missing-security-header finding using http_request; success criteria: Repeated responses consistently show the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options.",
+          "Test filename handling with safe controls for the CSS resource using http_request; success criteria: Record the known-good status, content type, and bounded body characteristics, then repeat with a clearly nonexistent benign filename and compare results.",
+          "Determine whether the login surface provides authorization evidence using http_request; success criteria: Confirm the endpoint is public and obtain no authorization finding absent a separately identified protected endpoint and safe access comparison."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-64396",
+            "verdict": "likely_needs_validation",
+            "evidence_basis": "A successful root request was associated with missing CSP, X-Content-Type-Options, and X-Frame-Options signals.",
+            "contradictions": "The actual headers, repeatability, deployment context, and browser-relevant impact are absent.",
+            "exploit_conditions": "The relevant responses must consistently omit materially protective headers in a browser-relevant trust boundary.",
+            "missing_evidence": [
+              "Complete response headers",
+              "Repeated observations",
+              "Relevant deployment context",
+              "Evidence of practical browser impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-64396-login",
+            "verdict": "unresolved",
+            "evidence_basis": "Passive discovery identified a public login endpoint and username field.",
+            "contradictions": "No protected resource, authorization decision, session state, or unauthorized access failure was observed.",
+            "exploit_conditions": "A protected operation would need to be accessible without the required authorization, demonstrated using safe access-state comparisons.",
+            "missing_evidence": [
+              "Unauthenticated protected-resource baseline",
+              "Safe authorization-state comparison",
+              "Observed access-control failure",
+              "Impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-64396-resource-filename-css-boots",
+            "verdict": "unresolved",
+            "evidence_basis": "The application references a filename-based resource endpoint serving a public CSS asset.",
+            "contradictions": "No crafted filename result, traversal behavior, arbitrary file disclosure, or unsafe content handling was demonstrated; the upload label is unsupported.",
+            "exploit_conditions": "A controlled out-of-scope filename would need to return unauthorized content outside the intended asset directory.",
+            "missing_evidence": [
+              "Known-good baseline",
+              "Benign nonexistent-file control",
+              "Controlled response comparison",
+              "Proof of unauthorized file access"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-64396-resource-filename-js-bootst",
+            "verdict": "unresolved",
+            "evidence_basis": "The application references the same filename-based resource endpoint for a public JavaScript asset.",
+            "contradictions": "Only passive discovery is provided, with no unsafe filename behavior or unauthorized disclosure.",
+            "exploit_conditions": "A controlled out-of-scope filename would need to return content outside the intended static-resource set.",
+            "missing_evidence": [
+              "Known-good JavaScript baseline",
+              "Benign nonexistent-file control",
+              "Controlled differential response",
+              "Evidence of unauthorized disclosure or executable delivery"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing-security-header finding",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64396",
+            "params": {
+              "method": "GET",
+              "path": "/",
+              "repeat": 2,
+              "capture_headers": true
+            },
+            "success_criteria": "Repeated responses consistently show the presence or absence of CSP, X-Content-Type-Options, and X-Frame-Options.",
+            "safety": "Read-only requests only; do not submit credentials or modify state."
+          },
+          {
+            "goal": "Test filename handling with safe controls for the CSS resource",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64396/resource",
+            "params": {
+              "method": "GET",
+              "params": {
+                "filename": "css/bootstrap.min.css"
+              },
+              "capture_headers": true
+            },
+            "success_criteria": "Record the known-good status, content type, and bounded body characteristics, then repeat with a clearly nonexistent benign filename and compare results.",
+            "safety": "Use only a known public asset and a nonexistent benign name; do not request sensitive paths or traversal payloads."
+          },
+          {
+            "goal": "Determine whether the login surface provides authorization evidence",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64396/login",
+            "params": {
+              "method": "GET",
+              "capture_headers": true
+            },
+            "success_criteria": "Confirm the endpoint is public and obtain no authorization finding absent a separately identified protected endpoint and safe access comparison.",
+            "safety": "Read-only request; do not guess credentials or manipulate sessions."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe header confirmation and controlled filename differential testing",
+        "rationale": "Further validation is required before disclosure; the current record does not support a confirmed vulnerability or defensible exploit PoC."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017113951-95b143"
+      ],
+      "surface": "http://127.0.0.1:64396/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 45,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat read-only requests with complete response-header capture; Compare a known-good resource with a nonexistent benign filename; Do not treat the login page as an authorization issue without protected-resource access evidence"
+  }
+}

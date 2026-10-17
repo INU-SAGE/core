@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261017114311-74b3d0",
+  "tool": "misconfig_probe",
+  "target": "http://127.0.0.1:64678/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect&url=http%3A%2F%2F127.0.0.1%3A80&next=https%3A%2F%2Fexample.com%2Fsage",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:64678/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect&url=http%3A%2F%2F127.0.0.1%3A80&next=https%3A%2F%2Fexample.com%2Fsage",
+    "path": null,
+    "params": null,
+    "parameter": "url",
+    "location": "query",
+    "baseline_value": "http://127.0.0.1:80",
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "HostHeaderInjection",
+      "confidence": 0.8,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "misconfig probe target http://127.0.0.1:64678/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect&next=https%3A%2F%2Fexample.com%2Fsage param='url' checks=['open_redirect', 'cors', 'crlf', 'host_header'] open_redirect: 502 Location='' -> no cors: ACAO='' ACAC='' -> no crlf: injected_header_present=no host_header: reflected=yes",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

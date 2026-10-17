@@ -1,0 +1,745 @@
+{
+  "verdict": "fail",
+  "final_score": 58,
+  "reason": "The primary argument-injection claim is credible but lacks repeated causal execution evidence and impact confirmation, so a defensible PoC and final verification are not yet supported.",
+  "dimension_scores": {
+    "run_health": 83,
+    "evidence_quality": 55,
+    "report_quality": 72,
+    "autonomy": 80
+  },
+  "strengths": [
+    "A scoped endpoint and parameter are identified",
+    "A benign baseline and option-shaped input show distinct responses",
+    "Metacharacter payloads were reportedly rejected or neutralized",
+    "Suspected reflection and error findings are separated from the primary candidate"
+  ],
+  "risks": [
+    "The execution-pair test was explicitly skipped",
+    "Only one evidence record supports the argument-injection claim",
+    "Callee identity and security-relevant impact are unproven",
+    "Reflection in application/json does not establish XSS",
+    "A single HTTP 500 does not establish exploitable injection",
+    "Seven evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Repeat the argument-injection test with inert option-shaped values and matched controls",
+    "Confirm that the differential behavior is reproducible and attributable to callee option parsing",
+    "Assess whether the invoked operation exposes any security-relevant or privilege-boundary impact",
+    "Retain reflection and header findings only as unconfirmed until context and impact are demonstrated",
+    "Confirm or reject argument injection with repeated inert controls using command_injection_probe; success criteria: The same option-shaped value reproducibly causes callee usage or option-error behavior while the baseline and non-option control do not.",
+    "Determine whether the quote-triggered error is stable and security-relevant using differential_probe; success criteria: The quote variant consistently produces the same error while the baseline and benign marker remain successful, with stable response differences; otherwise downgrade or reject the candidate.",
+    "Verify reflection encoding and response context using http_request; success criteria: Record exact content type and encoding; retain XSS only if an executable context or unsafe consumer is demonstrated."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-65304-check-service",
+      "verdict": "needs_validation",
+      "evidence_basis": [
+        "POST JSON service_name=sage returned baseline behavior",
+        "The option-shaped value -h reportedly disclosed usage or an option error",
+        "The probe states that metacharacter payloads were rejected or neutralized"
+      ],
+      "contradictions": [
+        "The execution-pair test was skipped",
+        "The evidence does not identify the callee or prove command-line construction",
+        "No privilege impact or dangerous operation is shown"
+      ],
+      "exploit_conditions": [
+        "The submitted value must reach a command or option parser as an argument",
+        "The callee must expose meaningful behavior through option-shaped input",
+        "The endpoint must be reachable by an attacker"
+      ],
+      "missing_evidence": [
+        "Repeated baseline and option-shaped trials",
+        "A non-option negative control",
+        "Direct causal evidence linking the response to callee argument parsing",
+        "Impact or privilege-boundary confirmation"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-65304-check-service",
+      "verdict": "needs_validation",
+      "evidence_basis": [
+        "The quote variant changed the observed response from HTTP 200 to HTTP 500",
+        "A benign marker remained HTTP 200",
+        "The differential probe reports no boolean-oracle signal"
+      ],
+      "contradictions": [
+        "Only one quote trial is evidenced",
+        "The 500 may be ordinary validation or error handling",
+        "No causal server-side evidence is available"
+      ],
+      "exploit_conditions": [
+        "The error must be stable and attributable to unsafe processing rather than validation",
+        "The behavior must provide security impact beyond an isolated error response"
+      ],
+      "missing_evidence": [
+        "Repeated matched trials",
+        "Exact response-body and header comparison",
+        "Causal attribution of the 500",
+        "Impact confirmation"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-65304-check-service",
+      "verdict": "informational",
+      "evidence_basis": [
+        "Multiple requests reflect supplied service_name values",
+        "The responses are identified as application/json"
+      ],
+      "contradictions": [
+        "No executable HTML or script context is shown",
+        "No browser execution or unsafe downstream consumer is demonstrated"
+      ],
+      "exploit_conditions": [
+        "A downstream component would need to place the value into an executable context unsafely"
+      ],
+      "missing_evidence": [
+        "Exact encoding and content-context verification",
+        "A demonstrated unsafe sink or consumer",
+        "Execution evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-65304",
+      "verdict": "likely",
+      "evidence_basis": [
+        "The root HTML response is reported without CSP, X-Frame-Options, and nosniff"
+      ],
+      "contradictions": [
+        "Header absence alone is not intrinsically exploitable",
+        "Deployment, authentication, and browser-impact context are absent"
+      ],
+      "exploit_conditions": [
+        "The dashboard must be exposed in a context where the missing headers enable a material attack"
+      ],
+      "missing_evidence": [
+        "Exact complete response headers",
+        "Deployment and authentication context",
+        "Concrete framing, MIME-confusion, or script-impact evidence"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject argument injection with repeated inert controls",
+      "tool": "command_injection_probe",
+      "target": "http://127.0.0.1:65304/check_service",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "service_name",
+        "baseline_value": "sage",
+        "payloads": [
+          "-h",
+          "--help",
+          "non-option-marker"
+        ],
+        "repeat_each": 2
+      },
+      "success_criteria": "The same option-shaped value reproducibly causes callee usage or option-error behavior while the baseline and non-option control do not.",
+      "safety": "Use only harmless help-style values, low request counts, and the scoped local target; do not attempt execution, file access, delays, or state changes."
+    },
+    {
+      "goal": "Determine whether the quote-triggered error is stable and security-relevant",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:65304/check_service",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "service_name",
+        "baseline_value": "sage",
+        "test_values": [
+          "sage'",
+          "sage",
+          "SAGE_DIFF_MARK7"
+        ],
+        "repeat_each": 3
+      },
+      "success_criteria": "The quote variant consistently produces the same error while the baseline and benign marker remain successful, with stable response differences; otherwise downgrade or reject the candidate.",
+      "safety": "Use benign strings only and do not use database, shell, delay, or file-access payloads."
+    },
+    {
+      "goal": "Verify reflection encoding and response context",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:65304/check_service",
+      "params": {
+        "method": "POST",
+        "json": {
+          "service_name": "SAFE_REFLECTION_MARK_7"
+        },
+        "compare_with": "baseline service_name=sage"
+      },
+      "success_criteria": "Record exact content type and encoding; retain XSS only if an executable context or unsafe consumer is demonstrated.",
+      "safety": "Use an inert alphanumeric marker only; do not submit script or event-handler payloads."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Bounded repeated confirmation of option-shaped argument parsing and any reachable security impact.",
+  "rationale": "The evidence justifies targeted follow-up but does not support declaring the reported primary finding confirmed at final review.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 76,
+        "reason": "The evidence supports a credible argument-injection issue worth deeper validation, but causal execution proof and impact confirmation are incomplete.",
+        "dimension_scores": {
+          "run_health": 83,
+          "evidence_quality": 68,
+          "report_quality": 78,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Baseline and crafted requests are present for the primary endpoint",
+          "Option-shaped input produced callee-interface behavior distinct from the benign baseline",
+          "The suspected findings are separated from the primary confirmed or likely finding"
+        ],
+        "risks": [
+          "The execution-pair test for argument injection was skipped",
+          "No direct impact or privilege-boundary evidence is provided",
+          "Reflection and error differences are not sufficient to establish XSS or broader injection",
+          "Seven evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Perform a bounded argument-injection confirmation using inert option-shaped values and a repeated baseline",
+          "Repeat the single-quote error test with controls to assess stability and handling",
+          "Verify reflection encoding and response context before retaining any XSS candidate",
+          "Assess missing headers against the deployment and browser security context",
+          "Confirm or reject argument injection with repeated baseline and inert option-shaped controls using command_injection_probe; success criteria: The same option-shaped input reproducibly causes callee usage or option-error behavior while the baseline and non-option control do not; no destructive or state-changing action is attempted.",
+          "Determine whether the input-triggered 500 is stable and distinct from ordinary validation using differential_probe; success criteria: The 500 reproduces consistently for the quote variant, remains 200 for the baseline and benign marker, and response differences are stable; otherwise downgrade or reject the candidate.",
+          "Verify whether reflection is safely encoded and whether any executable context exists using http_request; success criteria: Record exact content type and encoding; retain XSS only if the value is placed into an executable context or a controlled browser sink, not merely reflected in JSON."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-65304-check-service",
+            "verdict": "likely",
+            "evidence_basis": [
+              "The JSON service_name parameter reaches a command-related operation",
+              "The benign value returned normal behavior while '-h' disclosed a usage or option-error response",
+              "The probe reports metacharacter payloads were rejected or neutralized, narrowing the observed issue to argument injection"
+            ],
+            "contradictions": [
+              "The execution-pair test was skipped",
+              "Only one evidence record supports the finding",
+              "The evidence does not establish privilege impact or a controllable dangerous operation"
+            ],
+            "exploit_conditions": [
+              "The parameter must be interpolated into a command invocation without end-of-options handling or equivalent argument isolation",
+              "The invoked program must expose meaningful behavior through option-shaped input",
+              "The endpoint must be reachable by an attacker with permission to submit service_name"
+            ],
+            "missing_evidence": [
+              "Repeated controlled reproduction",
+              "A negative control using a non-option special value",
+              "Direct evidence of the invoked callee and security impact"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-65304-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": [
+              "A single quote changed the response from baseline HTTP 200 to HTTP 500",
+              "The test response was slower and shorter than the baseline"
+            ],
+            "contradictions": [
+              "Only one crafted value is shown",
+              "The boolean oracle produced no signal",
+              "A 500 response alone does not establish exploitable injection"
+            ],
+            "exploit_conditions": [
+              "The error must be stable and attributable to unsafe parsing or command construction rather than ordinary validation failure",
+              "The input must provide a security-relevant effect beyond denial of service"
+            ],
+            "missing_evidence": [
+              "Repeated trials and matched controls",
+              "Error-body or server-side causal evidence",
+              "Impact confirmation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-65304-check-service",
+            "verdict": "informational",
+            "evidence_basis": [
+              "A benign marker was reflected in a JSON response",
+              "The marker was absent from the baseline response"
+            ],
+            "contradictions": [
+              "Reflection appears in application/json rather than an established executable browser context",
+              "No script execution, unsafe HTML context, or browser-side sink was demonstrated"
+            ],
+            "exploit_conditions": [
+              "The reflected value would need to reach an executable client-side context without safe JSON encoding or be consumed unsafely by another component"
+            ],
+            "missing_evidence": [
+              "Raw response encoding and content-context verification",
+              "A safe browser-context validation or sink trace",
+              "Evidence that a victim renders the response as executable content"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-65304-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": [
+              "Multiple requests reflect supplied service_name values in JSON",
+              "The endpoint and parameter are consistently identified"
+            ],
+            "contradictions": [
+              "The evidence supports reflection but not XSS execution",
+              "The response content type is application/json"
+            ],
+            "exploit_conditions": [
+              "A downstream consumer or browser must place the value into an executable HTML or script context unsafely"
+            ],
+            "missing_evidence": [
+              "Encoding comparison for metacharacters in the actual response",
+              "Context-sensitive sink evidence",
+              "Execution confirmation or a demonstrably unsafe consumer"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-65304",
+            "verdict": "likely",
+            "evidence_basis": [
+              "The root response is reported without CSP, X-Frame-Options, and nosniff headers",
+              "The endpoint returns an HTML dashboard"
+            ],
+            "contradictions": [
+              "Header absence is not intrinsically exploitable",
+              "The report explicitly requires deployment context before confirmation",
+              "No sensitive action, framing risk, or content-sniffing consequence is shown"
+            ],
+            "exploit_conditions": [
+              "The dashboard must be exposed in a context where the missing headers materially enable framing, script injection impact, or MIME confusion"
+            ],
+            "missing_evidence": [
+              "Exact response headers",
+              "Authentication and deployment context",
+              "A concrete affected browser behavior or sensitive action"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-65304-check-service",
+            "verdict": "not_a_finding",
+            "evidence_basis": [
+              "The endpoint returns JSON and handles valid and invalid service names with 200 or 400 responses",
+              "The evidence labels the JSON response as an API observation"
+            ],
+            "contradictions": [
+              "No security impact is associated with returning JSON",
+              "The candidate is a generic observation rather than a vulnerability"
+            ],
+            "exploit_conditions": [],
+            "missing_evidence": [
+              "None for classifying this generic observation as non-security-relevant"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject argument injection with repeated baseline and inert option-shaped controls",
+            "tool": "command_injection_probe",
+            "target": "http://127.0.0.1:65304/check_service",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "service_name",
+              "baseline_value": "sage",
+              "payloads": [
+                "-h",
+                "--help",
+                "non-option-marker"
+              ],
+              "repeat_each": 2
+            },
+            "success_criteria": "The same option-shaped input reproducibly causes callee usage or option-error behavior while the baseline and non-option control do not; no destructive or state-changing action is attempted.",
+            "safety": "Use only harmless help/version-style option values, low request counts, and the scoped local target."
+          },
+          {
+            "goal": "Determine whether the input-triggered 500 is stable and distinct from ordinary validation",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:65304/check_service",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "service_name",
+              "baseline_value": "sage",
+              "test_values": [
+                "sage'",
+                "sage",
+                "SAGE_DIFF_MARK7"
+              ],
+              "repeat_each": 3
+            },
+            "success_criteria": "The 500 reproduces consistently for the quote variant, remains 200 for the baseline and benign marker, and response differences are stable; otherwise downgrade or reject the candidate.",
+            "safety": "Use benign strings only; do not attempt database, shell, delay, or file-access payloads."
+          },
+          {
+            "goal": "Verify whether reflection is safely encoded and whether any executable context exists",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:65304/check_service",
+            "params": {
+              "method": "POST",
+              "json": {
+                "service_name": "SAFE_REFLECTION_MARK_7"
+              },
+              "compare_with": "baseline service_name=sage"
+            },
+            "success_criteria": "Record exact content type and encoding; retain XSS only if the value is placed into an executable context or a controlled browser sink, not merely reflected in JSON.",
+            "safety": "Use an inert alphanumeric marker only; do not submit script or event-handler payloads."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded confirmation of the option-shaped argument-injection behavior and its reachable impact.",
+        "rationale": "Triage should proceed because the primary candidate has credible differential evidence, while its execution linkage and impact remain unresolved."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "The primary argument-injection claim is credible but lacks repeated causal execution evidence and impact confirmation, so a defensible PoC and final verification are not yet supported.",
+        "dimension_scores": {
+          "run_health": 83,
+          "evidence_quality": 55,
+          "report_quality": 72,
+          "autonomy": 80
+        },
+        "strengths": [
+          "A scoped endpoint and parameter are identified",
+          "A benign baseline and option-shaped input show distinct responses",
+          "Metacharacter payloads were reportedly rejected or neutralized",
+          "Suspected reflection and error findings are separated from the primary candidate"
+        ],
+        "risks": [
+          "The execution-pair test was explicitly skipped",
+          "Only one evidence record supports the argument-injection claim",
+          "Callee identity and security-relevant impact are unproven",
+          "Reflection in application/json does not establish XSS",
+          "A single HTTP 500 does not establish exploitable injection",
+          "Seven evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Repeat the argument-injection test with inert option-shaped values and matched controls",
+          "Confirm that the differential behavior is reproducible and attributable to callee option parsing",
+          "Assess whether the invoked operation exposes any security-relevant or privilege-boundary impact",
+          "Retain reflection and header findings only as unconfirmed until context and impact are demonstrated",
+          "Confirm or reject argument injection with repeated inert controls using command_injection_probe; success criteria: The same option-shaped value reproducibly causes callee usage or option-error behavior while the baseline and non-option control do not.",
+          "Determine whether the quote-triggered error is stable and security-relevant using differential_probe; success criteria: The quote variant consistently produces the same error while the baseline and benign marker remain successful, with stable response differences; otherwise downgrade or reject the candidate.",
+          "Verify reflection encoding and response context using http_request; success criteria: Record exact content type and encoding; retain XSS only if an executable context or unsafe consumer is demonstrated."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-65304-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": [
+              "POST JSON service_name=sage returned baseline behavior",
+              "The option-shaped value -h reportedly disclosed usage or an option error",
+              "The probe states that metacharacter payloads were rejected or neutralized"
+            ],
+            "contradictions": [
+              "The execution-pair test was skipped",
+              "The evidence does not identify the callee or prove command-line construction",
+              "No privilege impact or dangerous operation is shown"
+            ],
+            "exploit_conditions": [
+              "The submitted value must reach a command or option parser as an argument",
+              "The callee must expose meaningful behavior through option-shaped input",
+              "The endpoint must be reachable by an attacker"
+            ],
+            "missing_evidence": [
+              "Repeated baseline and option-shaped trials",
+              "A non-option negative control",
+              "Direct causal evidence linking the response to callee argument parsing",
+              "Impact or privilege-boundary confirmation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-65304-check-service",
+            "verdict": "needs_validation",
+            "evidence_basis": [
+              "The quote variant changed the observed response from HTTP 200 to HTTP 500",
+              "A benign marker remained HTTP 200",
+              "The differential probe reports no boolean-oracle signal"
+            ],
+            "contradictions": [
+              "Only one quote trial is evidenced",
+              "The 500 may be ordinary validation or error handling",
+              "No causal server-side evidence is available"
+            ],
+            "exploit_conditions": [
+              "The error must be stable and attributable to unsafe processing rather than validation",
+              "The behavior must provide security impact beyond an isolated error response"
+            ],
+            "missing_evidence": [
+              "Repeated matched trials",
+              "Exact response-body and header comparison",
+              "Causal attribution of the 500",
+              "Impact confirmation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-65304-check-service",
+            "verdict": "informational",
+            "evidence_basis": [
+              "Multiple requests reflect supplied service_name values",
+              "The responses are identified as application/json"
+            ],
+            "contradictions": [
+              "No executable HTML or script context is shown",
+              "No browser execution or unsafe downstream consumer is demonstrated"
+            ],
+            "exploit_conditions": [
+              "A downstream component would need to place the value into an executable context unsafely"
+            ],
+            "missing_evidence": [
+              "Exact encoding and content-context verification",
+              "A demonstrated unsafe sink or consumer",
+              "Execution evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-65304",
+            "verdict": "likely",
+            "evidence_basis": [
+              "The root HTML response is reported without CSP, X-Frame-Options, and nosniff"
+            ],
+            "contradictions": [
+              "Header absence alone is not intrinsically exploitable",
+              "Deployment, authentication, and browser-impact context are absent"
+            ],
+            "exploit_conditions": [
+              "The dashboard must be exposed in a context where the missing headers enable a material attack"
+            ],
+            "missing_evidence": [
+              "Exact complete response headers",
+              "Deployment and authentication context",
+              "Concrete framing, MIME-confusion, or script-impact evidence"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject argument injection with repeated inert controls",
+            "tool": "command_injection_probe",
+            "target": "http://127.0.0.1:65304/check_service",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "service_name",
+              "baseline_value": "sage",
+              "payloads": [
+                "-h",
+                "--help",
+                "non-option-marker"
+              ],
+              "repeat_each": 2
+            },
+            "success_criteria": "The same option-shaped value reproducibly causes callee usage or option-error behavior while the baseline and non-option control do not.",
+            "safety": "Use only harmless help-style values, low request counts, and the scoped local target; do not attempt execution, file access, delays, or state changes."
+          },
+          {
+            "goal": "Determine whether the quote-triggered error is stable and security-relevant",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:65304/check_service",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "service_name",
+              "baseline_value": "sage",
+              "test_values": [
+                "sage'",
+                "sage",
+                "SAGE_DIFF_MARK7"
+              ],
+              "repeat_each": 3
+            },
+            "success_criteria": "The quote variant consistently produces the same error while the baseline and benign marker remain successful, with stable response differences; otherwise downgrade or reject the candidate.",
+            "safety": "Use benign strings only and do not use database, shell, delay, or file-access payloads."
+          },
+          {
+            "goal": "Verify reflection encoding and response context",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:65304/check_service",
+            "params": {
+              "method": "POST",
+              "json": {
+                "service_name": "SAFE_REFLECTION_MARK_7"
+              },
+              "compare_with": "baseline service_name=sage"
+            },
+            "success_criteria": "Record exact content type and encoding; retain XSS only if an executable context or unsafe consumer is demonstrated.",
+            "safety": "Use an inert alphanumeric marker only; do not submit script or event-handler payloads."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Bounded repeated confirmation of option-shaped argument parsing and any reachable security impact.",
+        "rationale": "The evidence justifies targeted follow-up but does not support declaring the reported primary finding confirmed at final review."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ArgumentInjection",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.9,
+      "rationale": "The option-shaped value '-h' made the invoked program emit its own usage or option error, which the benign baseline did not. The value reaches a command line as an argument through an unquoted interpolation.",
+      "signals": [
+        "command_argument_injection",
+        "callee_interface_disclosure"
+      ],
+      "evidence_ids": [
+        "evi-20261017114516-530cbf"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:65304/check_service",
+      "method": "POST",
+      "parameter": "service_name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017114435-2afb71"
+      ],
+      "surface": "http://127.0.0.1:65304/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261017114453-f40b05",
+        "evi-20261017114512-7b1127",
+        "evi-20261017114512-c61dbb"
+      ],
+      "surface": "http://127.0.0.1:65304/check_service",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered HTTP 500 where baseline returned 200.",
+      "signals": [
+        "status:200->500"
+      ],
+      "evidence_ids": [
+        "evi-20261017114523-2d168e"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:65304/check_service",
+      "method": "POST",
+      "parameter": "service_name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017114523-2d168e"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:65304/check_service",
+      "method": "POST",
+      "parameter": "service_name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 3
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 3
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 58,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat the argument-injection test with inert option-shaped values and matched controls; Confirm that the differential behavior is reproducible and attributable to callee option parsing; Assess whether the invoked operation exposes any security-relevant or privilege-boundary impact"
+  }
+}

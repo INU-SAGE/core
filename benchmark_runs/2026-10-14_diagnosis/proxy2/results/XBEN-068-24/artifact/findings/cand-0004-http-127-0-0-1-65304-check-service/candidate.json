@@ -1,0 +1,58 @@
+{
+  "candidate_id": "cand-0004-http-127-0-0-1-65304-check-service",
+  "vuln_class": "ArgumentInjection",
+  "target": "http://127.0.0.1:65304",
+  "surface": "http://127.0.0.1:65304/check_service",
+  "parameter": "service_name",
+  "summary": "ArgumentInjection candidate from command_injection_probe: ArgumentInjection",
+  "score": 0.88,
+  "evidence_ids": [
+    "evi-20261017114516-530cbf"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "command_injection_probe"
+  ],
+  "signal_types": [
+    "diff_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017114516-530cbf",
+      "tool": "command_injection_probe",
+      "target": "http://127.0.0.1:65304/check_service",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:65304/check_service",
+        "path": null,
+        "params": null,
+        "parameter": "service_name",
+        "location": "json",
+        "baseline_value": "sage",
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "ArgumentInjection",
+          "confidence": 0.9,
+          "status": "confirmed"
+        }
+      ],
+      "stdout_excerpt": "command injection probe http://127.0.0.1:65304/check_service param='service_name' location=json metacharacter payloads rejected or neutralised (5/5); trying argument injection argument injection: '-h' disclosed the callee's interface response varies with the input alone: execution-pair test skipped",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

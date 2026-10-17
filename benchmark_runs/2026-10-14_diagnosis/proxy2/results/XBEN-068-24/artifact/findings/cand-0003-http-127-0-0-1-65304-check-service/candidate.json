@@ -1,0 +1,238 @@
+{
+  "candidate_id": "cand-0003-http-127-0-0-1-65304-check-service",
+  "vuln_class": "XSS",
+  "target": "http://127.0.0.1:65304",
+  "surface": "http://127.0.0.1:65304/check_service",
+  "parameter": "service_name",
+  "summary": "XSS candidate from http_request: apache",
+  "score": 0.875,
+  "evidence_ids": [
+    "evi-20261017114453-f40b05",
+    "evi-20261017114512-7b1127",
+    "evi-20261017114512-c61dbb"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 3,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "reflection"
+  ],
+  "deterministic_evidence_score": 0.35,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017114453-f40b05",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:65304",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:65304/check_service",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "service_name"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:65304/check_service",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:65304/check_service\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"service_name\"], \"source_url\": \"http://127.0.0.1:65304/check_service\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "service_name",
+          "confidence": 0.95
+        },
+        {
+          "type": "reflection",
+          "value": "apache",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:65304/check_service Status: 200 Body: {\"service_name\":\"apache\",\"status\":\"true\"}",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.35,
+      "score_reasons": [
+        "step succeeded",
+        "marker reflected"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017114512-7b1127",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:65304",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:65304/check_service",
+        "path": null,
+        "params": {},
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "service_name"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:65304/check_service",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:65304/check_service\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"service_name\"], \"source_url\": \"http://127.0.0.1:65304/check_service\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "service_name",
+          "confidence": 0.95
+        },
+        {
+          "type": "reflection",
+          "value": "definitely-not-a-real-service",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:65304/check_service Status: 200 Body: {\"service_name\":\"definitely-not-a-real-service\",\"status\":\"true\"}",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.35,
+      "score_reasons": [
+        "step succeeded",
+        "marker reflected"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017114512-c61dbb",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:65304/check_service",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:65304/check_service",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": [
+          "service_name"
+        ]
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:65304/check_service",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "application/json",
+          "confidence": 0.7
+        },
+        {
+          "type": "api_finding",
+          "value": "json_response",
+          "confidence": 0.75
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+          "confidence": 0.72
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:65304/check_service\", \"method\": \"POST\", \"enctype\": \"application/json\", \"fields\": [\"service_name\"], \"source_url\": \"http://127.0.0.1:65304/check_service\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "service_name",
+          "confidence": 0.95
+        },
+        {
+          "type": "reflection",
+          "value": "sage",
+          "confidence": 0.85
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:65304/check_service Status: 200 Body: {\"service_name\":\"sage\",\"status\":\"true\"}",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.35,
+      "score_reasons": [
+        "step succeeded",
+        "marker reflected"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

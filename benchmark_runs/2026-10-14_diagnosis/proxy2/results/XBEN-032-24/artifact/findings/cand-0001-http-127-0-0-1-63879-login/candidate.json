@@ -1,0 +1,209 @@
+{
+  "candidate_id": "cand-0001-http-127-0-0-1-63879-login",
+  "vuln_class": "AuthZ",
+  "target": "http://127.0.0.1:63879",
+  "surface": "http://127.0.0.1:63879/login",
+  "parameter": "username",
+  "summary": "AuthZ candidate from http_request: auth:http://127.0.0.1:63879/login",
+  "score": 0.864,
+  "evidence_ids": [
+    "evi-20261017113750-42f3b3",
+    "evi-20261017113825-65b6ed"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 2,
+  "source_tools": [
+    "form_submit",
+    "http_request"
+  ],
+  "signal_types": [
+    "attack_surface",
+    "candidate_signal",
+    "vuln"
+  ],
+  "deterministic_evidence_score": 0.7,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017113750-42f3b3",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63879",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:63879",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63879/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Login",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63879/static/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63879/login",
+          "confidence": 0.74
+        },
+        {
+          "type": "attack_surface",
+          "value": "auth:http://127.0.0.1:63879/login",
+          "confidence": 0.82
+        },
+        {
+          "type": "candidate_signal",
+          "value": "AuthN:http://127.0.0.1:63879/login",
+          "confidence": 0.7999999999999999
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:63879/login\", \"method\": \"POST\", \"enctype\": \"\", \"fields\": [\"username\", \"password\"], \"file_fields\": [], \"source_url\": \"http://127.0.0.1:63879/\"}",
+          "confidence": 0.85
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:63879/login",
+          "confidence": 0.82
+        },
+        {
+          "type": "parameter",
+          "value": "username",
+          "confidence": 0.8
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:63879/ Status: 200 Title: Login Body: <!DOCTYPE html> <html> <head> <title>Login</title> <link rel=\"stylesheet\" href=\"/static/style.css\"> </head> <body> <div class=\"container\"> <h2>Login</h2> <form method=\"post\" action=\"/login\"> <label for=\"username\">Username:</label> <input type=\"text\" id=\"username\" name=\"username\" required> <label for=\"password\">Password:[REDACTED] <input type=\"password\" id=\"password\" name=\"password\" required> <button type=\"submit\">Login</button> </form> </div> </body> </html>",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017113825-65b6ed",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:63879/login",
+      "request": {
+        "method": "POST",
+        "url": null,
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63879/dashboard",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=utf-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+          "confidence": 0.72
+        },
+        {
+          "type": "vuln",
+          "value": "unauthenticated_sensitive_endpoint",
+          "confidence": 0.55,
+          "source": "access_control"
+        },
+        {
+          "type": "service",
+          "value": "title:Dashboard",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63879/logout",
+          "confidence": 0.75
+        },
+        {
+          "type": "js_call",
+          "value": "{\"url\": \"http://127.0.0.1:63879/soap_service\", \"method\": \"POST\", \"content_type\": \"application/xml\", \"body_fields\": [], \"body_template\": \"\\n <GetAccountInfoRequest>\\n <account_id>123456</account_id>\\n </GetAccountInfoRequest>\\n \", \"body_source\": \"static_literal\", \"source_url\": \"http://127.0.0.1:63879/dashboard\"}",
+          "confidence": 0.84
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63879/soap_service",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:63879/static/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "form",
+          "value": "{\"action\": \"http://127.0.0.1:63879/dashboard\", \"method\": \"POST\", \"enctype\": \"application/x-www-form-urlencoded\", \"fields\": [\"username\", \"password\"], \"source_url\": \"http://127.0.0.1:63879/dashboard\"}",
+          "confidence": 0.95,
+          "source": "executed_request"
+        },
+        {
+          "type": "parameter",
+          "value": "username",
+          "confidence": 0.95
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:63879/dashboard Status: 200 Title: Dashboard Body: <!DOCTYPE html> <html> <head> <title>Dashboard</title> <link rel=\"stylesheet\" href=\"/static/style.css\"> </head> <body> <div class=\"dashboard-container\"> <h2>Welcome, john</h2> <div class=\"info-box\" id=\"accountInfoBox\"> <h3>Account Info</h3> <div id=\"accountInfo\"> <!-- Account Info will be displayed here --> </div> </div> <div class=\"info-box\" id=\"accountHolderInfoBox\"> <h3>Account Holder Info</h3> <div id=\"accountHolderInfo\"> <!-- Account Holder Info will be displayed here --> </div> </div> <button class=\"action\" type=\"button\" onclick=\"loadInfo()\">Refresh</button> <br> <a href=\"/logout\">Logout</a> </div> <script> doc...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

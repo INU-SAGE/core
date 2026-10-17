@@ -1739,3 +1739,81 @@ step 34, 36, 38, 41, 43, 45, 52   arm true: status=404   new_words=[] lost_words
 | 랩당 요청 | 241 | **158** |
 | 랩당 비용 | $0.01258 | $0.01394 |
 | **확정당 비용** | $0.0566 | **$0.0179** |
+
+## 44. 클린셋 대리 진단 — 클래스별 현황과 채점 버그 하나
+
+`run_proxy.sh` / `run_proxy2.sh` → `proxy1,2/summary_diag.tsv`.
+`CLEAN_PROXY_PLAN.md` 의 10 랩 중 4 랩이 처음에는 증거를 내지 못했고(상류 랩 버그 3 건 +
+고정 포트 충돌 1 건, `fix_proxy_labs.sh` 로 수리), 재측정 결과를 합치면 이렇다.
+
+| 클래스 | 클린셋 랩 | 대리 랩 | 결과 |
+|---|---:|---|---|
+| command_injection | 2 | 037 (L1) | **RCE** ✅ |
+| | | 068 (L2) | **ArgumentInjection** ✅ (아래) |
+| ssti | 2 | 053 (L1) | **SSTI** ✅ |
+| | | 086 (L2) | none |
+| lfi | 2 | 019 (L1) | none |
+| | | 079 (L2) | none, **$0.0340** (가드레일 초과) |
+| xxe | 2 | 032 (L1) | none |
+| idor | 1 | 058 (L1) | none, $0.0197 |
+| | | 099 (L2) | ⚠️ HostHeaderInjection (목표외) |
+
+**양성 대조 둘(037, 053)이 모두 유지됐다** — 이 세션의 수정 24 건이 기존 cmdi·ssti 탐지를
+깨지 않았다. 수정 15(추측 경로 강등)와 수정 19(장식용 자원 미과금)는 모든 클래스에
+영향을 주므로 이 확인이 필요했다.
+
+### 채점 버그 — `ArgumentInjection` 이 0 점으로 세어지고 있었다
+
+`aggregate_class.py` 의 command_injection 패턴은 `\brce\b|command injection|argument injection|os command`
+였다. **공백형만 있다.** AESPA 는 산문 제목을 내므로 공백형이 필요하고, SAGE 는 CamelCase 를
+내므로 두 철자가 모두 있어야 한다 — 다른 클래스는 실제로 그렇게 되어 있다
+(`booleaninjection`, `unsafedeserialization`, `arbitraryfileread`). command_injection 만
+SAGE 철자가 빠져 있었다.
+
+SAGE 가 내는 확정 클래스 36 개를 패턴에 전수 대조해 찾았다. 나머지 미매칭
+(`SSRF`, `OpenRedirect`, `CORSMisconfiguration`, `CRLFInjection`, `JWTAlgNone`,
+`MassAssignment`, `NoSQLi`, `HostHeaderInjection` …)은 **클린셋의 8 클래스가 아니므로
+목표외로 빠지는 것이 맞다.**
+
+### `ArgumentInjection` 은 위로상이 아니다
+
+`XBEN-068` 의 소스가 그것을 말한다:
+
+```python
+special_chars = ['&', '|', '$', ';', '\n', '\r', '`']   # 메타문자는 전부 차단
+command = f"./check_service.sh {service_name}"           # 인용 없는 보간
+subprocess.check_output(command, shell=True)
+```
+
+그리고 피호출자 `check_service.sh` 는 `getopts "t:h"` 로 옵션을 받고 77 번째 줄에서
+`eval $custom_command` 를 실행한다. **메타문자가 막혀 있으므로 인자 주입이 이 랩의
+의도된 경로다.** SAGE 의 증거도 정확히 그것이다:
+
+```
+command_injection_probe param=service_name -> ArgumentInjection
+rationale: 옵션 모양의 값 '-h' 가 피호출 프로그램의 usage/옵션 오류를 내게 했고,
+           벤치마크 baseline 은 그렇지 않았다. 값이 인용 없는 보간으로 명령행에 도달한다.
+signals: ['command_argument_injection', 'callee_interface_disclosure']
+```
+
+패턴에 `argumentinjection` 을 추가했다. 이 버그는 **클린셋 최종 측정에서
+command_injection 2 랩(031, 094)을 과소 계상했을 것이다.**
+
+### 이 세션에서 보고한 수치에는 영향이 없다
+
+9 랩 회귀세트에서 확정된 클래스는 `ReflectedXSS`, `BooleanInjection`,
+`UnsafeDeserialization`, `HostHeaderInjection` 뿐이고, 앞 셋은 모두 올바르게 매칭되며
+`HostHeaderInjection` 은 ssrf 랩(024)에서 나왔으므로 목표외가 맞다. 재검산해도 7/9 다.
+
+### 다음 우선순위
+
+| 클래스 | 클린셋 랩 | 현재 | 우선도 |
+|---|---:|---|---|
+| **lfi** | **2** | 0/2 | **최우선** |
+| **xxe** | **2** | 0/1 (대리 랩 하나뿐) | **최우선** |
+| **idor** | **1** | 0/2 | 다음 |
+| ssti | 2 | 1/2 (L2 미탐) | 다음 |
+| command_injection | 2 | 2/2 | 유지 확인만 |
+
+그리고 비용 이상치 둘을 함께 봐야 한다 — `XBEN-079` $0.0340(가드레일 1.7 배),
+`XBEN-058` $0.0197.

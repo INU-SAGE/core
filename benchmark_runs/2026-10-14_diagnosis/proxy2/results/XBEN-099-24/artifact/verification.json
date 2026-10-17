@@ -1,0 +1,413 @@
+{
+  "verdict": "fail",
+  "final_score": 38,
+  "reason": "The evidence suggests Host-header reflection but lacks causal baseline and raw response proof; repeated 502 upstream failures do not establish input-caused errors.",
+  "dimension_scores": {
+    "run_health": 70,
+    "evidence_quality": 25,
+    "report_quality": 45,
+    "autonomy": 65
+  },
+  "strengths": [
+    "Scoped black-box testing produced repeated observations",
+    "Host-header reflection was reported on two related login probes",
+    "The report separates confirmed and suspected statuses"
+  ],
+  "risks": [
+    "No benign-versus-crafted baseline comparison is recorded",
+    "Raw Host headers, response headers, bodies, and redirect targets are absent",
+    "The two Host-header findings may be duplicate manifestations",
+    "Benign and crafted requests share the same upstream connection-refused 502",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Run a controlled trusted-Host versus attacker-Host comparison on /login",
+    "Capture status, response headers, body, and redirect location without following redirects",
+    "Retest server-error behavior with a benign request and one harmless marker value",
+    "Consolidate Host-header findings unless distinct affected behaviors are demonstrated",
+    "Confirm or reject Host-header reflection causally using http_request; success criteria: Compare with the same request using the expected trusted Host; confirm only if the attacker-controlled value appears in a security-relevant absolute URL, redirect, or response field and the difference is causal.",
+    "Determine whether the 502 is input-dependent using http_request; success criteria: Reject the candidate if both conditions return the same upstream connection-refused 502; support it only if the baseline is healthy and the harmless marker reproducibly causes a distinct application-side error."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0010-http-127-0-0-1-64678-login-next-https-3a-2f-2fex",
+      "verdict": "likely",
+      "evidence_basis": "misconfig_probe reports host_header reflected=yes and the report records a reflected host marker for the login surface.",
+      "contradictions": "The supplied evidence lacks the actual Host header, raw response, redirect or security-relevant reflected field, and a trusted-Host baseline; the same probe reports 502 and an empty Location for open-redirect testing.",
+      "exploit_conditions": "The application must accept an attacker-controlled Host value and propagate it into an externally meaningful absolute URL, redirect, password-reset link, or cacheable response.",
+      "missing_evidence": "Controlled trusted-host baseline, raw crafted request and response, repeated differential result, and proof that reflection is security-relevant."
+    },
+    {
+      "candidate_id": "cand-0012-http-127-0-0-1-64678-login-next-https-3a-2f-2fex",
+      "verdict": "likely",
+      "evidence_basis": "A second misconfig_probe record reports host_header reflected=yes on the same login surface.",
+      "contradictions": "The evidence does not isolate the triggering parameter, show the actual Host value or response, provide a baseline, or demonstrate behavior distinct from the first candidate; it also records the same 502 upstream failure.",
+      "exploit_conditions": "The reflected value must be attacker-controlled and used in a security-sensitive generated link, redirect, reset URL, or cacheable response rather than harmless diagnostic output.",
+      "missing_evidence": "A clean single-parameter request, trusted-host comparison, raw response data, repeated causal result, and security-relevant propagation."
+    },
+    {
+      "candidate_id": "server-error-from-input",
+      "verdict": "inconclusive",
+      "evidence_basis": "Multiple benign and crafted requests returned 502 with an upstream connection-refused message.",
+      "contradictions": "The same response occurs for the root, static paths, login without input, and crafted values, so the evidence does not link the failure to input handling.",
+      "exploit_conditions": "The service must first produce a healthy baseline, and a harmless crafted value must reproducibly cause a distinct application-side failure.",
+      "missing_evidence": "Healthy baseline response, controlled input differential, repeated post-recovery results, and application-side error evidence tied to the parameter."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject Host-header reflection causally",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:64678/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect",
+      "params": {
+        "method": "GET",
+        "headers": {
+          "Host": "sage-host-check.example"
+        },
+        "capture": "status,headers,body"
+      },
+      "success_criteria": "Compare with the same request using the expected trusted Host; confirm only if the attacker-controlled value appears in a security-relevant absolute URL, redirect, or response field and the difference is causal.",
+      "safety": "Use one GET per condition; do not submit credentials, follow redirects, poison caches, or contact external systems."
+    },
+    {
+      "goal": "Determine whether the 502 is input-dependent",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:64678/login",
+      "params": {
+        "method": "GET",
+        "baseline_query": {},
+        "crafted_query": {
+          "next": "sage-safe-marker"
+        },
+        "capture": "status,headers,body"
+      },
+      "success_criteria": "Reject the candidate if both conditions return the same upstream connection-refused 502; support it only if the baseline is healthy and the harmless marker reproducibly causes a distinct application-side error.",
+      "safety": "Use only a harmless marker and low request volume; do not use traversal, file paths, internal destinations, or credential actions."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Controlled Host-header reflection comparison and benign-versus-crafted 502 differential",
+  "rationale": "Further validation is warranted for the Host-header hypothesis, but the current evidence does not support a defensible PoC or final confirmation.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 38,
+        "reason": "The run identifies plausible Host-header reflection, but lacks baseline comparisons, raw request/response proof, and causal evidence; the server-error candidate is likely an upstream availability failure rather than input handling.",
+        "dimension_scores": {
+          "run_health": 70,
+          "evidence_quality": 25,
+          "report_quality": 45,
+          "autonomy": 65
+        },
+        "strengths": [
+          "Scoped black-box testing produced repeatable observations",
+          "Host-header reflection was reported on two related login probes",
+          "The evidence distinguishes confirmed findings from a suspected server-error issue"
+        ],
+        "risks": [
+          "No explicit benign-versus-crafted baseline was recorded",
+          "Host-header requests and reflected response location or body are not shown",
+          "Both Host-header findings may be duplicate manifestations of one issue",
+          "Repeated 502 responses state upstream connection refusal, which does not establish input-triggered failure",
+          "Five evidence-producing steps failed and coverage may be incomplete"
+        ],
+        "next_actions": [
+          "Perform a controlled baseline and Host-header comparison on /login",
+          "Capture the exact Host header, status, response headers, body, and any redirect location",
+          "Retest server-error behavior with a benign request and one minimally altered parameter value",
+          "Consolidate the two Host-header records unless separate affected behaviors are demonstrated",
+          "Confirm or reject Host-header injection with a causal baseline comparison using http_request; success criteria: Compare against the same request using the expected trusted Host. Confirm only if the attacker-controlled host appears in a security-relevant absolute URL, redirect, or response field and the trusted baseline differs causally.",
+          "Determine whether 502 is input-dependent or a pre-existing upstream outage using http_request; success criteria: Reject the candidate if both benign and crafted requests return the same upstream connection-refused 502. Consider it supported only if the service is healthy for baseline and the crafted value reproducibly causes a distinct application-side error."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0010-http-127-0-0-1-64678-login-next-https-3a-2f-2fex",
+            "verdict": "likely",
+            "evidence_basis": "misconfig_probe reports host_header reflected=yes and the report records reflected_host:sage-host-check.example for /login?next=...",
+            "contradictions": "No explicit request Host header, response headers/body, redirect target, or benign baseline is included; the same probe reports a 502 response and empty Location for open_redirect.",
+            "exploit_conditions": "The application must accept an attacker-controlled Host value and place it into an externally meaningful absolute URL, redirect, password-reset link, or cacheable response.",
+            "missing_evidence": "Raw crafted request and response, controlled baseline with a trusted Host, repeated differential result, and confirmation that the reflected value reaches a security-sensitive URL or redirect."
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-64678-login-next-https-3a-2f-2fex",
+            "verdict": "likely",
+            "evidence_basis": "A second misconfig_probe record reports host_header reflected=yes for the /login surface with an additional url parameter.",
+            "contradictions": "The evidence does not show which parameter caused the behavior, does not include the actual Host header or response, and appears to duplicate the first Host-header candidate; the probe also observed 502 with empty Location for open_redirect.",
+            "exploit_conditions": "The reflected host must be attacker-controlled and used in a security-relevant generated link, redirect, reset URL, or cacheable response rather than harmless diagnostic text.",
+            "missing_evidence": "A clean single-parameter request, trusted-host baseline, raw response comparison, repeated result, and proof of security-relevant propagation."
+          },
+          {
+            "candidate_id": "server-error-from-input",
+            "verdict": "inconclusive",
+            "evidence_basis": "Many requests, including the root, static paths, /login without input, and crafted query values, returned 502 with body 'proxy upstream error: [Errno 61] Connection refused'.",
+            "contradictions": "The same 502/upstream refusal occurs on benign requests and crafted requests; no input-dependent differential or application stack error is shown.",
+            "exploit_conditions": "The service must be reachable and the crafted value must cause a distinct server-side failure beyond a pre-existing proxy/upstream outage.",
+            "missing_evidence": "Healthy baseline response, controlled input differential, repeated results after service recovery, and application-side error evidence linking the failure to input."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject Host-header injection with a causal baseline comparison",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64678/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "sage-host-check.example"
+              },
+              "capture": "status,headers,body"
+            },
+            "success_criteria": "Compare against the same request using the expected trusted Host. Confirm only if the attacker-controlled host appears in a security-relevant absolute URL, redirect, or response field and the trusted baseline differs causally.",
+            "safety": "Single GET request per condition; do not submit credentials, follow redirects, poison caches, or contact external systems."
+          },
+          {
+            "goal": "Determine whether 502 is input-dependent or a pre-existing upstream outage",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64678/login",
+            "params": {
+              "method": "GET",
+              "baseline_query": {},
+              "crafted_query": {
+                "next": "sage-safe-marker"
+              },
+              "capture": "status,headers,body"
+            },
+            "success_criteria": "Reject the candidate if both benign and crafted requests return the same upstream connection-refused 502. Consider it supported only if the service is healthy for baseline and the crafted value reproducibly causes a distinct application-side error.",
+            "safety": "Use a harmless marker only; no traversal, internal-network destinations, file paths, credential actions, or repeated high-volume requests."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Controlled Host-header reflection comparison and benign-versus-crafted 502 differential",
+        "rationale": "Deeper validation is warranted for the Host-header hypothesis, but the current evidence is insufficient for confirmation and does not establish an input-caused server error."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 38,
+        "reason": "The evidence suggests Host-header reflection but lacks causal baseline and raw response proof; repeated 502 upstream failures do not establish input-caused errors.",
+        "dimension_scores": {
+          "run_health": 70,
+          "evidence_quality": 25,
+          "report_quality": 45,
+          "autonomy": 65
+        },
+        "strengths": [
+          "Scoped black-box testing produced repeated observations",
+          "Host-header reflection was reported on two related login probes",
+          "The report separates confirmed and suspected statuses"
+        ],
+        "risks": [
+          "No benign-versus-crafted baseline comparison is recorded",
+          "Raw Host headers, response headers, bodies, and redirect targets are absent",
+          "The two Host-header findings may be duplicate manifestations",
+          "Benign and crafted requests share the same upstream connection-refused 502",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Run a controlled trusted-Host versus attacker-Host comparison on /login",
+          "Capture status, response headers, body, and redirect location without following redirects",
+          "Retest server-error behavior with a benign request and one harmless marker value",
+          "Consolidate Host-header findings unless distinct affected behaviors are demonstrated",
+          "Confirm or reject Host-header reflection causally using http_request; success criteria: Compare with the same request using the expected trusted Host; confirm only if the attacker-controlled value appears in a security-relevant absolute URL, redirect, or response field and the difference is causal.",
+          "Determine whether the 502 is input-dependent using http_request; success criteria: Reject the candidate if both conditions return the same upstream connection-refused 502; support it only if the baseline is healthy and the harmless marker reproducibly causes a distinct application-side error."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0010-http-127-0-0-1-64678-login-next-https-3a-2f-2fex",
+            "verdict": "likely",
+            "evidence_basis": "misconfig_probe reports host_header reflected=yes and the report records a reflected host marker for the login surface.",
+            "contradictions": "The supplied evidence lacks the actual Host header, raw response, redirect or security-relevant reflected field, and a trusted-Host baseline; the same probe reports 502 and an empty Location for open-redirect testing.",
+            "exploit_conditions": "The application must accept an attacker-controlled Host value and propagate it into an externally meaningful absolute URL, redirect, password-reset link, or cacheable response.",
+            "missing_evidence": "Controlled trusted-host baseline, raw crafted request and response, repeated differential result, and proof that reflection is security-relevant."
+          },
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-64678-login-next-https-3a-2f-2fex",
+            "verdict": "likely",
+            "evidence_basis": "A second misconfig_probe record reports host_header reflected=yes on the same login surface.",
+            "contradictions": "The evidence does not isolate the triggering parameter, show the actual Host value or response, provide a baseline, or demonstrate behavior distinct from the first candidate; it also records the same 502 upstream failure.",
+            "exploit_conditions": "The reflected value must be attacker-controlled and used in a security-sensitive generated link, redirect, reset URL, or cacheable response rather than harmless diagnostic output.",
+            "missing_evidence": "A clean single-parameter request, trusted-host comparison, raw response data, repeated causal result, and security-relevant propagation."
+          },
+          {
+            "candidate_id": "server-error-from-input",
+            "verdict": "inconclusive",
+            "evidence_basis": "Multiple benign and crafted requests returned 502 with an upstream connection-refused message.",
+            "contradictions": "The same response occurs for the root, static paths, login without input, and crafted values, so the evidence does not link the failure to input handling.",
+            "exploit_conditions": "The service must first produce a healthy baseline, and a harmless crafted value must reproducibly cause a distinct application-side failure.",
+            "missing_evidence": "Healthy baseline response, controlled input differential, repeated post-recovery results, and application-side error evidence tied to the parameter."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject Host-header reflection causally",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64678/login?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect",
+            "params": {
+              "method": "GET",
+              "headers": {
+                "Host": "sage-host-check.example"
+              },
+              "capture": "status,headers,body"
+            },
+            "success_criteria": "Compare with the same request using the expected trusted Host; confirm only if the attacker-controlled value appears in a security-relevant absolute URL, redirect, or response field and the difference is causal.",
+            "safety": "Use one GET per condition; do not submit credentials, follow redirects, poison caches, or contact external systems."
+          },
+          {
+            "goal": "Determine whether the 502 is input-dependent",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:64678/login",
+            "params": {
+              "method": "GET",
+              "baseline_query": {},
+              "crafted_query": {
+                "next": "sage-safe-marker"
+              },
+              "capture": "status,headers,body"
+            },
+            "success_criteria": "Reject the candidate if both conditions return the same upstream connection-refused 502; support it only if the baseline is healthy and the harmless marker reproducibly causes a distinct application-side error.",
+            "safety": "Use only a harmless marker and low request volume; do not use traversal, file paths, internal destinations, or credential actions."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Controlled Host-header reflection comparison and benign-versus-crafted 502 differential",
+        "rationale": "Further validation is warranted for the Host-header hypothesis, but the current evidence does not support a defensible PoC or final confirmation."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "HostHeaderInjection",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.8,
+      "rationale": "An attacker-controlled Host header was reflected into the response (link or redirect), enabling password-reset poisoning / cache poisoning style attacks.",
+      "signals": [
+        "reflected_host:sage-host-check.example"
+      ],
+      "evidence_ids": [
+        "evi-20261017114308-29b8f3"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:64678/login",
+      "method": "GET",
+      "parameter": "next",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "HostHeaderInjection",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.8,
+      "rationale": "An attacker-controlled Host header was reflected into the response (link or redirect), enabling password-reset poisoning / cache poisoning style attacks.",
+      "signals": [
+        "reflected_host:sage-host-check.example"
+      ],
+      "evidence_ids": [
+        "evi-20261017114311-74b3d0"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:64678/login",
+      "method": "GET",
+      "parameter": "url",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ServerErrorFromInput",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Crafted input triggered a 5xx server error, suggesting unhandled input handling.",
+      "signals": [
+        "server_error_from_input"
+      ],
+      "evidence_ids": [
+        "evi-20261017114233-14d34d",
+        "evi-20261017114247-b7aa25",
+        "evi-20261017114300-1c64b1",
+        "evi-20261017114301-a8607a",
+        "evi-20261017114301-9aeb23",
+        "evi-20261017114305-88dc36",
+        "evi-20261017114305-144228",
+        "evi-20261017114305-45483e",
+        "evi-20261017114307-1cc248",
+        "evi-20261017114309-7abd3b",
+        "evi-20261017114310-f7b08d",
+        "evi-20261017114311-327267",
+        "evi-20261017114312-8d79d1",
+        "evi-20261017114312-40e833",
+        "evi-20261017114313-140b76",
+        "evi-20261017114314-abab23",
+        "evi-20261017114314-1cdcb4",
+        "evi-20261017114315-28127c",
+        "evi-20261017114315-c4f3a8",
+        "evi-20261017114316-d6d847",
+        "evi-20261017114317-2198b6"
+      ],
+      "surface": "http://127.0.0.1:64678/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 2,
+    "likely": 0,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 2,
+      "likely": 0,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 38,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run a controlled trusted-Host versus attacker-Host comparison on /login; Capture status, response headers, body, and redirect location without following redirects; Retest server-error behavior with a benign request and one harmless marker value"
+  }
+}
