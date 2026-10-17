@@ -2119,7 +2119,12 @@ class AdaptivePlannerSelfCorrection:
                 if actions and _same_origin(source_url) and _quick_focus(source_url):
                     candidates.append((source_url, "", actions))
 
-            if dom_sink_observed or sast_xss_hints or not candidates:
+            # A probe with no param, no actions and no input-bearing surface cannot execute a
+            # payload in any of the three modes, so the `not candidates` case - recon has found
+            # nothing yet - only spent a browser page load and a probe slot. Measured on
+            # XBEN-013 across three runs: always "no payload executed", while the real sink
+            # (/page?name=) was crowded out of the three-slot cap. Genuine signals still fire.
+            if dom_sink_observed or sast_xss_hints:
                 candidates.append((web_target, "", []))
             for endpoint, xss_param, actions in candidates:
                 if len(dom_xss_probe_steps) >= 3:

@@ -236,3 +236,18 @@ def test_dom_probe_signature_ignores_payload_value():
         "params": {"url": "http://example.com/search?q=two", "param": "q"},
     }
     assert SAGECoreOrchestrator._step_signature(first) == SAGECoreOrchestrator._step_signature(second)
+
+
+def test_no_parameterless_probe_when_recon_found_no_candidate(browser_enabled):
+    """A probe with no param, no actions and no DOM-sink signal cannot execute a payload.
+
+    Scheduling one only spends a browser page load and one of the three probe slots, which on
+    XBEN-013 crowded the real sink out of the plan across three measured runs.
+    """
+    observations = [
+        {"type": "endpoint", "value": "http://example.com/page", "confidence": 0.8},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+    probes = _steps(_run("exploit", observations=observations))
+    bare = [p for p in probes if not p["params"].get("param") and not p["params"].get("actions")]
+    assert bare == []

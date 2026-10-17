@@ -226,3 +226,57 @@ after3:  dom_xss_probe url=/?q=...  param=q     exit=75
 
 게이트 확대가 기존 탐지를 깨지 않았음은 확인됐다. **의도한 효과는 여전히 미측정이다** —
 `XBEN-038` 의 기동 실패를 먼저 해결해야 한다.
+
+## 15. 13 절 정정 — 예산이 아니라 프로브 슬롯이 병목이다
+
+13 절은 `XBEN-013` 의 실패를 요청 예산 탓으로 돌렸다. **그 주장은 틀렸다.**
+`budget_test2.tsv` (cap=1200, 수정 3 이후) 가 반증한다:
+
+| cap | 요청 사용 | 예산 소진 | 확정 |
+|---:|---:|---|---|
+| 300 | 300/300 | 예 (exit 75) | none |
+| 1200 | **430/1200** | **아니오 (전부 exit 0)** | **none** |
+
+예산을 4배로 줘도 430 요청만 쓰고 확정하지 못했다. 따라서 예산은 013 의 원인이 아니다.
+13 절에서 관찰한 `exit 75` 는 원인이 아니라 cap=300 에서 나타난 **증상**이었다.
+
+진짜 병목은 `dom_xss_probe` 의 **3 슬롯 상한**과 그 슬롯을 낭비하는 후보다.
+세 실행의 1 번 슬롯이 전부 동일하다:
+
+| 실행 | 슬롯 1 | 슬롯 2 | 슬롯 3 | 결과 |
+|---|---|---|---|---|
+| after2 (cap 300) | `/` param=None | `/page` param=name (exit 75) | — | none |
+| after3 (cap 300) | `/` param=None | `/?q=` param=q (exit 75) | — | none |
+| budget2 (cap 1200) | `/` param=None | `/?q=` param=q | `/search?q=` param=q | none |
+| repeat_test (cap 300) | `/` param=None | **`/page` param=name (실행됨)** | `/:q` | **ReflectedXSS 5/5** |
+
+슬롯 1 의 `/` 프로브는 세 실행 모두 `no payload executed` 로 끝난다. 구조적으로 그렇다 —
+`browser_runner.py` 의 프로브는 세 모드뿐이고 이 후보는 전부 불가능하다:
+
+| 모드 | 필요 조건 | `/` param=None 후보 |
+|---|---|---|
+| A 파라미터 주입 | `param` | 없음 |
+| B 구조화 액션 | `actions` | 없음 |
+| C 상호작용 폴백 | 페이지에 텍스트 입력 | `/` 에 없음 (폼은 `/page`) |
+
+그리고 확정은 슬롯 2 에 `/page param=name` 이 들어오고 **실행까지 된** `repeat_test` 에서만
+일어났다. 즉 슬롯 1 의 낭비가 실제 sink 를 상한 밖으로 밀어낸다.
+
+### 수정 4
+
+`core/planner.py` 의 폴백 조건에서 `not candidates` 절을 제거했다.
+
+```python
+-            if dom_sink_observed or sast_xss_hints or not candidates:
++            if dom_sink_observed or sast_xss_hints:
+                 candidates.append((web_target, "", []))
+```
+
+`not candidates` 는 **정찰이 아직 아무 후보도 만들지 못한 라운드에서만** 발동한다. 바로 그때
+payload 를 실행할 수단이 구조적으로 없다. `dom_sink_observed` 와 SAST 힌트는 진짜 신호이므로
+남겼다 — 11 절이 요구한 "무조건 억제가 아니라 조건을 좁히는 형태" 그대로다.
+
+`tests/test_planner/test_dom_xss_probe_planning.py::test_no_parameterless_probe_when_recon_found_no_candidate`
+이 동작을 고정한다. 수정 없이 돌리면 실패하는 것을 확인했다. 전체 스위트 1002 통과, 2 skip.
+
+이 수정은 브라우저 페이지 로드 하나를 없애므로 **비용을 내린다.** 측정 대기 중이다.
