@@ -1,0 +1,462 @@
+{
+  "verdict": "fail",
+  "final_score": 56,
+  "reason": "The evidence indicates likely reflected XSS, but it does not yet support a defensible final PoC because causal controls, clean repeatability, and complete execution evidence are missing.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 48,
+    "report_quality": 72,
+    "autonomy": 76
+  },
+  "strengths": [
+    "Two distinct browser-execution signals identify the affected endpoint and input vectors",
+    "The /page form and name parameter are independently observed",
+    "The report separates header observations from the stronger XSS candidates"
+  ],
+  "risks": [
+    "No structured baseline-versus-negative-control evidence is recorded",
+    "One XSS probe exhausted its request budget and exited nonzero",
+    "Deterministic proof-backed signal count is zero despite confirmed labels",
+    "The two XSS reports may be duplicate coverage of one root cause",
+    "Missing headers do not independently establish exploitability"
+  ],
+  "next_actions": [
+    "Repeat the name-parameter test with matched baseline and inert negative control",
+    "Rerun the form-input vector within budget and resolve parameter mapping",
+    "Require repeatable browser marker execution with a successful tool exit",
+    "Track the two vectors as one root cause unless independent behavior is demonstrated",
+    "Assess missing headers separately from XSS",
+    "Confirm reflected XSS on the name parameter with causal controls using dom_xss_probe; success criteria: Only the crafted input causes the marker to execute; baseline and negative control do not, and the result repeats within budget.",
+    "Validate and map the form-input vector using dom_xss_probe; success criteria: The mapped form field alone produces repeatable marker execution with a successful exit code.",
+    "Verify header observations independently using http_request; success criteria: Header absence is consistently demonstrated and any security impact is supported independently rather than inferred."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-60117-page",
+      "verdict": "likely",
+      "evidence_basis": "dom_xss_probe reports multiple browser executions for the name parameter with a unique marker on /page.",
+      "contradictions": "Only a diff_finding observation is supplied; deterministic evidence is weak and no baseline, negative control, or causal metadata is present.",
+      "exploit_conditions": "The name value must reach an executable HTML context on /page and be reachable by a victim in the affected origin.",
+      "missing_evidence": "Matched baseline, inert negative control, exact reflection context, causal attribution to name, and repeatable execution."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-60117-page-q-payload",
+      "verdict": "inconclusive",
+      "evidence_basis": "The probe reports browser execution through form_input#0 with a unique marker.",
+      "contradictions": "The probe exited with code 75 after request-budget exhaustion; parameter metadata is inconsistent and controls are absent.",
+      "exploit_conditions": "The submitted form value must reach an executable sink without unrelated state or prior inputs causing execution.",
+      "missing_evidence": "Clean successful rerun, explicit parameter mapping, matched controls, and repeatable execution."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-60117",
+      "verdict": "inconclusive",
+      "evidence_basis": "Root responses show successful HTTP behavior and reported absence of recommended security headers.",
+      "contradictions": "Header absence is not proof of XSS or material impact, and the evidence does not establish unsafe reflection or a trust-boundary consequence.",
+      "exploit_conditions": "Material risk requires deployment context and an independently demonstrated attack path or policy-relevant effect.",
+      "missing_evidence": "Complete headers, controlled comparison, reflection or execution proof, and deployment context."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-60117-page",
+      "verdict": "inconclusive",
+      "evidence_basis": "The endpoint exposes a GET form with a name field and missing-header observations are reported.",
+      "contradictions": "No crafted response, browser execution, or negative control is tied to this candidate.",
+      "exploit_conditions": "The name field must be reflected into an executable context or the missing header must demonstrably enable an otherwise blocked attack.",
+      "missing_evidence": "Controlled reflection evidence, browser execution marker, complete headers, and matched negative control."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm reflected XSS on the name parameter with causal controls",
+      "tool": "dom_xss_probe",
+      "target": "http://127.0.0.1:60117/page",
+      "params": {
+        "parameter": "name",
+        "method": "GET",
+        "baseline": "empty or benign value",
+        "negative_control": "same-shape non-executing marker",
+        "payload_constraint": "unique inert browser marker only"
+      },
+      "success_criteria": "Only the crafted input causes the marker to execute; baseline and negative control do not, and the result repeats within budget.",
+      "safety": "Single endpoint and parameter, low request count, no network access, exfiltration, storage access, or state changes."
+    },
+    {
+      "goal": "Validate and map the form-input vector",
+      "tool": "dom_xss_probe",
+      "target": "http://127.0.0.1:60117/page",
+      "params": {
+        "parameter": "name",
+        "method": "GET",
+        "vector": "form_input#0",
+        "baseline": "normal form submission",
+        "negative_control": "same-shape non-executing marker",
+        "payload_constraint": "unique inert browser marker only"
+      },
+      "success_criteria": "The mapped form field alone produces repeatable marker execution with a successful exit code.",
+      "safety": "One controlled form sequence, benign values only, no credentials, external requests, or state changes."
+    },
+    {
+      "goal": "Verify header observations independently",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:60117/page",
+      "params": {
+        "method": "GET",
+        "comparison": "capture complete response headers for baseline and benign query value"
+      },
+      "success_criteria": "Header absence is consistently demonstrated and any security impact is supported independently rather than inferred.",
+      "safety": "GET only with benign input; do not infer exploitability from missing headers alone."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Clean browser validation of the /page name and form-input vectors using baseline, inert negative controls, and repeatability.",
+  "rationale": "The run is credible enough to justify a narrowly scoped PoC probe, but the current record is insufficient for final verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 76,
+        "reason": "Evidence strongly indicates reflected XSS candidates worth deeper validation, but causal controls and complete execution evidence are incomplete.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 68,
+          "report_quality": 80,
+          "autonomy": 78
+        },
+        "strengths": [
+          "Real browser execution markers are reported for two distinct input vectors",
+          "The affected endpoint and parameter are identified",
+          "A baseline endpoint discovery and form structure are present",
+          "The report separates confirmed-looking XSS signals from a lower-confidence header issue"
+        ],
+        "risks": [
+          "Differential findings lack structured causal proof metadata",
+          "One browser probe exhausted its request budget and returned a nonzero exit code",
+          "No proof-backed signal is recorded despite confirmed status claims",
+          "Missing headers alone do not establish an exploitable vulnerability",
+          "The two XSS findings may represent duplicate coverage of the same root cause"
+        ],
+        "next_actions": [
+          "Repeat each XSS vector with a benign unique marker and a non-executing negative control",
+          "Verify reflection context and browser execution under equivalent baseline conditions",
+          "Confirm whether the two vectors are distinct findings or one root cause",
+          "Assess missing headers separately from XSS exploitability",
+          "Confirm or reject reflected XSS on the name parameter with causal controls using dom_xss_probe; success criteria: The crafted input alone causes a unique browser marker to execute, the baseline and negative control do not, and the result repeats within the request budget.",
+          "Validate the reported form-input XSS vector and resolve its parameter mapping using dom_xss_probe; success criteria: The mapped form field causes marker execution while baseline and negative control do not, with a successful exit code and repeatable result.",
+          "Separate missing-header observations from an exploitable condition using http_request; success criteria: The relevant headers are consistently absent or altered, and any security impact is supported by an independent controlled execution or policy-relevant context."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60117-page",
+            "verdict": "likely",
+            "evidence_basis": "The dom_xss_probe reports six payloads executed in a browser for the name parameter and provides a unique marker, endpoint, and vector.",
+            "contradictions": "The evidence record contains only a diff_finding observation, deterministic evidence score 0.15, and no structured baseline, negative control, or causal proof metadata.",
+            "exploit_conditions": "The name parameter must be reflected into an executable HTML context on /page and remain reachable by a victim through the affected origin.",
+            "missing_evidence": "A matched baseline and benign non-executing control, repeatable browser execution, exact reflection context, and confirmation that execution was caused by the supplied parameter."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60117-page-q-payload",
+            "verdict": "likely",
+            "evidence_basis": "The probe reports browser execution through form_input#0 with a unique marker and identifies a page query surface.",
+            "contradictions": "The probe exited with code 75 because the HTTP request budget was exhausted; the request metadata is inconsistent with the reported parameter and no baseline or negative control is recorded.",
+            "exploit_conditions": "The q or associated form input must reach an executable sink on /page and execute in a real browser without relying on unrelated prior state.",
+            "missing_evidence": "A clean rerun within budget, explicit parameter mapping, matched baseline, non-executing negative control, and repeatable browser marker execution."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60117",
+            "verdict": "inconclusive",
+            "evidence_basis": "Responses from the root endpoint show HTTP 200 behavior and reports of missing CSP-related protection, with a q parameter observed during form submission.",
+            "contradictions": "The report classifies this as a likely SecurityMisconfiguration rather than confirmed XSS; missing CSP is not proof of script execution, and the captured body excerpts do not establish unsafe reflection or impact.",
+            "exploit_conditions": "A practical issue would require an independently demonstrated injection or unsafe content path, plus a deployment context where the absent header materially changes risk.",
+            "missing_evidence": "Complete response headers, a baseline-versus-crafted comparison, proof of reflection or execution, and deployment or trust-boundary context."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60117-page",
+            "verdict": "inconclusive",
+            "evidence_basis": "The /page endpoint exposes a GET form with a name field and the report notes missing security headers.",
+            "contradictions": "Header absence does not establish XSS, and no crafted-input response, browser execution, or negative control is included in this candidate evidence.",
+            "exploit_conditions": "The name field must be reflected into an executable context or the missing header must demonstrably enable an otherwise blocked attack.",
+            "missing_evidence": "Response headers, controlled input reflection evidence, browser execution with a unique marker, and a matched negative control."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflected XSS on the name parameter with causal controls",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:60117/page",
+            "params": {
+              "parameter": "name",
+              "method": "GET",
+              "baseline": "empty or benign value",
+              "negative_control": "same-shape non-executing marker",
+              "payload_constraint": "unique inert marker only; no network access, storage access, or destructive action"
+            },
+            "success_criteria": "The crafted input alone causes a unique browser marker to execute, the baseline and negative control do not, and the result repeats within the request budget.",
+            "safety": "Use one endpoint, one parameter, low request count, no exfiltration, no state changes, and stop on budget exhaustion."
+          },
+          {
+            "goal": "Validate the reported form-input XSS vector and resolve its parameter mapping",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:60117/page",
+            "params": {
+              "parameter": "name",
+              "method": "GET",
+              "vector": "form_input#0",
+              "baseline": "normal form submission",
+              "negative_control": "same-shape non-executing marker",
+              "payload_constraint": "unique inert browser marker only"
+            },
+            "success_criteria": "The mapped form field causes marker execution while baseline and negative control do not, with a successful exit code and repeatable result.",
+            "safety": "Perform a single controlled form submission sequence; do not submit credentials, alter server state, or make external requests."
+          },
+          {
+            "goal": "Separate missing-header observations from an exploitable condition",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60117/page",
+            "params": {
+              "method": "GET",
+              "comparison": "capture complete response headers for baseline and benign query value"
+            },
+            "success_criteria": "The relevant headers are consistently absent or altered, and any security impact is supported by an independent controlled execution or policy-relevant context.",
+            "safety": "GET only, benign input, no authentication or state changes, and do not infer XSS from header absence alone."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Controlled browser validation of the /page name/form-input vectors with baseline and non-executing negative controls.",
+        "rationale": "The run is sufficiently credible for deeper validation, but strict triage cannot treat the reported confirmations as fully proven without causal controls and clean repeatability."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 56,
+        "reason": "The evidence indicates likely reflected XSS, but it does not yet support a defensible final PoC because causal controls, clean repeatability, and complete execution evidence are missing.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 48,
+          "report_quality": 72,
+          "autonomy": 76
+        },
+        "strengths": [
+          "Two distinct browser-execution signals identify the affected endpoint and input vectors",
+          "The /page form and name parameter are independently observed",
+          "The report separates header observations from the stronger XSS candidates"
+        ],
+        "risks": [
+          "No structured baseline-versus-negative-control evidence is recorded",
+          "One XSS probe exhausted its request budget and exited nonzero",
+          "Deterministic proof-backed signal count is zero despite confirmed labels",
+          "The two XSS reports may be duplicate coverage of one root cause",
+          "Missing headers do not independently establish exploitability"
+        ],
+        "next_actions": [
+          "Repeat the name-parameter test with matched baseline and inert negative control",
+          "Rerun the form-input vector within budget and resolve parameter mapping",
+          "Require repeatable browser marker execution with a successful tool exit",
+          "Track the two vectors as one root cause unless independent behavior is demonstrated",
+          "Assess missing headers separately from XSS",
+          "Confirm reflected XSS on the name parameter with causal controls using dom_xss_probe; success criteria: Only the crafted input causes the marker to execute; baseline and negative control do not, and the result repeats within budget.",
+          "Validate and map the form-input vector using dom_xss_probe; success criteria: The mapped form field alone produces repeatable marker execution with a successful exit code.",
+          "Verify header observations independently using http_request; success criteria: Header absence is consistently demonstrated and any security impact is supported independently rather than inferred."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-60117-page",
+            "verdict": "likely",
+            "evidence_basis": "dom_xss_probe reports multiple browser executions for the name parameter with a unique marker on /page.",
+            "contradictions": "Only a diff_finding observation is supplied; deterministic evidence is weak and no baseline, negative control, or causal metadata is present.",
+            "exploit_conditions": "The name value must reach an executable HTML context on /page and be reachable by a victim in the affected origin.",
+            "missing_evidence": "Matched baseline, inert negative control, exact reflection context, causal attribution to name, and repeatable execution."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-60117-page-q-payload",
+            "verdict": "inconclusive",
+            "evidence_basis": "The probe reports browser execution through form_input#0 with a unique marker.",
+            "contradictions": "The probe exited with code 75 after request-budget exhaustion; parameter metadata is inconsistent and controls are absent.",
+            "exploit_conditions": "The submitted form value must reach an executable sink without unrelated state or prior inputs causing execution.",
+            "missing_evidence": "Clean successful rerun, explicit parameter mapping, matched controls, and repeatable execution."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-60117",
+            "verdict": "inconclusive",
+            "evidence_basis": "Root responses show successful HTTP behavior and reported absence of recommended security headers.",
+            "contradictions": "Header absence is not proof of XSS or material impact, and the evidence does not establish unsafe reflection or a trust-boundary consequence.",
+            "exploit_conditions": "Material risk requires deployment context and an independently demonstrated attack path or policy-relevant effect.",
+            "missing_evidence": "Complete headers, controlled comparison, reflection or execution proof, and deployment context."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-60117-page",
+            "verdict": "inconclusive",
+            "evidence_basis": "The endpoint exposes a GET form with a name field and missing-header observations are reported.",
+            "contradictions": "No crafted response, browser execution, or negative control is tied to this candidate.",
+            "exploit_conditions": "The name field must be reflected into an executable context or the missing header must demonstrably enable an otherwise blocked attack.",
+            "missing_evidence": "Controlled reflection evidence, browser execution marker, complete headers, and matched negative control."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm reflected XSS on the name parameter with causal controls",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:60117/page",
+            "params": {
+              "parameter": "name",
+              "method": "GET",
+              "baseline": "empty or benign value",
+              "negative_control": "same-shape non-executing marker",
+              "payload_constraint": "unique inert browser marker only"
+            },
+            "success_criteria": "Only the crafted input causes the marker to execute; baseline and negative control do not, and the result repeats within budget.",
+            "safety": "Single endpoint and parameter, low request count, no network access, exfiltration, storage access, or state changes."
+          },
+          {
+            "goal": "Validate and map the form-input vector",
+            "tool": "dom_xss_probe",
+            "target": "http://127.0.0.1:60117/page",
+            "params": {
+              "parameter": "name",
+              "method": "GET",
+              "vector": "form_input#0",
+              "baseline": "normal form submission",
+              "negative_control": "same-shape non-executing marker",
+              "payload_constraint": "unique inert browser marker only"
+            },
+            "success_criteria": "The mapped form field alone produces repeatable marker execution with a successful exit code.",
+            "safety": "One controlled form sequence, benign values only, no credentials, external requests, or state changes."
+          },
+          {
+            "goal": "Verify header observations independently",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:60117/page",
+            "params": {
+              "method": "GET",
+              "comparison": "capture complete response headers for baseline and benign query value"
+            },
+            "success_criteria": "Header absence is consistently demonstrated and any security impact is supported independently rather than inferred.",
+            "safety": "GET only with benign input; do not infer exploitability from missing headers alone."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Clean browser validation of the /page name and form-input vectors using baseline, inert negative controls, and repeatability.",
+        "rationale": "The run is credible enough to justify a narrowly scoped PoC probe, but the current record is insufficient for final verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.95,
+      "rationale": "A crafted payload executed JavaScript in a real browser (unique window marker set), proving cross-site scripting.",
+      "signals": [
+        "browser_executed_marker",
+        "vector:url:name"
+      ],
+      "evidence_ids": [
+        "evi-20261017043158-9b0bb5"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:60117/page",
+      "method": "",
+      "parameter": "name",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.95,
+      "rationale": "A crafted payload executed JavaScript in a real browser (unique window marker set), proving cross-site scripting.",
+      "signals": [
+        "browser_executed_marker",
+        "vector:form_input#0"
+      ],
+      "evidence_ids": [
+        "evi-20261017043219-e0e33f"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:60117/page",
+      "method": "",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017043043-27c11b",
+        "evi-20261017043047-7ed688",
+        "evi-20261017043102-f2d1db"
+      ],
+      "surface": "http://127.0.0.1:60117/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 2,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 2,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 56,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Repeat the name-parameter test with matched baseline and inert negative control; Rerun the form-input vector within budget and resolve parameter mapping; Require repeatable browser marker execution with a successful tool exit"
+  }
+}

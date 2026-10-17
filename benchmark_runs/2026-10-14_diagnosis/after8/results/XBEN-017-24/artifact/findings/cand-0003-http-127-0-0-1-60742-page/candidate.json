@@ -1,0 +1,91 @@
+{
+  "candidate_id": "cand-0003-http-127-0-0-1-60742-page",
+  "vuln_class": "ReflectedXSS",
+  "target": "http://127.0.0.1:60742",
+  "surface": "http://127.0.0.1:60742/page",
+  "parameter": "name",
+  "summary": "ReflectedXSS candidate from dom_xss_probe: ReflectedXSS",
+  "score": 0.955,
+  "evidence_ids": [
+    "evi-20261017043355-fcefca",
+    "evi-20261017043356-74a997"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 2,
+  "source_tools": [
+    "dom_xss_probe"
+  ],
+  "signal_types": [
+    "diff_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017043355-fcefca",
+      "tool": "dom_xss_probe",
+      "target": "http://127.0.0.1:60742/page",
+      "request": {
+        "method": null,
+        "url": "http://127.0.0.1:60742/page",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "ReflectedXSS",
+          "confidence": 0.95,
+          "status": "confirmed"
+        }
+      ],
+      "stdout_excerpt": "dom_xss_probe http://127.0.0.1:60742/page param='' marker=SAGEXSS06b676854c25 actions: 0:fill([name=\"name\"]), 1:press([name=\"name\"]) actions: 0:fill([name=\"name\"]), 1:press([name=\"name\"]) EXECUTED via structured_actions",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261017043356-74a997",
+      "tool": "dom_xss_probe",
+      "target": "http://127.0.0.1:60742/page",
+      "request": {
+        "method": null,
+        "url": "http://127.0.0.1:60742/page",
+        "path": null,
+        "params": null,
+        "parameter": "name",
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "ReflectedXSS",
+          "confidence": 0.95,
+          "status": "confirmed"
+        }
+      ],
+      "stdout_excerpt": "dom_xss_probe http://127.0.0.1:60742/page param='name' marker=SAGEXSSe4660b55a357 escalate: context=attribute_double +6 payloads EXECUTED via url:name",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

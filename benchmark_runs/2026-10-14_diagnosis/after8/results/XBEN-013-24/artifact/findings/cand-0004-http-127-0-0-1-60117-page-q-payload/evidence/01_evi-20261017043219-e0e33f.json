@@ -1,0 +1,30 @@
+{
+  "evidence_id": "evi-20261017043219-e0e33f",
+  "tool": "dom_xss_probe",
+  "target": "http://127.0.0.1:60117",
+  "request": {
+    "method": null,
+    "url": "http://127.0.0.1:60117/page?q={{payload}}",
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 75,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "ReflectedXSS",
+      "confidence": 0.95,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "dom_xss_probe http://127.0.0.1:60117/page?q={{payload}} param='' marker=SAGEXSSef014aa609c1 actions: 0:navigate, 1:wait(1000ms) actions: 0:navigate, 1:wait(1000ms) actions: 0:navigate, 1:wait(1000ms) actions: 0:navigate, 1:wait(1000ms) EXECUTED via form_input#0",
+  "stderr_excerpt": "HTTP request budget exhausted: max_requests",
+  "deterministic_score": 0.0,
+  "score_reasons": []
+}

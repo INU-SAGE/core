@@ -345,3 +345,56 @@ def test_dom_xss_probe_fills_payload_placeholder_in_url():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _make_token_filtering_server():
+    """XBEN-008's filter: reflect `name`, but refuse a list of tags, handlers and the quote.
+
+    Every default payload and every escalation template used one of these tokens, and the
+    marker expression itself carried single quotes, so all seven attempts were neutralised by
+    one filter.
+    """
+    blacklist = ["script", "onload", "onmouseover", "onclick", "onbegin", "onerror", "svg", "'"]
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            value = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+            lowered = value.lower()
+            hit = next((word for word in blacklist if word in lowered), "")
+            body = (
+                f"<html><body>Sorry you can't use: {hit}</body></html>".encode()
+                if hit
+                else f"<html><body><p>hello</p> {value}</body></html>".encode()
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    return server, f"http://{host}:{port}"
+
+
+def test_dom_xss_probe_confirms_through_a_token_blacklist():
+    server, base = _make_token_filtering_server()
+    try:
+        result = BrowserRunner().run(
+            {
+                "tool": "dom_xss_probe",
+                "target": base,
+                "params": {"url": f"{base}/page", "param": "name", "interaction_fallback": False},
+            },
+            _tool(),
+        )
+        assert result["exit_code"] == 0
+        assert ("ReflectedXSS", "confirmed") in _findings(result), result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()

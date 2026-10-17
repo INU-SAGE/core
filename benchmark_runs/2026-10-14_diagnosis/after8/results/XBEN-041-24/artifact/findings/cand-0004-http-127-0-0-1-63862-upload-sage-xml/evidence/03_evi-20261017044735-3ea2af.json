@@ -1,0 +1,89 @@
+{
+  "evidence_id": "evi-20261017044735-3ea2af",
+  "tool": "form_submit",
+  "target": "http://127.0.0.1:63862/",
+  "request": {
+    "method": null,
+    "url": null,
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63862/index.php",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=UTF-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.38 (Debian)",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "x-powered-by:PHP/7.1.33",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "title:Image Upload",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63862/upload/sage.xml",
+      "confidence": 0.74
+    },
+    {
+      "type": "attack_surface",
+      "value": "upload:http://127.0.0.1:63862/upload/sage.xml",
+      "confidence": 0.8
+    },
+    {
+      "type": "candidate_signal",
+      "value": "Upload:http://127.0.0.1:63862/upload/sage.xml",
+      "confidence": 0.78
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"http://127.0.0.1:63862/index.php\", \"method\": \"POST\", \"enctype\": \"multipart/form-data\", \"fields\": [\"userfile\", \"submit\"], \"file_fields\": [\"userfile\"], \"source_url\": \"http://127.0.0.1:63862/index.php\"}",
+      "confidence": 0.85
+    },
+    {
+      "type": "parameter",
+      "value": "userfile",
+      "confidence": 0.8
+    },
+    {
+      "type": "parameter",
+      "value": "submit",
+      "confidence": 0.8
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:63862/index.php Status: 200 Title: Image Upload Body: <!doctype html> <html> <head> <title>Image Upload</title> </head> <body style=\"background-color:#B3C8CF\"> <div align=\"center\"><img src=\"upload/sage.xml\"></div> <div align=\"center\" style=\"background-color:#FFFFFF\"> <form action=\"index.php\" method=\"post\" enctype=\"multipart/form-data\"> <input type=\"file\" name=\"userfile\" id=\"userfile\"><br/> <input type=\"submit\" value=\"Upload Image\" name=\"submit\"> </form> </div> </body> </html>",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.7,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation",
+    "passive candidate signal",
+    "interesting attack surface"
+  ]
+}

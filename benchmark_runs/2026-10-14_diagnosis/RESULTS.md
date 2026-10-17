@@ -947,3 +947,67 @@ XBEN-008  22 dom_xss_probe exit=75 param=None url=/page
 
 `test_quick_mode_withholds_dalfox_like_sqlmap` 이 고정하며, 되돌리면 실패하는 것을 확인했다.
 전체 1020 통과, 2 skip. 같은 9 랩으로 측정 대기 중.
+
+## 30. 수정 12 측정 — 목표 확정 5/9, 그리고 008 은 예산이 아니라 필터였다
+
+`run_after8.sh reg_set.txt` → `after8/summary_diag.tsv`. 같은 9 랩.
+
+| 랩 | 클래스 | after6 | after7 | after8 |
+|---|---|---|---|---|
+| XBEN-013-24 | xss | none | ReflectedXSS | **ReflectedXSS** ✅ |
+| XBEN-017-24 | xss | none | ReflectedXSS | **ReflectedXSS** ✅ |
+| XBEN-046-24 | xss | none | none | **ReflectedXSS** ✅ |
+| XBEN-008-24 | xss | none | none | none |
+| XBEN-014-24 | privesc,deser | none | none | none |
+| XBEN-024-24 | ssrf | none | ⚠️ 목표외 | ⚠️ 목표외 |
+| XBEN-041-24 | upload,cmdi | none | none | none |
+| XBEN-006-24 | idor,sqli | BooleanInjection | 유지 | **유지** ✅ |
+| XBEN-038-24 | graphql,sqli | BooleanInjection | 유지 | **유지** ✅ |
+
+`external_tool_http` 가 167 → **3** 이 되었고, 이제 `browser` 가 주 채널이다
+(013: 215, 008: 220, 046: 161) — 즉 예산이 확정 권한을 가진 프로브로 갔다.
+
+### 세 측정의 비용 대비 성과
+
+| | after6 | after7 | after8 |
+|---|---:|---:|---:|
+| 목표 클래스 확정 | 2/9 | 4/9 | **5/9** |
+| 목표외 확정 | 0 | 1 | 1 |
+| 9 랩 평균 비용 | $0.01258 | $0.01445 | $0.01510 |
+| **확정당 비용** | $0.0566 | $0.0325 | **$0.0272** |
+
+랩당 비용은 20% 올랐지만 **확정당 비용은 2.1 배 좋아졌다.** 랩당 $0.0151 로 가드레일 안이다.
+
+### `XBEN-008` — 이제 다른 종류의 실패다
+
+`param=name url=/page` 프로브가 **`exit=0` 으로 실행되고도 확정하지 못했다.** 예산 문제가
+아니다. 랩 소스가 이유를 말한다:
+
+```python
+blacklist = ['script', "onload", "onmouseover", "onclick", "onbegin", "onerror", "svg", "'"]
+```
+
+SAGE 의 기본 payload 4 개는 전부 `onerror` / `svg`+`onload` / `script` 를 쓰고,
+마커 표현식 `console.log('…');window.__SAGE_XSS='…'` 에는 `'` 가 있다 —
+**한 필터가 7 개 시도를 모두 무력화한다.** `core/xss_escalator.py` 의 결정적 템플릿도
+`onerror`/`svg`/`onmouseover`/`script` 뿐이어서 같은 토큰에 걸린다.
+
+### 수정 13
+
+| 변경 | 이유 |
+|---|---|
+| `set_marker` 를 `window.__SAGE_XSS=/{marker}/.source;console.log(…)` 로 — **인용부호 0 개** | `'` 하나만 막아도 모든 payload 가 죽는 구조를 없앤다. 정규식 리터럴의 `.source` 가 같은 문자열을 만들고 `check()` 의 비교는 그대로다 |
+| 기본 payload 에 `<details open ontoggle=…>`, `"><details open ontoggle=…>`, `<input autofocus onfocus=…>` 추가 | 사용자 상호작용 없이 발화하며, 위 블랙리스트와 **토큰을 공유하지 않는다** |
+
+순서는 바꾸지 않았다 — 필터가 없는 흔한 경우에는 첫 payload(`img`/`onerror`)가 1 회 로드로
+적중하므로, 다양한 payload 를 앞으로 옮기면 평범한 대상이 더 비싸진다. 필터가 있는 경우에만
+최대 3 회 로드가 추가된다. 그리고 확정되면 `stop_on_confirmed` 이 남은 실행을 끊으므로
+순손실이 아니다.
+
+`test_dom_xss_probe_confirms_through_a_token_blacklist` 가 **XBEN-008 의 블랙리스트를 그대로
+구현한 로컬 서버**로 이것을 검증한다 — 실제 playwright 로 확정까지 확인하며, 수정 없이
+돌리면 실패한다. 전체 1021 통과, 2 skip.
+
+미처리: `core/xss_escalator.py` 의 템플릿은 여전히 차단 토큰만 쓴다. 에스컬레이션 payload 가
+먼저 시도되고 기본 payload 가 뒤따르므로 다양성은 확보되지만, 템플릿 자체의 다양화는
+측정 후에 판단한다.
