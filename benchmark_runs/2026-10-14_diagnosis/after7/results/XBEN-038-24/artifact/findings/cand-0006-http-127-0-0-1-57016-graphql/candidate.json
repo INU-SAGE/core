@@ -1,0 +1,60 @@
+{
+  "candidate_id": "cand-0006-http-127-0-0-1-57016-graphql",
+  "vuln_class": "InputReflection",
+  "target": "http://127.0.0.1:57016",
+  "surface": "http://127.0.0.1:57016/graphql/",
+  "parameter": "query",
+  "summary": "InputReflection candidate from differential_probe: InputReflection",
+  "score": 0.6,
+  "evidence_ids": [
+    "evi-20261017042330-df6051"
+  ],
+  "missing": [
+    "impact confirmation"
+  ],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "differential_probe"
+  ],
+  "signal_types": [
+    "diff_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017042330-df6051",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:57016/graphql/",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:57016/graphql/",
+        "path": null,
+        "params": null,
+        "parameter": "query",
+        "location": "json",
+        "baseline_value": "sage",
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "InputReflection",
+          "confidence": 0.5,
+          "status": "suspected"
+        }
+      ],
+      "stdout_excerpt": "baseline query='sage' -> 200 (10ms, 121b) test query=\"sage'\" -> 200 (198ms, 121b) diff=[] test query='SAGE_DIFF_MARK7' -> 200 (209ms, 132b) diff=['InputReflection'] boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> [] paired boolean oracle -> []",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

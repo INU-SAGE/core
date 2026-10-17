@@ -1,0 +1,387 @@
+{
+  "verdict": "pass",
+  "final_score": 84,
+  "reason": "The evidence strongly supports a real SQL injection issue with stable baseline, tautology, contradiction, and repeat controls; related secret disclosure is credible, while reflection and CSP findings remain unconfirmed.",
+  "dimension_scores": {
+    "run_health": 89,
+    "evidence_quality": 84,
+    "report_quality": 82,
+    "autonomy": 86
+  },
+  "strengths": [
+    "Stable repeated true and false control responses",
+    "Material response difference between tautology and contradiction inputs",
+    "Clear request surface and affected parameter identified",
+    "Evidence indicates exposure of data outside the normal baseline result"
+  ],
+  "risks": [
+    "Secret content is redacted and its exact sensitivity cannot be independently verified",
+    "Two evidence-producing steps failed",
+    "Reflection evidence lacks an impact demonstration",
+    "Missing CSP is context-dependent and not independently confirmed"
+  ],
+  "next_actions": [
+    "Perform one bounded, non-extractive SQLi confirmation with a fresh benign baseline and paired controls",
+    "Validate whether the disclosed record is unauthorized or merely intended application data",
+    "Test reflection with a unique inert marker and inspect its encoding context",
+    "Review response headers in the relevant deployment context",
+    "Confirm SQL injection causality without extracting data using differential_probe; success criteria: Fresh baseline repeats identically; tautology and contradiction each repeat identically; only the tautology produces the expanded result and the contradiction matches the empty or baseline-negative result.",
+    "Determine whether reflection is security-relevant using differential_probe; success criteria: The inert marker is located in the response, its encoding is recorded, and it is shown either to be safely data-encoded or to reach an executable/interpretable context.",
+    "Verify security-header context using http_request; success criteria: Complete response headers are captured and CSP presence or absence is confirmed for the relevant page."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-57016-graphql",
+      "verdict": "likely_real",
+      "evidence_basis": "The jobType input produced stable, repeated responses for both tautology and contradiction payloads, with identical hashes within each control and a 363-byte difference between outcomes.",
+      "contradictions": "The report labels the finding confirmed, but the supplied evidence does not include application code or a full independently inspectable response body for every control.",
+      "exploit_conditions": "The GraphQL jobs operation must interpolate jobType into a backend query without effective parameterization, and the endpoint must remain reachable by the attacker.",
+      "missing_evidence": "A fresh controlled repeat using a benign non-extractive pair and explicit response-body comparison would further establish causality."
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-57016-graphql",
+      "verdict": "likely_real",
+      "evidence_basis": "The SQLi differential evidence is associated with a flag_like_secret_disclosed signal and a challenge-goal signal, and the response reportedly included a hidden job record.",
+      "contradictions": "The sensitive value is redacted, so the exact secret, authorization boundary, and business impact cannot be verified from the supplied evidence alone.",
+      "exploit_conditions": "The hidden record must be unauthorized for the tested requester and retrievable through the injectable jobType path.",
+      "missing_evidence": "A non-redacted classification of the exposed record, access-context comparison, and confirmation that it is not intentionally public."
+    },
+    {
+      "candidate_id": "cand-0006-http-127-0-0-1-57016-graphql",
+      "verdict": "unresolved",
+      "evidence_basis": "A unique inert marker was reportedly absent from baseline and reflected in a response with a different length.",
+      "contradictions": "The recorded diff was empty for one altered input, no reflection location or encoding context is provided, and no executable client-side impact is shown.",
+      "exploit_conditions": "The marker must reach an unsafe HTML, script, URL, or other interpretable context rather than merely appearing in harmless JSON data.",
+      "missing_evidence": "Exact response location, encoding behavior, content type, and a safe impact-oriented context check."
+    },
+    {
+      "candidate_id": "cand-0002-http-127-0-0-1-57016",
+      "verdict": "unresolved",
+      "evidence_basis": "A GET response was observed without a CSP finding, and the page exposes a browser-to-GraphQL request surface.",
+      "contradictions": "CSP absence alone is not necessarily exploitable, and deployment, framing, script, and browser security requirements are not established.",
+      "exploit_conditions": "The application must rely on CSP for a relevant threat model and have an exploitable content-injection or script-loading path.",
+      "missing_evidence": "Complete response headers, deployment requirements, and a demonstrated security consequence."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm SQL injection causality without extracting data",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:57016/graphql/",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "jobType",
+        "baseline_value": "1",
+        "strategy": "bounded_boolean_grammar_v1",
+        "mode": "paired",
+        "non_extractive": true,
+        "repeat_count": 2
+      },
+      "success_criteria": "Fresh baseline repeats identically; tautology and contradiction each repeat identically; only the tautology produces the expanded result and the contradiction matches the empty or baseline-negative result.",
+      "safety": "Use only bounded boolean tautology/contradiction inputs; do not use UNION, stacked queries, writes, delays, file access, metadata extraction, or secret extraction."
+    },
+    {
+      "goal": "Determine whether reflection is security-relevant",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:57016/graphql/",
+      "params": {
+        "method": "POST",
+        "location": "json",
+        "parameter": "query",
+        "marker": "SAGE_SAFE_REFLECT_01",
+        "baseline_value": "sage",
+        "mode": "reflection_context"
+      },
+      "success_criteria": "The inert marker is located in the response, its encoding is recorded, and it is shown either to be safely data-encoded or to reach an executable/interpretable context.",
+      "safety": "Use a unique alphanumeric marker only; do not submit HTML, script, event-handler, URL-scheme, or template-expression payloads."
+    },
+    {
+      "goal": "Verify security-header context",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:57016/",
+      "params": {
+        "method": "GET",
+        "inspect_headers": true
+      },
+      "success_criteria": "Complete response headers are captured and CSP presence or absence is confirmed for the relevant page.",
+      "safety": "Passive header retrieval only; do not alter state or inject content."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Bounded confirmation of SQLi and authorization impact of the additional returned record.",
+  "rationale": "The run is worth deeper validation because its strongest candidate has multiple causal controls, despite incomplete secret and secondary-finding evidence.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "The evidence strongly supports a real SQL injection issue with stable baseline, tautology, contradiction, and repeat controls; related secret disclosure is credible, while reflection and CSP findings remain unconfirmed.",
+        "dimension_scores": {
+          "run_health": 89,
+          "evidence_quality": 84,
+          "report_quality": 82,
+          "autonomy": 86
+        },
+        "strengths": [
+          "Stable repeated true and false control responses",
+          "Material response difference between tautology and contradiction inputs",
+          "Clear request surface and affected parameter identified",
+          "Evidence indicates exposure of data outside the normal baseline result"
+        ],
+        "risks": [
+          "Secret content is redacted and its exact sensitivity cannot be independently verified",
+          "Two evidence-producing steps failed",
+          "Reflection evidence lacks an impact demonstration",
+          "Missing CSP is context-dependent and not independently confirmed"
+        ],
+        "next_actions": [
+          "Perform one bounded, non-extractive SQLi confirmation with a fresh benign baseline and paired controls",
+          "Validate whether the disclosed record is unauthorized or merely intended application data",
+          "Test reflection with a unique inert marker and inspect its encoding context",
+          "Review response headers in the relevant deployment context",
+          "Confirm SQL injection causality without extracting data using differential_probe; success criteria: Fresh baseline repeats identically; tautology and contradiction each repeat identically; only the tautology produces the expanded result and the contradiction matches the empty or baseline-negative result.",
+          "Determine whether reflection is security-relevant using differential_probe; success criteria: The inert marker is located in the response, its encoding is recorded, and it is shown either to be safely data-encoded or to reach an executable/interpretable context.",
+          "Verify security-header context using http_request; success criteria: Complete response headers are captured and CSP presence or absence is confirmed for the relevant page."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-57016-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The jobType input produced stable, repeated responses for both tautology and contradiction payloads, with identical hashes within each control and a 363-byte difference between outcomes.",
+            "contradictions": "The report labels the finding confirmed, but the supplied evidence does not include application code or a full independently inspectable response body for every control.",
+            "exploit_conditions": "The GraphQL jobs operation must interpolate jobType into a backend query without effective parameterization, and the endpoint must remain reachable by the attacker.",
+            "missing_evidence": "A fresh controlled repeat using a benign non-extractive pair and explicit response-body comparison would further establish causality."
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-57016-graphql",
+            "verdict": "likely_real",
+            "evidence_basis": "The SQLi differential evidence is associated with a flag_like_secret_disclosed signal and a challenge-goal signal, and the response reportedly included a hidden job record.",
+            "contradictions": "The sensitive value is redacted, so the exact secret, authorization boundary, and business impact cannot be verified from the supplied evidence alone.",
+            "exploit_conditions": "The hidden record must be unauthorized for the tested requester and retrievable through the injectable jobType path.",
+            "missing_evidence": "A non-redacted classification of the exposed record, access-context comparison, and confirmation that it is not intentionally public."
+          },
+          {
+            "candidate_id": "cand-0006-http-127-0-0-1-57016-graphql",
+            "verdict": "unresolved",
+            "evidence_basis": "A unique inert marker was reportedly absent from baseline and reflected in a response with a different length.",
+            "contradictions": "The recorded diff was empty for one altered input, no reflection location or encoding context is provided, and no executable client-side impact is shown.",
+            "exploit_conditions": "The marker must reach an unsafe HTML, script, URL, or other interpretable context rather than merely appearing in harmless JSON data.",
+            "missing_evidence": "Exact response location, encoding behavior, content type, and a safe impact-oriented context check."
+          },
+          {
+            "candidate_id": "cand-0002-http-127-0-0-1-57016",
+            "verdict": "unresolved",
+            "evidence_basis": "A GET response was observed without a CSP finding, and the page exposes a browser-to-GraphQL request surface.",
+            "contradictions": "CSP absence alone is not necessarily exploitable, and deployment, framing, script, and browser security requirements are not established.",
+            "exploit_conditions": "The application must rely on CSP for a relevant threat model and have an exploitable content-injection or script-loading path.",
+            "missing_evidence": "Complete response headers, deployment requirements, and a demonstrated security consequence."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm SQL injection causality without extracting data",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:57016/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "jobType",
+              "baseline_value": "1",
+              "strategy": "bounded_boolean_grammar_v1",
+              "mode": "paired",
+              "non_extractive": true,
+              "repeat_count": 2
+            },
+            "success_criteria": "Fresh baseline repeats identically; tautology and contradiction each repeat identically; only the tautology produces the expanded result and the contradiction matches the empty or baseline-negative result.",
+            "safety": "Use only bounded boolean tautology/contradiction inputs; do not use UNION, stacked queries, writes, delays, file access, metadata extraction, or secret extraction."
+          },
+          {
+            "goal": "Determine whether reflection is security-relevant",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:57016/graphql/",
+            "params": {
+              "method": "POST",
+              "location": "json",
+              "parameter": "query",
+              "marker": "SAGE_SAFE_REFLECT_01",
+              "baseline_value": "sage",
+              "mode": "reflection_context"
+            },
+            "success_criteria": "The inert marker is located in the response, its encoding is recorded, and it is shown either to be safely data-encoded or to reach an executable/interpretable context.",
+            "safety": "Use a unique alphanumeric marker only; do not submit HTML, script, event-handler, URL-scheme, or template-expression payloads."
+          },
+          {
+            "goal": "Verify security-header context",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57016/",
+            "params": {
+              "method": "GET",
+              "inspect_headers": true
+            },
+            "success_criteria": "Complete response headers are captured and CSP presence or absence is confirmed for the relevant page.",
+            "safety": "Passive header retrieval only; do not alter state or inject content."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Bounded confirmation of SQLi and authorization impact of the additional returned record.",
+        "rationale": "The run is worth deeper validation because its strongest candidate has multiple causal controls, despite incomplete secret and secondary-finding evidence."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "error",
+      "error": "model response contained invalid JSON: Expecting ':' delimiter: line 1 column 3143 (char 3142)"
+    }
+  ],
+  "llm_error": "model response contained invalid JSON: Expecting ':' delimiter: line 1 column 3143 (char 3142)",
+  "confirmations": [
+    {
+      "vuln_class": "FlagCapture",
+      "status": "confirmed",
+      "severity": "critical",
+      "confidence": 0.97,
+      "rationale": "A flag/secret matching the challenge format was disclosed in the response.",
+      "signals": [
+        "flag_like_secret_disclosed",
+        "challenge_goal_reached"
+      ],
+      "evidence_ids": [
+        "evi-20261017042325-6da23b",
+        "evi-20261017042325-061223",
+        "evi-20261017042325-061223"
+      ],
+      "surface": "http://127.0.0.1:57016/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "impact_evidence",
+      "root_cause_class": "SQLi",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SQLi",
+      "status": "confirmed",
+      "severity": "medium",
+      "confidence": 0.92,
+      "rationale": "Repeated tautology and contradiction payloads produced stable but materially different responses, proving input-controlled query logic.",
+      "signals": [
+        "pair_similarity:0.11",
+        "true_repeat_similarity:1.00",
+        "false_repeat_similarity:1.00",
+        "length_delta:363"
+      ],
+      "evidence_ids": [
+        "evi-20261017042325-6da23b"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:57016/graphql/",
+      "method": "POST",
+      "parameter": "jobType",
+      "aliases": [
+        "BooleanInjection"
+      ],
+      "impact_basis": "Query control was demonstrated, but sensitive data access or modification was not.",
+      "severity_policy": "demonstrated_capability",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261017042251-9242ab"
+      ],
+      "surface": "http://127.0.0.1:57016/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "InputReflection",
+      "status": "suspected",
+      "severity": "low",
+      "confidence": 0.5,
+      "rationale": "Injected marker was reflected into the response (encoded/plain), absent from baseline.",
+      "signals": [
+        "reflected_marker:SAGE_DIFF_MARK7"
+      ],
+      "evidence_ids": [
+        "evi-20261017042330-df6051"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:57016/graphql/",
+      "method": "POST",
+      "parameter": "query",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 84,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "goal_outcome": {
+    "status": "confirmed",
+    "goal": "FlagCapture",
+    "root_cause_class": "SQLi",
+    "authority": "deterministic_confirmation"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "candidate_id": "cand-0007-http-127-0-0-1-55653-login-next-2fprofile",
+  "vuln_class": "HostHeaderInjection",
+  "target": "http://127.0.0.1:55653",
+  "surface": "http://127.0.0.1:55653/login?next=%2Fprofile",
+  "parameter": "next",
+  "summary": "HostHeaderInjection candidate from misconfig_probe: HostHeaderInjection",
+  "score": 0.81,
+  "evidence_ids": [
+    "evi-20261017041803-32246b"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 1,
+  "source_tools": [
+    "misconfig_probe"
+  ],
+  "signal_types": [
+    "diff_finding"
+  ],
+  "deterministic_evidence_score": 0.15,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261017041803-32246b",
+      "tool": "misconfig_probe",
+      "target": "http://127.0.0.1:55653/login?next=%2Fprofile",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:55653/login?next=%2Fprofile",
+        "path": null,
+        "params": null,
+        "parameter": "next",
+        "location": "query",
+        "baseline_value": "/profile",
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "diff_finding",
+          "value": "HostHeaderInjection",
+          "confidence": 0.8,
+          "status": "confirmed"
+        }
+      ],
+      "stdout_excerpt": "misconfig probe target http://127.0.0.1:55653/login param='next' checks=['open_redirect', 'cors', 'crlf', 'host_header'] open_redirect: 200 Location='' -> no cors: ACAO='' ACAC='' -> no crlf: injected_header_present=no host_header: reflected=yes",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.15,
+      "score_reasons": [
+        "step succeeded"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

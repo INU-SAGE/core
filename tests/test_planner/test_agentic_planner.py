@@ -698,3 +698,18 @@ def test_repo_symbol_search_command_is_normalized_from_llm_command(tmp_path):
             "planner_rationale": "look for padding handling",
         }
     ]
+
+
+def test_quick_mode_withholds_dalfox_like_sqlmap():
+    """A broad scanner handed the remaining HTTP budget starves the confirming probes.
+
+    Measured over 39 runs dalfox produced zero observations and hit the request cap in 16 of
+    its 20 invocations; on four xss labs it ran immediately before `dom_xss_probe param=name`
+    exited 75. sqlmap, its analogue, was already withheld from quick mode.
+    """
+    planner = AdaptivePlannerSelfCorrection()
+    instruction = "find the xss on this page"
+    quick = planner.bootstrap_plan("http://example.com", scan_mode="quick", instruction=instruction, profile="exploit")
+    balanced = planner.bootstrap_plan("http://example.com", scan_mode="balanced", instruction=instruction, profile="exploit")
+    assert "dalfox" not in {str(item.get("tool")) for item in quick}
+    assert "dalfox" in {str(item.get("tool")) for item in balanced}

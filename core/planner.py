@@ -975,7 +975,12 @@ class AdaptivePlannerSelfCorrection:
                 plan.append(planner_steps.render_mcp_probe_step(web_target))
             if "discovery" in tags and scan_mode != "quick":
                 plan.append({"tool": "ffuf", "target": web_target, "params": {"wordlist": planner_steps.default_wordlist()}, "time_based": True})
-            if "xss" in tags:
+            # Gated like its analogue `sqlmap` below, which quick mode also withholds. A broad
+            # scanner given the run's remaining HTTP budget starves the probes that hold
+            # confirmation authority: measured over 39 runs dalfox produced zero observations
+            # and hit the request cap in 16 of its 20 invocations, and on four xss labs it ran
+            # immediately before `dom_xss_probe param=name` exited 75.
+            if "xss" in tags and scan_mode in {"balanced", "deep"}:
                 plan.append({"tool": "dalfox", "target": web_target, "params": {}, "time_based": True})
             if "sqli" in tags and scan_mode in {"balanced", "deep"}:
                 plan.append({"tool": "sqlmap", "target": web_target, "params": {}, "time_based": True})

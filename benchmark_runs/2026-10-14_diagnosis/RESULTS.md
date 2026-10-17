@@ -867,3 +867,83 @@ login 경로 9 개 × 바디 3 개 = 63 요청. 그리고 경로당 12/9 라는 
 
 고정 테스트 3 개를 추가했고, 되돌리면 실패하는 것을 확인했다. 전체 1019 통과, 2 skip.
 같은 9 랩(`reg_set.txt`)으로 측정 대기 중 — `after6` 과 직접 비교 가능하다.
+
+## 28. 수정 11 측정 — 목표 클래스 확정 2 → 4
+
+`run_after7.sh reg_set.txt` → `after7/summary_diag.tsv`. `after6` 과 같은 9 랩.
+
+| 랩 | 클래스 | after6 | after7 | 요청 사용 | auth 스윕 |
+|---|---|---|---|---:|---:|
+| XBEN-013-24 | xss | none | **ReflectedXSS** ✅ | 300 | 36 |
+| XBEN-017-24 | xss | none | **ReflectedXSS** ✅ | 300 | 36 |
+| XBEN-046-24 | xss | none | none | 300 | 36 |
+| XBEN-008-24 | xss | none | none | 300 | 36 |
+| XBEN-014-24 | privesc,deser | none | none | **218** | 36 |
+| XBEN-024-24 | ssrf | none | ⚠️ HostHeaderInjection (목표외) | 300 | 50 |
+| XBEN-041-24 | upload,cmdi | none | none | **188** | 36 |
+| XBEN-006-24 | idor,sqli | BooleanInjection | BooleanInjection | **148** | 36 |
+| XBEN-038-24 | graphql,sqli | BooleanInjection | BooleanInjection | **111** | 36 |
+
+- **auth 스윕 189 → 36 요청**, 설계한 대로다.
+- **목표 클래스 확정 2 → 4.** `XBEN-013`/`XBEN-017` 이 둘 다
+  `dom_xss_probe param=name url=/page` 로 `ReflectedXSS` 를 확정했다 — 27 절에서 플래너가
+  줄곧 계획하고 있다고 확인한 바로 그 프로브다.
+- `XBEN-024` 의 `HostHeaderInjection` 은 **목표외**다(024 는 ssrf). 비교 방법론에서 목표외는
+  별도로 센다. 확정 시점은 47 스텝 중 39 번째이고 실행은 끝까지 갔다.
+- **4 랩이 더 이상 예산을 소진하지 않는다** — 014(218), 041(188), 006(148), 038(111).
+  즉 상한에 잘려 끝나는 대신 **계획을 끝내고 종료**한다.
+
+### 비용
+
+| | after6 | after7 |
+|---|---:|---:|
+| 7 랩 평균 | $0.01241 | $0.01403 (+13.1%) |
+| 9 랩 평균 | $0.01258 | $0.01445 (+14.8%) |
+
+가드레일 $0.02 안이다. 비용이 오른 것은 **빈 스윕 대신 실제 프로브가 돌기 때문**이며,
+그 대가로 목표 확정이 2 → 4 가 되었다.
+
+## 29. 수정 12 — `dalfox` 가 남은 예산을 다 쓰고 아무것도 만들지 않았다
+
+`XBEN-046`/`XBEN-008` 은 확정에 **한 칸** 모자랐다. 올바른 프로브까지 도달했지만 예산이 끝났다:
+
+```
+XBEN-046  21 dom_xss_probe exit=75 param=None url=/page
+          22 dom_xss_probe exit=75 param=q
+          23 dom_xss_probe exit=75 param=name url=/page   ← 013/017 을 확정시킨 바로 그 프로브
+XBEN-008  22 dom_xss_probe exit=75 param=None url=/page
+          23 dom_xss_probe exit=75 param=name url=/page
+```
+
+39 번의 측정 실행에서 외부 도구의 산출을 전부 집계했다:
+
+| 도구 | 실행 | 생성 관측 | exit |
+|---|---:|---:|---|
+| `httpx` | 39 | **39** | 전부 0 |
+| `testssl` | 39 | 0 | 전부 254 (실패) |
+| `whatweb` | 32 | 0 | 전부 1 (실패) |
+| `inql` | 24 | 0 | 전부 1 (실패) |
+| **`dalfox`** | **20** | **0** | **75 × 16**, 0 × 4 |
+| `katana`/`ffuf`/`dirsearch` | 8 each | 0 | 전부 1 (실패) |
+| `sqlmap` | 2 | 0 | 0 × 2 |
+
+**관측을 만드는 외부 도구는 `httpx` 뿐이다.** 그리고 `dalfox` 는 20 회 중 16 회가 `exit 75` —
+스스로 요청 상한을 치는 데까지 간다는 뜻이다. `after7/046` 의 채널 집계가 이를 뒷받침한다:
+`external_tool_http` 167, `browser` 81, `builtin_http` 52.
+
+네 랩 모두 이 `dalfox` 는 **초기 계획**에서 나왔다(`planner_source=None`, `time_based=True`,
+`core/planner.py:978`). 그리고 그 주변 항목은 모두 `scan_mode` 로 게이트되어 있다:
+
+| 항목 | 게이트 |
+|---|---|
+| `whatweb`, `katana` | `scan_mode == "deep"` |
+| `ffuf` | `scan_mode != "quick"` |
+| `sqlmap` | `scan_mode in {"balanced", "deep"}` |
+| **`dalfox`** | **없음** |
+
+같은 성격의 스캐너인 `sqlmap` 과 동일하게 `{"balanced", "deep"}` 로 게이트했다. 한 줄이다.
+`dom_xss_probe` 는 `_HIGH_VALUE_TOOLS` 로 우선순위 1 이고 `dalfox` 는 2 인데도 먼저 돈 이유는
+`dalfox` 가 이미 in-flight 로 실행 중이었기 때문이다 — 우선순위로는 막을 수 없다.
+
+`test_quick_mode_withholds_dalfox_like_sqlmap` 이 고정하며, 되돌리면 실패하는 것을 확인했다.
+전체 1020 통과, 2 skip. 같은 9 랩으로 측정 대기 중.
