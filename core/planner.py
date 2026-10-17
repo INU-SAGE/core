@@ -1322,11 +1322,18 @@ class AdaptivePlannerSelfCorrection:
                     cookie_step["planner_rationale"] = (
                         f"serialized cookie {spec.get('name')!r} - loose-comparison test"
                     )
+                    # Dedupe on the cookie, not the URL. The same cookie is observed again on
+                    # every subsequent page, and the comparison it tests belongs to the
+                    # application, not to one path - re-running it per URL only spends requests.
+                    cookie_key = f"serialized_cookie_probe|cookie:{spec.get('name')}"
                     cookie_signature = _step_signature(cookie_step)
+                    if cookie_key in completed or cookie_key in pending:
+                        continue
                     if cookie_signature in completed or cookie_signature in pending:
                         continue
                     diff_probe_steps.append(cookie_step)
                     pending.add(cookie_signature)
+                    pending.add(cookie_key)
             # `extract_endpoints` reads only `endpoint` observations, so gating on it still
             # missed the js_call path this comment describes: on XBEN-038 all three measured
             # runs recorded POST /graphql/ as a js_call at step 1, yet introspection ran in

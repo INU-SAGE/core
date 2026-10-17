@@ -269,3 +269,49 @@ def test_llm_style_parameter_names_are_accepted():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_404_page_is_not_offered_as_a_candidate_surface():
+    """A 404 cannot show an authenticated view, so the probe's three arms prove nothing there.
+
+    The session jar keeps the cookie for the rest of the run, so without this gate the
+    observation is re-emitted on every later request - the path-guessing 404s included.
+    """
+    payload = 'a:2:{s:8:"username";s:4:"sage";s:8:"password";s:4:"pass";}'
+    encoded = base64.b64encode(payload.encode()).decode()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            missing = self.path.startswith("/nope")
+            body = b"<html><body>not found</body></html>" if missing else b"<html><body>home</body></html>"
+            self.send_response(404 if missing else 200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Set-Cookie", f"creds={encoded.replace('=', '%3D')}; Path=/")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    base = f"http://{host}:{port}"
+    try:
+        runner = HTTPRunner()
+        tool = {"runners": {"builtin": {"kind": "http_request"}}}
+
+        def observed(path):
+            result = runner.run(
+                {"tool": "http_request", "target": base, "params": {"method": "GET", "url": base + path}},
+                tool,
+            )
+            return [i for i in (result.get("observations") or []) if i.get("type") == "serialized_cookie"]
+
+        assert observed("/"), "a 200 page carrying the cookie is a candidate"
+        assert observed("/nope") == [], "a 404 is not"
+    finally:
+        server.shutdown()
+        server.server_close()

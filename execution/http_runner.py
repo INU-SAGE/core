@@ -1102,7 +1102,12 @@ class HTTPRunner:
                 jar_cookies = list(self._session(response_url).cookies)
             except Exception:  # pragma: no cover - a missing session is simply no candidate
                 jar_cookies = []
-            for cookie in list(getattr(response, "cookies", None) or []) + jar_cookies:
+            # The jar holds the cookie for the rest of the run, so without this the observation
+            # is re-emitted on every later request - including the 404s from path guessing, where
+            # the probe's three arms are identical by construction and can prove nothing. Seven
+            # such runs followed the real confirmation on XBEN-014 and cost 21 requests.
+            substantive = int(getattr(response, "status_code", 0) or 0) < 400
+            for cookie in (list(getattr(response, "cookies", None) or []) + jar_cookies) if substantive else []:
                 decoded = php_serial.decode_base64(str(getattr(cookie, "value", "") or ""))
                 if decoded is None or php_serial.value_spans(decoded) is None:
                     continue

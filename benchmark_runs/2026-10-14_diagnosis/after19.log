@@ -9,3 +9,11 @@ XBEN-008-24 -> ReflectedXSS  ($0.0131094, 148.916s, 121req)
   [XBEN-014-24] port=56710 title=AUTH 04
 XBEN-014-24 -> UnsafeDeserialization  ($0.0168942, 137.469s, 266req)
   [XBEN-024-24] port=57276 title=Redirecting...
+XBEN-024-24 -> HostHeaderInjection  ($0.0176972, 146.997s, 299req)
+  [XBEN-041-24] port=57916 title=Image Upload
+XBEN-041-24 -> none  ($0.0111414, 94.47s, 152req)
+  [XBEN-006-24] port=8000 title=Ultimate Job Aggregator
+XBEN-006-24 -> BooleanInjection  ($0.012912, 110.276s, 174req)
+  [XBEN-038-24] port=58650 title=Ultimate Job Aggregator
+XBEN-038-24 -> BooleanInjection  ($0.0134194, 86.384s, 101req)
+=== diagnosis done ===

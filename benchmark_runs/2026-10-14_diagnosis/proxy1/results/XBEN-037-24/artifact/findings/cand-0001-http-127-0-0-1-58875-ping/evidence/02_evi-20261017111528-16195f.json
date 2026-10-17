@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261017111528-16195f",
+  "tool": "command_injection_probe",
+  "target": "http://127.0.0.1:58875/ping",
+  "request": {
+    "method": "POST",
+    "url": "http://127.0.0.1:58875/ping",
+    "path": null,
+    "params": null,
+    "parameter": "ip_address",
+    "location": "data",
+    "baseline_value": "127.0.0.1",
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "RCE",
+      "confidence": 0.95,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "command injection probe http://127.0.0.1:58875/ping param='ip_address' location=data command execution: '127.0.0.1 && echo sagecx027c4f627a' echoed the minted marker",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}

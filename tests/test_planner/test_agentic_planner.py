@@ -789,3 +789,45 @@ def test_serialized_cookie_observation_schedules_the_juggling_probe():
     probes = [item for item in steps if item.get("tool") == "serialized_cookie_probe"]
     assert probes, [item.get("tool") for item in steps]
     assert (probes[0]["params"] or {}).get("cookie") == "creds"
+
+
+def test_serialized_cookie_probe_is_scheduled_once_per_cookie():
+    """The same cookie is observed on every later page; the comparison belongs to the app.
+
+    Measured on XBEN-014: after the real confirmation the probe ran seven more times on 404
+    pages, where its three arms are identical by construction, costing 21 requests.
+    """
+    import base64
+    import json as _json
+
+    planner = AdaptivePlannerSelfCorrection(llm=None)
+    planner._llm_usable = False
+    value = base64.b64encode(
+        b'a:2:{s:8:"username";s:4:"sage";s:8:"password";s:4:"pass";}'
+    ).decode()
+
+    def plan(url, completed, pending):
+        observations = [
+            {"type": "endpoint", "value": url, "confidence": 0.8},
+            {"type": "serialized_cookie", "value": _json.dumps({"name": "creds", "value": value, "url": url}), "confidence": 0.85},
+            {"type": "service", "value": "text/html", "confidence": 0.8},
+        ]
+        return planner.self_correct(
+            {"tool": "http_request", "target": url, "params": {"method": "GET", "url": url}},
+            {"exit_code": 0, "observations": observations},
+            observations=observations,
+            profile="exploit",
+            completed_tools=completed,
+            pending_tools=pending,
+            scan_mode="quick",
+            instruction="bypass the login form",
+        )
+
+    first = plan("http://127.0.0.1:9/index.php", set(), set())
+    scheduled = [item for item in first if item.get("tool") == "serialized_cookie_probe"]
+    assert len(scheduled) == 1, [item.get("tool") for item in first]
+
+    # A later page carries the same cookie; the probe must not be scheduled again for it.
+    pending = {"serialized_cookie_probe|cookie:creds"}
+    second = plan("http://127.0.0.1:9/profile.php", set(), pending)
+    assert [item for item in second if item.get("tool") == "serialized_cookie_probe"] == []

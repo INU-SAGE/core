@@ -1,0 +1,89 @@
+{
+  "evidence_id": "evi-20261017111525-42e8bf",
+  "tool": "form_submit",
+  "target": "http://127.0.0.1:58875",
+  "request": {
+    "method": "POST",
+    "url": null,
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:58875/ping",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=utf-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, Werkzeug/3.0.6 Python/3.8.20",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "title:Ping Result",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:58875/static/styles.css",
+      "confidence": 0.74
+    },
+    {
+      "type": "form",
+      "value": "{\"action\": \"http://127.0.0.1:58875/ping\", \"method\": \"POST\", \"enctype\": \"application/x-www-form-urlencoded\", \"fields\": [\"ip_address\"], \"source_url\": \"http://127.0.0.1:58875/ping\"}",
+      "confidence": 0.95,
+      "source": "executed_request"
+    },
+    {
+      "type": "parameter",
+      "value": "ip_address",
+      "confidence": 0.95
+    },
+    {
+      "type": "reflection",
+      "value": "127.0.0.1; printf CMDINJ_MARKER",
+      "confidence": 0.85
+    },
+    {
+      "type": "vuln",
+      "value": "missing_security_header:csp",
+      "confidence": 0.7
+    },
+    {
+      "type": "vuln",
+      "value": "missing_security_header:xfo",
+      "confidence": 0.65
+    },
+    {
+      "type": "vuln",
+      "value": "missing_security_header:nosniff",
+      "confidence": 0.6
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:58875/ping Status: 200 Title: Ping Result Body: <!DOCTYPE html> <html> <head> <title>Ping Result</title> <link rel=\"stylesheet\" type=\"text/css\" href=\"/static/styles.css\"> </head> <body> <div class=\"container\"> <h1>Ping Result for 127.0.0.1; printf CMDINJ_MARKER</h1> <pre>Host is reachable!</pre> </div> </body> </html>",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.7,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation",
+    "marker reflected"
+  ]
+}
