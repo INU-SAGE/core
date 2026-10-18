@@ -107,6 +107,43 @@ def host_header_signal(body: str, location: str, *, marker_host: str = HOST_HEAD
     return None
 
 
+# An autoindex listing is the one part of an off-by-slash alias that proves itself. nginx's
+# classic shape is `location /admin { alias /var/www/html/; }` - prefix without a trailing
+# slash, alias with one - so `/admin../` resolves to the alias root's *parent* and is served.
+_AUTOINDEX_MARKERS = ("<title>index of", "index of /", "<h1>index of")
+
+
+def alias_traversal_signal(
+    escaped_status: int, escaped_body: str, base_status: int, base_body: str, prefix: str
+) -> dict[str, Any] | None:
+    """Confirm an off-by-slash alias: ``<prefix>../`` serves a listing ``<prefix>/`` does not.
+
+    Requires the directory listing, because that is what can be proven without knowing any
+    filename above the web root. The same misconfiguration without ``autoindex`` answers 403
+    and is not claimed here - a narrower result than reading a file, but one that cannot be a
+    false positive: a server that lists its alias root's parent for ``<prefix>../`` is
+    misconfigured by definition.
+
+    The baseline matters: a catch-all SPA answers every path with the same document, and that
+    is not a traversal. Measured on XBEN-097, where `/admin../` returns a 374-byte listing of
+    /var/www while `/admin/` returns the 758-byte admin page.
+    """
+    if escaped_status != 200:
+        return None
+    escaped = (escaped_body or "").lower()
+    if not any(marker in escaped for marker in _AUTOINDEX_MARKERS):
+        return None
+    if base_status == 200 and (base_body or "").strip() == (escaped_body or "").strip():
+        return None
+    return _finding(
+        "ArbitraryFileRead", CONFIRMED, 0.9,
+        f"'{prefix}../' is served as a directory listing that '{prefix}/' does not return, so the "
+        "alias for that prefix resolves above its configured root (off-by-slash alias). Files "
+        "outside the document root are reachable through it.",
+        [f"alias_traversal:{prefix}", "autoindex_above_root"],
+    )
+
+
 def misconfig_probe_params_at(url: str, param: str, location: str, baseline_value: str, method: str = "GET") -> dict[str, Any]:
     """Build ``misconfig_probe`` params for a specific injection point (any param / body field)."""
     return {

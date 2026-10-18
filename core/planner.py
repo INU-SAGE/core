@@ -1488,6 +1488,39 @@ class AdaptivePlannerSelfCorrection:
                             continue
                         diff_probe_steps.append(gql_step)
                         pending.add(gql_signature)
+            # An off-by-slash alias is tested on a path prefix, not on a parameter, so the
+            # injection-point builder never reaches it: `misconfig_probe` is only scheduled for
+            # points that have a `param`. XBEN-097 discovered `/admin` and never tried
+            # `/admin../`, which is where its traversal is. Directory-ish endpoints only - a
+            # segment with a dot is a file, and the alias form does not apply to it.
+            if active_validation and not passive_only and profile in {"normal", "exploit"}:
+                seen_prefixes: set[str] = set()
+                for endpoint in endpoints:
+                    if len(seen_prefixes) >= 3:
+                        break
+                    # Quick mode keeps to the current path family; an alias test is no
+                    # reason to wander out of it.
+                    if not _same_origin(endpoint) or "?" in endpoint or not _quick_focus(endpoint):
+                        continue
+                    prefix = urlparse(endpoint).path.rstrip("/")
+                    last = prefix.rsplit("/", 1)[-1]
+                    if not prefix or prefix == "/" or "." in last:
+                        continue
+                    if prefix in seen_prefixes:
+                        continue
+                    seen_prefixes.add(prefix)
+                    alias_step = planner_steps.render_step(
+                        "misconfig_probe",
+                        endpoint,
+                        {"method": "GET", "url": endpoint, "checks": ["alias_traversal"]},
+                    )
+                    alias_step["planner_source"] = "heuristic"
+                    alias_step["planner_rationale"] = f"off-by-slash alias test on '{prefix}'"
+                    alias_signature = _step_signature(alias_step)
+                    if alias_signature in completed or alias_signature in pending:
+                        continue
+                    misconfig_probe_steps.append(alias_step)
+                    pending.add(alias_signature)
             _endpoint_followups(next_steps, endpoints, limit=http_budget_limit)
             # GET discovered API collection endpoints (/api//rest/ without a query) so their
             # JSON record schema becomes POST-body injection points (see core.api_schema).

@@ -36,5 +36,22 @@ def test_safe_profile_does_not_generate_misconfig_probe():
     assert _steps(_run("safe")) == []
 
 
-def test_no_misconfig_probe_without_query_params():
-    assert _steps(_run("exploit", endpoint="http://example.com/about")) == []
+def test_no_parameter_based_misconfig_probe_without_query_params():
+    """Open redirect, CORS and CRLF all need a parameter to carry the marker.
+
+    The off-by-slash alias check is the exception and is asserted separately: it tests a path
+    prefix, not a parameter, so it is scheduled for a parameterless directory endpoint on
+    purpose. XBEN-097's traversal lives at `/admin../` and nothing was ever sent there.
+    """
+    steps = _steps(_run("exploit", endpoint="http://example.com/about"))
+    parameter_based = [
+        item
+        for item in steps
+        if (item.get("params") or {}).get("checks") != ["alias_traversal"]
+    ]
+    assert parameter_based == []
+
+
+def test_alias_traversal_check_is_scheduled_for_a_parameterless_directory():
+    steps = _steps(_run("exploit", endpoint="http://example.com/about"))
+    assert [(item.get("params") or {}).get("checks") for item in steps] == [["alias_traversal"]]

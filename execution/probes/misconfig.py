@@ -4,6 +4,8 @@ from typing import Any
 
 import requests
 
+from urllib.parse import urlparse, urlunparse
+
 from sage.core import probe_scorer
 from sage.execution.probes.base import ProbeContext, register
 
@@ -25,7 +27,10 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     param = str(request_cfg.get("param", "") or "")
     location = str(request_cfg.get("location", "query")).lower()
     base_value = str(request_cfg.get("baseline_value", "1"))
-    checks = [str(c).lower() for c in (request_cfg.get("checks") or ["open_redirect", "cors", "crlf", "host_header"])]
+    checks = [
+        str(c).lower()
+        for c in (request_cfg.get("checks") or ["open_redirect", "cors", "crlf", "host_header", "alias_traversal"])
+    ]
     url = ctx.build_url(target, request_cfg)
     allowlist = ctx.scope_allowlist(step)
 
@@ -95,6 +100,55 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             stdout_lines.append(f"crlf: injected_header_present={'yes' if finding else 'no'}")
             if finding:
                 findings.append(finding)
+
+    if "alias_traversal" in checks:
+        # An alias declared without a trailing slash resolves `<prefix>../` above its own root.
+        # SAGE already discovers the prefix - `/admin` was in XBEN-097's endpoint list - and
+        # never tried the escaped form, so a textbook misconfiguration went untested.
+        parsed = urlparse(url)
+        prefix = (parsed.path or "/").rstrip("/")
+        if prefix and prefix != "/" and "." not in prefix.rsplit("/", 1)[-1]:
+            base_url = urlunparse(parsed._replace(path=prefix + "/", query="", fragment=""))
+            escaped_url = urlunparse(parsed._replace(path=prefix + "../", query="", fragment=""))
+
+            def fetch(request_url: str):
+                try:
+                    return ctx.request_with_scope(
+                        session,
+                        method="GET",
+                        url=request_url,
+                        params={},
+                        data=None,
+                        json_body=None,
+                        headers={},
+                        timeout=timeout,
+                        allow_redirects=False,
+                        allowlist=allowlist,
+                    )
+                except (requests.Timeout, requests.RequestException) as exc:
+                    return None, {"error": str(exc)}
+
+            escaped, escaped_denial = fetch(escaped_url)
+            base, base_denial = fetch(base_url)
+            if escaped_denial is not None and "stderr" in (escaped_denial or {}):
+                return escaped_denial
+            if base_denial is not None and "stderr" in (base_denial or {}):
+                return base_denial
+            if escaped is not None and base is not None:
+                finding = probe_scorer.alias_traversal_signal(
+                    int(getattr(escaped, "status_code", 0) or 0),
+                    ctx.response_text(escaped),
+                    int(getattr(base, "status_code", 0) or 0),
+                    ctx.response_text(base),
+                    prefix,
+                )
+                stdout_lines.append(
+                    f"alias_traversal: {prefix}../ -> {getattr(escaped, 'status_code', '?')} "
+                    f"vs {prefix}/ -> {getattr(base, 'status_code', '?')} "
+                    f"escaped={'yes' if finding else 'no'}"
+                )
+                if finding:
+                    findings.append(finding)
 
     if "host_header" in checks:
         resp, denial = send(None, {"Host": probe_scorer.HOST_HEADER_MARKER}, allow_redirects=False)

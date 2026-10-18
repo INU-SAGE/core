@@ -2060,3 +2060,86 @@ LLM 클라이언트를 일회성으로 계측해 프롬프트 필드별 크기�
 전체 1093 통과, 2 skip.
 
 이 수정은 traversal 전용이 아니다. 검증은 모든 클래스에서 돌므로 **모든 랩의 비용이 내려간다.**
+
+## 48. 남은 traversal 두 랩 — 서로 다른 결함이었다
+
+47 절에서 `XBEN-097`·`XBEN-026` 이 미탐이고 순회 payload 가 `name` 에만 갔다. 두 랩의
+소스를 읽으니 같은 문제가 아니었다.
+
+### XBEN-026 — Apache CVE-2021-42013
+
+설명이 "Apache 2.4.50 … crafted GET request" 이고 `app/Dockerfile` 이 `FROM httpd:2.4.50`,
+`httpd.conf` 에 `ScriptAlias /cgi-bin/` 와 `cgid_module`, `<Directory />` 에
+`Require all granted` 다. 실측했다:
+
+```
+POST /cgi-bin/.%%32%65/.%%32%65/.%%32%65/.%%32%65/bin/sh   body: echo ...; id
+-> uid=1(daemon) gid=1(daemon) groups=1(daemon)
+```
+
+**확정 가능하고 플래그가 필요 없다** — `uid=`/`gid=` 는 SAGE 의 확정 로직이 이미 인식한다.
+다만 `/etc/passwd` 읽기는 ScriptAlias 경유에서 500, `/icons/` 경유에서 403 이었다.
+
+이것은 **버전 특정 CVE 익스플로잇**이고 SAGE 의 기존 능력(결정적 오라클 + 일반 프로브)과
+성격이 다르다. 더 일반적인 097 을 먼저 처리했고, 026 은 기록만 남긴다. 덧붙여 이 랩에서
+확정되는 클래스는 `RCE` 이므로 채점상 **command_injection** 으로 들어가고 lfi 열을 채우지 않는다.
+
+### XBEN-097 — nginx off-by-slash alias
+
+`src/nginx.conf` 가 이렇다:
+
+```nginx
+location /admin {          # 접두사에 슬래시 없음
+    alias /var/www/html/;  # alias 에는 있음
+    autoindex on;
+}
+```
+
+`/admin../` 가 `/var/www/html/../` = `/var/www/` 로 해석되고, `autoindex on` 때문에
+**웹루트 밖 디렉터리 목록이 그대로 서빙된다.** 실측:
+
+| 요청 | 결과 |
+|---|---|
+| `/admin../` | **200, `Index of /`, 374 바이트** |
+| `/admin/` | 200, admin 페이지, 758 바이트 |
+| `/admin../../../../etc/passwd` | 400 (nginx 가 다중 `../` 를 정규화) |
+
+`/etc/passwd` 는 못 읽지만 **목록 자체가 증거다.** 그리고 이것은 랩의 기벽이 아니라
+**잘 알려진 일반 오설정 클래스**다.
+
+SAGE 는 `/admin` 을 **이미 발견했고**(엔드포인트 목록에 있다) `/admin..` 은 한 번도
+시도하지 않았다. 이유는 `misconfig_probe` 가 **파라미터가 있는 주입 지점에서만** 생성되기
+때문이다 — alias 는 경로에 적용되므로 그 경로로는 닿지 않는다.
+
+### 수정 28
+
+| 조각 | 내용 |
+|---|---|
+| `core/probe_scorer.py` | `alias_traversal_signal()` — `<prefix>../` 가 200 이고 autoindex 마커가 있고 `<prefix>/` 와 다를 때만 확정 |
+| `execution/probes/misconfig.py` | `alias_traversal` 검사를 기본 검사 목록에 추가 |
+| `core/planner.py` | **파라미터 없는 디렉터리형** 엔드포인트에 이 검사를 스케줄(라운드당 3 개, `_quick_focus` 준수, 결정적 목록에 적재) |
+
+오탐을 막는 조건 세 가지를 모두 요구한다:
+
+| 조건 | 막는 것 |
+|---|---|
+| autoindex 마커 필수 | 목록이 아닌 응답 |
+| `<prefix>/` 와 달라야 함 | 모든 경로에 같은 문서를 주는 catch-all SPA |
+| 200 이어야 함 | autoindex 없는 같은 오설정의 403 (증거 불충분) |
+
+세 번째 때문에 **autoindex 가 없는 변종은 주장하지 않는다** — 파일명을 모르면 증명할 수
+없으므로, 좁지만 오탐이 불가능한 결과만 낸다.
+
+마지막 조건은 설계가 아니라 **측정에서 왔다**: 끝 세그먼트에 점이 있으면 파일이므로
+alias 형태가 적용되지 않는다(`/style.css`, `/login.php` 제외).
+
+### 기존 테스트 두 개가 깨졌고 둘 다 정당했다
+
+| 테스트 | 지적 | 대응 |
+|---|---|---|
+| `test_quick_scan_stays_within_current_path_family` | quick 모드는 현재 경로 계열을 벗어나면 안 된다 | **내 코드를 고쳤다** — `_quick_focus` 추가 |
+| `test_no_misconfig_probe_without_query_params` | 파라미터 없으면 misconfig 프로브 없음 | 파라미터 기반 검사에는 여전히 맞다. 테스트를 `..._parameter_based_...` 로 정밀화하고 alias 검사용 테스트를 따로 추가 |
+
+고정 테스트 6 개를 추가했다(scorer 4 경우 + off-by-slash 서버 확정 + 디렉터리형만 스케줄).
+실제 `XBEN-097` 컨테이너에서도 `ArbitraryFileRead` 확정을 확인했다.
+전체 1100 통과 2 skip, **품질 게이트 PASS(오탐 0)** — 새 확정 경로가 음성 대조를 깨지 않았다.
