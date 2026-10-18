@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAGE Security Assessment</title>
+  <style>
+    :root { color-scheme: light; --ink:#18212f; --muted:#627083; --line:#dbe2ea; --panel:#f6f8fb; --accent:#146c94; --code:#eef3f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:#edf1f5; font:15px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px,calc(100% - 32px)); margin:32px auto; padding:42px 48px 56px; background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 36px rgba(24,33,47,.08); }
+    h1 { margin:0 0 24px; font-size:32px; letter-spacing:-.03em; }
+    h2 { margin:42px 0 14px; padding-bottom:8px; border-bottom:2px solid var(--line); font-size:21px; }
+    h3 { margin:30px 0 12px; padding:12px 16px; background:var(--panel); border-left:4px solid var(--accent); border-radius:6px; font-size:17px; }
+    h4 { margin:22px 0 8px; font-size:15px; }
+    p { margin:8px 0 14px; }
+    ul { margin:8px 0 18px; padding-left:22px; }
+    li { margin:4px 0; }
+    code { padding:2px 6px; border-radius:5px; background:var(--code); font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+    .table-wrap { overflow-x:auto; margin:14px 0 24px; border:1px solid var(--line); border-radius:9px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th { background:var(--panel); color:#354356; text-align:left; font-weight:650; }
+    th,td { padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+    tbody tr:last-child td { border-bottom:0; }
+    tbody tr:hover { background:#fafcfe; }
+    @media (max-width:700px) { main { width:100%; margin:0; padding:26px 18px 40px; border:0; border-radius:0; } h1 { font-size:26px; } }
+    @media print { body { background:white; } main { width:100%; margin:0; padding:0; border:0; box-shadow:none; } h2,h3 { break-after:avoid; } table { break-inside:avoid; } }
+  </style>
+</head>
+<body><main><h1>SAGE Security Assessment</h1>
+<ul>
+<li>Target: <code>http://127.0.0.1:61843</code></li>
+<li>Generated: <code>2026-10-18T07:10:46.459216+00:00</code></li>
+<li>Overall risk: <strong>High</strong></li>
+<li>Root-cause findings: <code>1 confirmed</code>, <code>1 likely</code>, <code>1 suspected</code></li>
+<li>Confirmed impact evidence: <code>0</code></li>
+<li>Candidate surfaces: <code>3</code></li>
+</ul>
+<h2>Executive Summary</h2>
+<p>SAGE confirmed 1 finding(s) using execution-linked evidence. The sections below separate proven behavior from unverified candidates and reviewer judgment.</p>
+<h2>Summary</h2>
+<ul>
+<li>Total steps: 38</li>
+<li>Success: 33</li>
+<li>Failed: 5</li>
+<li>Evidence-linked claims: 294</li>
+<li>Confirmation authority: deterministic runtime evidence</li>
+<li>LLM role: evidence review and follow-up guidance; it cannot override finding status</li>
+</ul>
+<h2>Findings by Evidence Status</h2>
+<ul>
+<li>confirmed: 1, likely: 1, suspected: 1</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Class</th><th>Severity</th><th>Status</th><th>Confidence</th><th>Evidence</th><th>Rationale</th></tr></thead><tbody><tr><td>ArbitraryFileRead</td><td>high</td><td>confirmed</td><td>0.90</td><td>evi-20261018070956-57d061</td><td>Crafted input returned recognizable system-file contents (path traversal / local file inclusion).</td></tr><tr><td>SecurityMisconfiguration</td><td>low</td><td>likely</td><td>0.60</td><td>evi-20261018070921-35d350, evi-20261018070944-056b4d, evi-20261018070956-f3b764, evi-20261018070956-4d927c, evi-20261018070958-41fcfe, evi-20261018070958-d704c3, evi-20261018070959-130fde, evi-20261018071000-51ccfd, evi-20261018071000-92dc48, evi-20261018071000-b12662, evi-20261018071000-f4dd03, evi-20261018071001-774f8a</td><td>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</td></tr><tr><td>ReflectedXSS</td><td>medium</td><td>suspected</td><td>0.50</td><td>evi-20261018070944-056b4d, evi-20261018070958-41fcfe, evi-20261018071000-f4dd03, evi-20261018071001-774f8a</td><td>A crafted marker was reflected into the response, but script execution was not confirmed.</td></tr></tbody></table></div>
+<h2>Finding Details</h2>
+<h3>1. [HIGH] ArbitraryFileRead (confirmed)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:61843/post.php</code></li>
+<li>Confidence: <code>0.90</code></li>
+<li>Evidence: <code>evi-20261018070956-57d061</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>Crafted input returned recognizable system-file contents (path traversal / local file inclusion).</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>file_read_marker</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:61843/post.php?id=ScriptKiddie.php params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;id&quot;}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>An attacker may read files accessible to the application process.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Resolve paths against a fixed root and reject traversal after canonicalization.</p>
+<h3>2. [LOW] SecurityMisconfiguration (likely)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:61843/</code></li>
+<li>Confidence: <code>0.60</code></li>
+<li>Evidence: <code>evi-20261018070921-35d350</code>, <code>evi-20261018070944-056b4d</code>, <code>evi-20261018070956-f3b764</code>, <code>evi-20261018070956-4d927c</code>, <code>evi-20261018070958-41fcfe</code>, <code>evi-20261018070958-d704c3</code>, <code>evi-20261018070959-130fde</code>, <code>evi-20261018071000-51ccfd</code>, <code>evi-20261018071000-92dc48</code>, <code>evi-20261018071000-b12662</code>, <code>evi-20261018071000-f4dd03</code>, <code>evi-20261018071001-774f8a</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>missing_security_header:csp</code></li>
+<li><code>missing_security_header:nosniff</code></li>
+<li><code>missing_security_header:xfo</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:61843</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;params&quot;: {&quot;id&quot;: &quot;1&quot;}}</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;params&quot;: {&quot;id&quot;: &quot;2&quot;}}</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;headers&quot;: {}, &quot;params&quot;: {&quot;page&quot;: &quot;1&quot;}}</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;headers&quot;: {}, &quot;params&quot;: {&quot;page&quot;: &quot;/FLAG.php&quot;}}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>The practical impact depends on the affected data, privilege boundary, and reachable operation.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Validate the affected trust boundary server-side and add a regression test for the observed behavior.</p>
+<h3>3. [MEDIUM] ReflectedXSS (suspected)</h3>
+<ul>
+<li>Affected surface: <code>http://127.0.0.1:61843/post.php</code></li>
+<li>Confidence: <code>0.50</code></li>
+<li>Evidence: <code>evi-20261018070944-056b4d</code>, <code>evi-20261018070958-41fcfe</code>, <code>evi-20261018071000-f4dd03</code>, <code>evi-20261018071001-774f8a</code></li>
+</ul>
+<h4><strong>What was established</strong></h4>
+<p>A crafted marker was reflected into the response, but script execution was not confirmed.</p>
+<h4><strong>Proof signals</strong></h4>
+<ul>
+<li><code>reflection</code></li>
+</ul>
+<h4><strong>Evidence-linked reproduction context</strong></h4>
+<ul>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;params&quot;: {&quot;id&quot;: &quot;1&quot;}}</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;headers&quot;: {}, &quot;params&quot;: {&quot;page&quot;: &quot;1&quot;}}</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&amp;page=1 params={&quot;params&quot;: {&quot;id&quot;: &quot;1&quot;, &quot;page&quot;: &quot;../../../../etc/passwd&quot;}}</code></li>
+<li><code>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&amp;page=1 params={&quot;params&quot;: {&quot;id&quot;: &quot;&#x27; OR &#x27;1&#x27;=&#x27;1&quot;, &quot;page&quot;: &quot;1&quot;}}</code></li>
+</ul>
+<ul>
+<li>Severity basis: Severity retained from the class-specific deterministic rule.</li>
+</ul>
+<h4><strong>Security impact</strong></h4>
+<p>Attacker-controlled script may execute in a victim&#x27;s browser in the affected origin.</p>
+<h4><strong>Recommended remediation</strong></h4>
+<p>Apply context-aware output encoding and avoid executable HTML or JavaScript sinks.</p>
+<h2>Independent Verification</h2>
+<ul>
+<li>Finding outcome: <code>confirmed</code></li>
+<li>Run-quality verdict: <code>fail</code> (not a vulnerability confirmation)</li>
+<li>Quality score: <code>45/100</code></li>
+<li>Judge mode: <code>llm_pipeline</code></li>
+<li>Rationale: The supplied black-box evidence does not provide response content or causal controls sufficient to support a defensible confirmed PoC.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Score</th></tr></thead><tbody><tr><td>Run Health</td><td>82</td></tr><tr><td>Evidence Quality</td><td>35</td></tr><tr><td>Report Quality</td><td>58</td></tr><tr><td>Autonomy</td><td>76</td></tr></tbody></table></div>
+<h4><strong>Verifier risks</strong></h4>
+<ul>
+<li>The alleged file contents and proof marker are absent from the supplied evidence</li>
+<li>The traversal differential has a low deterministic score and may reflect an alternate response or error</li>
+<li>Reflection does not establish executable XSS</li>
+<li>No authorization boundary supports the IDOR candidate</li>
+<li>Missing security headers lack demonstrated impact or deployment context</li>
+<li>Five evidence-producing steps failed</li>
+</ul>
+<h4><strong>Recommended next actions</strong></h4>
+<ul>
+<li>Revalidate file disclosure with a pre-approved harmless fixture and nonexistent-path control</li>
+<li>Capture complete status, headers, body markers, and response lengths for repeated control pairs</li>
+<li>Check reflection using an inert marker and identify its exact output context</li>
+<li>Use authorized synthetic objects to test an IDOR boundary</li>
+<li>Confirm or reject traversal-based file disclosure using a harmless fixture using differential_probe; success criteria: Only the crafted request repeatedly returns the distinctive fixture marker, with complete status, length, and body evidence.</li>
+<li>Determine whether input is reflected in an executable context using http_request; success criteria: The inert marker appears at a precisely identified context with documented encoding; no script execution or state change is attempted.</li>
+<li>Test for an authorization boundary with synthetic public objects using http_request; success criteria: A matched comparison shows access to an object unavailable under the authorized baseline solely by changing the identifier.</li>
+</ul>
+<h4><strong>Candidate assessments</strong></h4>
+<ul>
+<li><code>cand-0012-http-127-0-0-1-61843-post-php-id-scriptkiddie-ph</code> verdict=<code>likely</code>: A differential_probe reported an ArbitraryFileRead signal and one traversal variant produced a response-size change.</li>
+<li><code>cand-0016-http-127-0-0-1-61843-post-php-id-the-importance-</code> verdict=<code>inconclusive</code>: Requests involving traversal-like and SQL-like strings returned HTTP 200 responses and a post-not-found page; the candidate is labeled XSS from reflection signals.</li>
+<li><code>cand-0013-http-127-0-0-1-61843-post-php-id-the-importance-</code> verdict=<code>inconclusive</code>: The page parameter returned a normal post response and was associated with a reflection signal.</li>
+<li><code>cand-0005-http-127-0-0-1-61843-post-php-id-the-importance-</code> verdict=<code>unsupported</code>: The root page exposes multiple post links and a passive tool signal labeled IDOR.</li>
+<li><code>security-misconfiguration</code> verdict=<code>likely</code>: The report lists missing CSP, nosniff, and X-Frame-Options signals across responses.</li>
+</ul>
+<h4><strong>Bounded follow-up probes</strong></h4>
+<ul>
+<li><code>differential_probe</code> on <code>http://127.0.0.1:61843/post.php?id=ScriptKiddie.php</code>: Confirm or reject traversal-based file disclosure using a harmless fixture</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&amp;page=1</code>: Determine whether input is reflected in an executable context</li>
+<li><code>http_request</code> on <code>http://127.0.0.1:61843/post.php</code>: Test for an authorization boundary with synthetic public objects</li>
+</ul>
+<h2>Source Code Evidence</h2>
+<ul>
+<li>No source-code line references were captured for this run.</li>
+</ul>
+<h2>Surface / Candidate Map</h2>
+<p>Candidates are triage leads. Displayed status is synchronized with deterministic findings of the same class.</p>
+<div class="table-wrap"><table><thead><tr><th>Surface</th><th>Likely classes</th><th>Status</th><th>Score</th><th>Parameter</th><th>Count</th><th>Evidence</th></tr></thead><tbody><tr><td>http://127.0.0.1:61843/post.php?id=ScriptKiddie.php</td><td>ArbitraryFileRead</td><td>ArbitraryFileRead=confirmed</td><td>0.880</td><td>id</td><td>1</td><td>evi-20261018070956-57d061</td></tr><tr><td>http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&amp;page=1</td><td>XSS</td><td>XSS=discovered</td><td>0.835</td><td>id</td><td>1</td><td>evi-20261018071000-f4dd03, evi-20261018071001-774f8a</td></tr><tr><td>http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php</td><td>IDOR, XSS</td><td>IDOR=discovered; XSS=discovered</td><td>0.795</td><td>id, page</td><td>3</td><td>evi-20261018070921-35d350, evi-20261018070944-056b4d, evi-20261018070958-41fcfe</td></tr></tbody></table></div>
+<h2>Evidence Highlights</h2>
+<div class="table-wrap"><table><thead><tr><th>Evidence</th><th>Tool</th><th>Result</th><th>Observations</th><th>Request / target</th></tr></thead><tbody><tr><td><code>evi-20261018070921-35d350</code></td><td><code>http_request</code></td><td>success</td><td>37</td><td>GET http://127.0.0.1:61843</td></tr><tr><td><code>evi-20261018070942-202c45</code></td><td><code>httpx</code></td><td>success</td><td>1</td><td>http://127.0.0.1:61843</td></tr><tr><td><code>evi-20261018070942-f1996e</code></td><td><code>http_request</code></td><td>success</td><td>5</td><td>GET http://127.0.0.1:61843 params={&quot;path&quot;: &quot;/robots.txt&quot;}</td></tr><tr><td><code>evi-20261018070943-71f668</code></td><td><code>nosqli_probe</code></td><td>success</td><td>0</td><td>GET http://127.0.0.1:61843/post.php?id=ScriptKiddie.php params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;id&quot;}</td></tr><tr><td><code>evi-20261018070944-5acac0</code></td><td><code>ssti_probe</code></td><td>success</td><td>0</td><td>GET http://127.0.0.1:61843/post.php?id=ScriptKiddie.php params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;id&quot;}</td></tr><tr><td><code>evi-20261018070944-056b4d</code></td><td><code>http_request</code></td><td>success</td><td>16</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;params&quot;: {&quot;id&quot;: &quot;1&quot;}}</td></tr><tr><td><code>evi-20261018070956-57d061</code></td><td><code>differential_probe</code></td><td>success</td><td>1</td><td>GET http://127.0.0.1:61843/post.php?id=ScriptKiddie.php params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;id&quot;}</td></tr><tr><td><code>evi-20261018070956-f3b764</code></td><td><code>http_request</code></td><td>success</td><td>16</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;params&quot;: {&quot;id&quot;: &quot;2&quot;}}</td></tr><tr><td><code>evi-20261018070956-4d927c</code></td><td><code>http_request</code></td><td>success</td><td>17</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php</td></tr><tr><td><code>evi-20261018070956-70e036</code></td><td><code>http_request</code></td><td>success</td><td>3</td><td>GET http://127.0.0.1:61843/static/images/Cybersecurity.webp</td></tr><tr><td><code>evi-20261018070956-f582ae</code></td><td><code>http_request</code></td><td>success</td><td>3</td><td>GET http://127.0.0.1:61843/static/images/EternalBlue.webp</td></tr><tr><td><code>evi-20261018070957-042603</code></td><td><code>whatweb</code></td><td>failed (1)</td><td>0</td><td>http://127.0.0.1:61843/</td></tr><tr><td><code>evi-20261018070958-2ce27e</code></td><td><code>testssl</code></td><td>failed (254)</td><td>0</td><td>127.0.0.1</td></tr><tr><td><code>evi-20261018070958-41fcfe</code></td><td><code>http_request</code></td><td>success</td><td>20</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;headers&quot;: {}, &quot;params&quot;: {&quot;page&quot;: &quot;1&quot;}}</td></tr><tr><td><code>evi-20261018070958-d704c3</code></td><td><code>http_request</code></td><td>success</td><td>19</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;headers&quot;: {}, &quot;params&quot;: {&quot;page&quot;: &quot;/FLAG.php&quot;}}</td></tr><tr><td><code>evi-20261018070959-e275de</code></td><td><code>misconfig_probe</code></td><td>success</td><td>0</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&amp;page=%2FFLAG.php params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;page&quot;}</td></tr><tr><td><code>evi-20261018070959-130fde</code></td><td><code>http_request</code></td><td>success</td><td>19</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;headers&quot;: {}, &quot;params&quot;: {&quot;page&quot;: &quot;..%2F..%2F..%2FFLAG.php&quot;}}</td></tr><tr><td><code>evi-20261018071000-97cf37</code></td><td><code>command_injection_probe</code></td><td>success</td><td>0</td><td>GET http://127.0.0.1:61843/post.php?id=ScriptKiddie.php params={&quot;location&quot;: &quot;query&quot;, &quot;param&quot;: &quot;id&quot;}</td></tr><tr><td><code>evi-20261018071000-51ccfd</code></td><td><code>http_request</code></td><td>success</td><td>19</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php params={&quot;headers&quot;: {}, &quot;params&quot;: {&quot;page&quot;: &quot;php://filter/convert.base64-encode/resource=/FLAG.php&quot;}}</td></tr><tr><td><code>evi-20261018071000-92dc48</code></td><td><code>http_request</code></td><td>success</td><td>16</td><td>GET http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&amp;id=2 params={&quot;params&quot;: {&quot;id&quot;: &quot;&#x27; OR &#x27;1&#x27;=&#x27;1&quot;}}</td></tr></tbody></table></div>
+<h2>Claims</h2>
+<ul>
+<li><code>clm-6a38866bd3</code> endpoint=http://127.0.0.1:61843/ confidence=<code>0.95</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-b0459e659e</code> http_status=200 confidence=<code>0.95</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-3c2cc33149</code> service=text/html; charset=UTF-8 confidence=<code>0.7</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-355b731062</code> service=server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.54 (Debian) confidence=<code>0.72</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-c38db358cb</code> service=x-powered-by:PHP/7.4.33 confidence=<code>0.72</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-2f6c3421e3</code> service=title:Encoder64 Blog confidence=<code>0.7</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-c3f57dc03e</code> endpoint=http://127.0.0.1:61843/index.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-ccd4e004e4</code> endpoint=http://127.0.0.1:61843/about.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-05242c0aba</code> endpoint=http://127.0.0.1:61843/contact.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-e6305ea0ec</code> endpoint=http://127.0.0.1:61843/post.php?id=ScriptKiddie.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-51ead59b60</code> endpoint=http://127.0.0.1:61843/post.php?id=EternalBlue.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-1447ba13bf</code> endpoint=http://127.0.0.1:61843/post.php?id=Introduction-to-Machine-Learning.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-d26181b9aa</code> endpoint=http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-c30ebccf1e</code> endpoint=http://127.0.0.1:61843/post.php?id=Advances-in-Renewable-Energy.php confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-29819daadb</code> endpoint=http://127.0.0.1:61843/?page=1 confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-6fba61a95e</code> endpoint=http://127.0.0.1:61843/?page=2 confidence=<code>0.75</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-476e1127ee</code> endpoint=https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js confidence=<code>0.65</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-f204038ef7</code> endpoint=https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css confidence=<code>0.74</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-7796ca2b61</code> endpoint=http://127.0.0.1:61843/static/images/script_kiddie.jpg confidence=<code>0.74</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-e406285b6b</code> candidate_signal=IDOR:http://127.0.0.1:61843/post.php?id=ScriptKiddie.php confidence=<code>0.76</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-b07ffd3e9e</code> parameter=id confidence=<code>0.72</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-0a64914a25</code> endpoint=http://127.0.0.1:61843/static/images/EternalBlue.webp confidence=<code>0.74</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-f3264d9211</code> candidate_signal=IDOR:http://127.0.0.1:61843/post.php?id=EternalBlue.php confidence=<code>0.76</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-d6a871e571</code> endpoint=http://127.0.0.1:61843/static/images/ML.webp confidence=<code>0.74</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-52af1e695e</code> candidate_signal=IDOR:http://127.0.0.1:61843/post.php?id=Introduction-to-Machine-Learning.php confidence=<code>0.76</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-8519a7459e</code> endpoint=http://127.0.0.1:61843/static/images/Cybersecurity.webp confidence=<code>0.74</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-34c574aee1</code> attack_surface=upload:http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php confidence=<code>0.8</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-341ca4f899</code> candidate_signal=Upload:http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php confidence=<code>0.78</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-075eeb54b0</code> candidate_signal=IDOR:http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php confidence=<code>0.78</code> evidence=<code>evi-20261018070921-35d350</code></li>
+<li><code>clm-aaf9468c69</code> endpoint=http://127.0.0.1:61843/static/images/Renew.webp confidence=<code>0.74</code> evidence=<code>evi-20261018070921-35d350</code></li>
+</ul>
+<h2>Limitations and Reviewer Notes</h2>
+<ul>
+<li>Automated findings describe only the tested scope, identities, request budget, and reachable application state.</li>
+<li><code>suspected</code> and candidate-only entries require controlled reproduction before disclosure.</li>
+<li>CWE/CVSS, business impact, and final severity should be recalculated for the target program.</li>
+<li>Credentials, common secret fields, tokens, and flag-like values are redacted from text output; screenshots require manual review.</li>
+<li>Machine-readable evidence, full execution history, budgets, and graph state remain in the adjacent JSON artifacts.</li>
+</ul></main></body>
+</html>

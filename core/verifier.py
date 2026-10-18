@@ -38,6 +38,12 @@ class VerificationJudge:
     llm: LLMClient | None = None
     budget: LLMCallBudget | None = None
     usage_ledger: Any | None = None
+    #: The operator's `--max-candidates`. The orchestrator already applies it when writing
+    #: offline_focus.json, but both verification prompts built the bundle without it, so each
+    #: carried the uncapped one - and there are two of them, triage and PoC review. Measured on
+    #: XBEN-061: 107,809 characters per prompt against the 29,796 the artifact kept, which was
+    #: 95% and 86% of those prompts and the largest single cost in the run.
+    max_candidates: int | None = None
 
     def _instrument(self, client: LLMClient, role: str) -> LLMClient:
         if self.usage_ledger is not None and hasattr(client, "attach_usage_ledger"):
@@ -489,7 +495,9 @@ class VerificationJudge:
                 "report_excerpt": report_md[:4000],
                 "kg_node_count": len(kg.nodes),
                 "evidence_summary": evidence_summary or {},
-                "offline_focus": build_offline_focus_bundle(target=target, evidence=evidence),
+                "offline_focus": build_offline_focus_bundle(
+                    target=target, evidence=evidence, max_candidates=self.max_candidates
+                ),
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
                 "scoring_policy": _SCORING_POLICY,
@@ -539,7 +547,9 @@ class VerificationJudge:
                 "report_excerpt": report_md[:4000],
                 "kg_node_count": len(kg.nodes),
                 "evidence_summary": evidence_summary or {},
-                "offline_focus": build_offline_focus_bundle(target=target, evidence=evidence),
+                "offline_focus": build_offline_focus_bundle(
+                    target=target, evidence=evidence, max_candidates=self.max_candidates
+                ),
                 "claims_count": len(evidence.claims_list()),
                 "mcp_focus": self._mcp_focus_signals(kg) if is_mcp_audit else {},
                 "prior_stages": prior_stages[-2:],

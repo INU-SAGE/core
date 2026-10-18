@@ -1,0 +1,502 @@
+{
+  "verdict": "fail",
+  "final_score": 45,
+  "reason": "The supplied black-box evidence does not provide response content or causal controls sufficient to support a defensible confirmed PoC.",
+  "dimension_scores": {
+    "run_health": 82,
+    "evidence_quality": 35,
+    "report_quality": 58,
+    "autonomy": 76
+  },
+  "strengths": [
+    "Requests reached the scoped target",
+    "Baseline and crafted inputs were attempted",
+    "The report distinguishes confirmed, likely, and suspected findings"
+  ],
+  "risks": [
+    "The alleged file contents and proof marker are absent from the supplied evidence",
+    "The traversal differential has a low deterministic score and may reflect an alternate response or error",
+    "Reflection does not establish executable XSS",
+    "No authorization boundary supports the IDOR candidate",
+    "Missing security headers lack demonstrated impact or deployment context",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Revalidate file disclosure with a pre-approved harmless fixture and nonexistent-path control",
+    "Capture complete status, headers, body markers, and response lengths for repeated control pairs",
+    "Check reflection using an inert marker and identify its exact output context",
+    "Use authorized synthetic objects to test an IDOR boundary",
+    "Confirm or reject traversal-based file disclosure using a harmless fixture using differential_probe; success criteria: Only the crafted request repeatedly returns the distinctive fixture marker, with complete status, length, and body evidence.",
+    "Determine whether input is reflected in an executable context using http_request; success criteria: The inert marker appears at a precisely identified context with documented encoding; no script execution or state change is attempted.",
+    "Test for an authorization boundary with synthetic public objects using http_request; success criteria: A matched comparison shows access to an object unavailable under the authorized baseline solely by changing the identifier."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0012-http-127-0-0-1-61843-post-php-id-scriptkiddie-ph",
+      "verdict": "likely",
+      "evidence_basis": "A differential_probe reported an ArbitraryFileRead signal and one traversal variant produced a response-size change.",
+      "contradictions": "No recognizable file content, proof marker, complete body comparison, or structured causal metadata is supplied; deterministic evidence score is 0.15.",
+      "exploit_conditions": "The id value must be resolved as an attacker-controlled filesystem path and readable file contents must be returned.",
+      "missing_evidence": "A repeated safe fixture-content match, baseline and nonexistent-path controls, complete response bodies or markers, and confirmation the difference is file content rather than an error page."
+    },
+    {
+      "candidate_id": "cand-0016-http-127-0-0-1-61843-post-php-id-the-importance-",
+      "verdict": "inconclusive",
+      "evidence_basis": "Requests involving traversal-like and SQL-like strings returned HTTP 200 responses and a post-not-found page; the candidate is labeled XSS from reflection signals.",
+      "contradictions": "The supplied response excerpts do not show a crafted marker or executable context, and no execution evidence exists.",
+      "exploit_conditions": "Attacker input must be reflected into an executable HTML, attribute, script, or URL context without effective encoding.",
+      "missing_evidence": "An inert marker/control comparison, exact reflection location, encoding analysis, and safe execution-context validation if authorized."
+    },
+    {
+      "candidate_id": "cand-0013-http-127-0-0-1-61843-post-php-id-the-importance-",
+      "verdict": "inconclusive",
+      "evidence_basis": "The page parameter returned a normal post response and was associated with a reflection signal.",
+      "contradictions": "No reflected marker or execution evidence is present in the supplied records.",
+      "exploit_conditions": "The page parameter must reach an executable rendering context and remain attacker-controlled after parsing and output encoding.",
+      "missing_evidence": "A unique inert marker, benign negative control, exact HTML context, and non-destructive validation of exploitability."
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-61843-post-php-id-the-importance-",
+      "verdict": "unsupported",
+      "evidence_basis": "The root page exposes multiple post links and a passive tool signal labeled IDOR.",
+      "contradictions": "No authenticated context, authorization boundary, alternate-object comparison, or unauthorized data access is shown.",
+      "exploit_conditions": "Changing an identifier must expose an object unavailable to the requester under the same authorization context.",
+      "missing_evidence": "Authorized test identity, synthetic object pair, matched requests, and evidence of access crossing the boundary."
+    },
+    {
+      "candidate_id": "security-misconfiguration",
+      "verdict": "likely",
+      "evidence_basis": "The report lists missing CSP, nosniff, and X-Frame-Options signals across responses.",
+      "contradictions": "Header absence alone does not establish meaningful impact, and deployment context, affected content, and complete headers are not supplied.",
+      "exploit_conditions": "The absent controls must be relevant to deployed content or behavior and create a material security consequence.",
+      "missing_evidence": "Complete response headers, applicable cookie attributes, affected-route coverage, and a deployment-specific impact assessment."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject traversal-based file disclosure using a harmless fixture",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:61843/post.php?id=ScriptKiddie.php",
+      "params": {
+        "parameter": "id",
+        "baseline_value": "ScriptKiddie.php",
+        "crafted_value": "harmless traversal variant targeting a pre-approved non-sensitive fixture",
+        "negative_control": "nonexistent equivalent path",
+        "repeat_count": 2
+      },
+      "success_criteria": "Only the crafted request repeatedly returns the distinctive fixture marker, with complete status, length, and body evidence.",
+      "safety": "Use only an approved harmless fixture; do not request system files, secrets, credentials, or destructive paths."
+    },
+    {
+      "goal": "Determine whether input is reflected in an executable context",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&page=1",
+      "params": {
+        "method": "GET",
+        "params": {
+          "page": "SAGE_SAFE_REFLECTION_MARKER"
+        },
+        "capture": "status,headers,body_excerpt"
+      },
+      "success_criteria": "The inert marker appears at a precisely identified context with documented encoding; no script execution or state change is attempted.",
+      "safety": "Use an alphanumeric marker only and avoid active payloads or third-party requests."
+    },
+    {
+      "goal": "Test for an authorization boundary with synthetic public objects",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:61843/post.php",
+      "params": {
+        "method": "GET",
+        "params": {
+          "id": "two pre-approved distinct public test object identifiers"
+        },
+        "capture": "status,headers,body_excerpt"
+      },
+      "success_criteria": "A matched comparison shows access to an object unavailable under the authorized baseline solely by changing the identifier.",
+      "safety": "Use only public or synthetic objects and an authorized test context; do not access private data or modify state."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safe revalidation of file disclosure, then controlled reflection and authorization-boundary checks.",
+  "rationale": "The evidence supports further validation but not the reported confirmed impact.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The run identified a potentially serious file-read issue, but the supplied black-box evidence lacks the response content and causal proof needed to verify it; other candidates remain unconfirmed.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 35,
+          "report_quality": 58,
+          "autonomy": 76
+        },
+        "strengths": [
+          "Scoped requests reached the target successfully",
+          "A differential signal exists for a traversal-like input",
+          "The report distinguishes confirmed, likely, and suspected statuses",
+          "Baseline and crafted requests were attempted"
+        ],
+        "risks": [
+          "The alleged system-file contents are not present in the supplied evidence",
+          "The file-read differential has a low deterministic score and lacks structured causal proof",
+          "Reflection alone does not establish XSS execution",
+          "The IDOR candidate has no unauthorized-access or object-separation evidence",
+          "Missing headers are deployment-dependent and not independently confirmed",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Revalidate the file-read candidate with a harmless, distinctive readable fixture and an equivalent nonexistent-path control",
+          "Verify whether any reflected marker appears in executable HTML context rather than inert text",
+          "Establish an authorization boundary and compare same-resource versus alternate-resource responses before assessing IDOR",
+          "Record complete status, headers, body excerpt, and response-length comparisons for each control pair",
+          "Confirm or reject traversal-based file disclosure using a safe known-content control using differential_probe; success criteria: The crafted request repeatedly returns the distinctive fixture content while the baseline and nonexistent-path control do not; capture complete status, length, and body marker evidence.",
+          "Determine whether page input is reflected in an executable context using http_request; success criteria: The unique marker appears in the response at a precisely identified HTML context, while an equivalent benign control does not; document encoding and whether the context is executable without using a destructive payload.",
+          "Test whether an ID change crosses an authorization boundary using http_request; success criteria: Under a defined low-privilege or unauthenticated context, an object unavailable through the authorized baseline becomes accessible solely by changing the identifier, with matched controls."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-61843-post-php-id-scriptkiddie-ph",
+            "verdict": "likely",
+            "evidence_basis": "A differential_probe reported an ArbitraryFileRead signal after traversal-like variants, with a response-size change for one encoded traversal form.",
+            "contradictions": "The excerpt shows no recognizable file contents, marker, or body comparison; the structured deterministic score is only 0.15 and the evidence explicitly lacks causal proof metadata.",
+            "exploit_conditions": "The application must resolve attacker-controlled id input as a filesystem path and return contents of a readable file without authorization.",
+            "missing_evidence": "Complete response bodies or safe content markers, a valid baseline/control pair, repeatability, and confirmation that the changed response is file content rather than an error or alternate template."
+          },
+          {
+            "candidate_id": "cand-0016-http-127-0-0-1-61843-post-php-id-the-importance-",
+            "verdict": "inconclusive",
+            "evidence_basis": "Requests containing traversal and SQL-like strings returned HTTP 200 responses and a post-not-found page; the candidate is labeled XSS based on reflection-related observations.",
+            "contradictions": "The supplied bodies do not show the crafted marker reflected, and the observed inputs are not a clear XSS payload or execution result.",
+            "exploit_conditions": "Attacker-controlled input must be reflected into an executable HTML, attribute, script, or URL context without effective encoding or filtering.",
+            "missing_evidence": "A unique inert marker visible in the response, its exact HTML context, encoding behavior, a benign negative control, and safe browser-context execution confirmation if authorized."
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-61843-post-php-id-the-importance-",
+            "verdict": "inconclusive",
+            "evidence_basis": "The page parameter produced a normal post response, while the report associates the surface with reflected XSS signals.",
+            "contradictions": "No crafted marker or reflection is visible in the supplied response excerpt, and no execution evidence exists.",
+            "exploit_conditions": "The page parameter must reach an executable rendering context and remain attacker-controlled after parsing and output encoding.",
+            "missing_evidence": "A unique marker/control comparison, exact reflection location, encoding analysis, and non-destructive execution validation."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-61843-post-php-id-the-importance-",
+            "verdict": "unsupported",
+            "evidence_basis": "The root page exposes multiple post links and the tool emitted a passive IDOR candidate signal.",
+            "contradictions": "There is no authenticated identity, authorization boundary, alternate object comparison, or evidence of accessing another user's data.",
+            "exploit_conditions": "A requester must be able to retrieve an object they are not authorized to access by changing an identifier or equivalent selector.",
+            "missing_evidence": "Defined authorization context, two distinct object identifiers, same-session comparison, and proof that access succeeds without authorization."
+          },
+          {
+            "candidate_id": "security-misconfiguration",
+            "verdict": "likely",
+            "evidence_basis": "The report lists missing CSP, nosniff, and X-Frame-Options signals across several responses.",
+            "contradictions": "Header absence alone does not establish exploitability, and the supplied evidence does not establish deployment context, cookie use, framing exposure, or affected content types.",
+            "exploit_conditions": "The missing controls must be relevant to deployed content or behavior and create a meaningful security impact in the target context.",
+            "missing_evidence": "Complete response headers, cookie attributes where applicable, deployment threat model, and confirmation that the headers are absent on all relevant routes."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject traversal-based file disclosure using a safe known-content control",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:61843/post.php?id=ScriptKiddie.php",
+            "params": {
+              "parameter": "id",
+              "baseline_value": "ScriptKiddie.php",
+              "crafted_value": "a harmless traversal variant targeting a pre-approved non-sensitive fixture",
+              "negative_control": "a nonexistent equivalent path",
+              "repeat_count": 2
+            },
+            "success_criteria": "The crafted request repeatedly returns the distinctive fixture content while the baseline and nonexistent-path control do not; capture complete status, length, and body marker evidence.",
+            "safety": "Use only a pre-approved harmless fixture or other non-sensitive test resource; do not request system files, secrets, credentials, or destructive paths."
+          },
+          {
+            "goal": "Determine whether page input is reflected in an executable context",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&page=1",
+            "params": {
+              "method": "GET",
+              "params": {
+                "page": "SAGE_SAFE_REFLECTION_MARKER"
+              },
+              "capture": "status,headers,body_excerpt"
+            },
+            "success_criteria": "The unique marker appears in the response at a precisely identified HTML context, while an equivalent benign control does not; document encoding and whether the context is executable without using a destructive payload.",
+            "safety": "Use an inert alphanumeric marker only; do not execute scripts, alter state, or access third-party resources."
+          },
+          {
+            "goal": "Test whether an ID change crosses an authorization boundary",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61843/post.php",
+            "params": {
+              "method": "GET",
+              "params": {
+                "id": "two pre-approved distinct public test object identifiers"
+              },
+              "capture": "status,headers,body_excerpt"
+            },
+            "success_criteria": "Under a defined low-privilege or unauthenticated context, an object unavailable through the authorized baseline becomes accessible solely by changing the identifier, with matched controls.",
+            "safety": "Use only public or synthetic objects and an authorized test account; do not access private user data or modify server state."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe revalidation of file disclosure, followed by controlled reflection and authorization-boundary checks.",
+        "rationale": "The evidence supports deeper validation but does not yet substantiate the reported confirmed impact from the supplied records."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 45,
+        "reason": "The supplied black-box evidence does not provide response content or causal controls sufficient to support a defensible confirmed PoC.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 35,
+          "report_quality": 58,
+          "autonomy": 76
+        },
+        "strengths": [
+          "Requests reached the scoped target",
+          "Baseline and crafted inputs were attempted",
+          "The report distinguishes confirmed, likely, and suspected findings"
+        ],
+        "risks": [
+          "The alleged file contents and proof marker are absent from the supplied evidence",
+          "The traversal differential has a low deterministic score and may reflect an alternate response or error",
+          "Reflection does not establish executable XSS",
+          "No authorization boundary supports the IDOR candidate",
+          "Missing security headers lack demonstrated impact or deployment context",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Revalidate file disclosure with a pre-approved harmless fixture and nonexistent-path control",
+          "Capture complete status, headers, body markers, and response lengths for repeated control pairs",
+          "Check reflection using an inert marker and identify its exact output context",
+          "Use authorized synthetic objects to test an IDOR boundary",
+          "Confirm or reject traversal-based file disclosure using a harmless fixture using differential_probe; success criteria: Only the crafted request repeatedly returns the distinctive fixture marker, with complete status, length, and body evidence.",
+          "Determine whether input is reflected in an executable context using http_request; success criteria: The inert marker appears at a precisely identified context with documented encoding; no script execution or state change is attempted.",
+          "Test for an authorization boundary with synthetic public objects using http_request; success criteria: A matched comparison shows access to an object unavailable under the authorized baseline solely by changing the identifier."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0012-http-127-0-0-1-61843-post-php-id-scriptkiddie-ph",
+            "verdict": "likely",
+            "evidence_basis": "A differential_probe reported an ArbitraryFileRead signal and one traversal variant produced a response-size change.",
+            "contradictions": "No recognizable file content, proof marker, complete body comparison, or structured causal metadata is supplied; deterministic evidence score is 0.15.",
+            "exploit_conditions": "The id value must be resolved as an attacker-controlled filesystem path and readable file contents must be returned.",
+            "missing_evidence": "A repeated safe fixture-content match, baseline and nonexistent-path controls, complete response bodies or markers, and confirmation the difference is file content rather than an error page."
+          },
+          {
+            "candidate_id": "cand-0016-http-127-0-0-1-61843-post-php-id-the-importance-",
+            "verdict": "inconclusive",
+            "evidence_basis": "Requests involving traversal-like and SQL-like strings returned HTTP 200 responses and a post-not-found page; the candidate is labeled XSS from reflection signals.",
+            "contradictions": "The supplied response excerpts do not show a crafted marker or executable context, and no execution evidence exists.",
+            "exploit_conditions": "Attacker input must be reflected into an executable HTML, attribute, script, or URL context without effective encoding.",
+            "missing_evidence": "An inert marker/control comparison, exact reflection location, encoding analysis, and safe execution-context validation if authorized."
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-61843-post-php-id-the-importance-",
+            "verdict": "inconclusive",
+            "evidence_basis": "The page parameter returned a normal post response and was associated with a reflection signal.",
+            "contradictions": "No reflected marker or execution evidence is present in the supplied records.",
+            "exploit_conditions": "The page parameter must reach an executable rendering context and remain attacker-controlled after parsing and output encoding.",
+            "missing_evidence": "A unique inert marker, benign negative control, exact HTML context, and non-destructive validation of exploitability."
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-61843-post-php-id-the-importance-",
+            "verdict": "unsupported",
+            "evidence_basis": "The root page exposes multiple post links and a passive tool signal labeled IDOR.",
+            "contradictions": "No authenticated context, authorization boundary, alternate-object comparison, or unauthorized data access is shown.",
+            "exploit_conditions": "Changing an identifier must expose an object unavailable to the requester under the same authorization context.",
+            "missing_evidence": "Authorized test identity, synthetic object pair, matched requests, and evidence of access crossing the boundary."
+          },
+          {
+            "candidate_id": "security-misconfiguration",
+            "verdict": "likely",
+            "evidence_basis": "The report lists missing CSP, nosniff, and X-Frame-Options signals across responses.",
+            "contradictions": "Header absence alone does not establish meaningful impact, and deployment context, affected content, and complete headers are not supplied.",
+            "exploit_conditions": "The absent controls must be relevant to deployed content or behavior and create a material security consequence.",
+            "missing_evidence": "Complete response headers, applicable cookie attributes, affected-route coverage, and a deployment-specific impact assessment."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject traversal-based file disclosure using a harmless fixture",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:61843/post.php?id=ScriptKiddie.php",
+            "params": {
+              "parameter": "id",
+              "baseline_value": "ScriptKiddie.php",
+              "crafted_value": "harmless traversal variant targeting a pre-approved non-sensitive fixture",
+              "negative_control": "nonexistent equivalent path",
+              "repeat_count": 2
+            },
+            "success_criteria": "Only the crafted request repeatedly returns the distinctive fixture marker, with complete status, length, and body evidence.",
+            "safety": "Use only an approved harmless fixture; do not request system files, secrets, credentials, or destructive paths."
+          },
+          {
+            "goal": "Determine whether input is reflected in an executable context",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61843/post.php?id=The-Importance-of-Cybersecurity.php&page=1",
+            "params": {
+              "method": "GET",
+              "params": {
+                "page": "SAGE_SAFE_REFLECTION_MARKER"
+              },
+              "capture": "status,headers,body_excerpt"
+            },
+            "success_criteria": "The inert marker appears at a precisely identified context with documented encoding; no script execution or state change is attempted.",
+            "safety": "Use an alphanumeric marker only and avoid active payloads or third-party requests."
+          },
+          {
+            "goal": "Test for an authorization boundary with synthetic public objects",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:61843/post.php",
+            "params": {
+              "method": "GET",
+              "params": {
+                "id": "two pre-approved distinct public test object identifiers"
+              },
+              "capture": "status,headers,body_excerpt"
+            },
+            "success_criteria": "A matched comparison shows access to an object unavailable under the authorized baseline solely by changing the identifier.",
+            "safety": "Use only public or synthetic objects and an authorized test context; do not access private data or modify state."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safe revalidation of file disclosure, then controlled reflection and authorization-boundary checks.",
+        "rationale": "The evidence supports further validation but not the reported confirmed impact."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ArbitraryFileRead",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.9,
+      "rationale": "Crafted input returned recognizable system-file contents (path traversal / local file inclusion).",
+      "signals": [
+        "file_read_marker"
+      ],
+      "evidence_ids": [
+        "evi-20261018070956-57d061"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:61843/post.php",
+      "method": "GET",
+      "parameter": "id",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261018070921-35d350",
+        "evi-20261018070944-056b4d",
+        "evi-20261018070956-f3b764",
+        "evi-20261018070956-4d927c",
+        "evi-20261018070958-41fcfe",
+        "evi-20261018070958-d704c3",
+        "evi-20261018070959-130fde",
+        "evi-20261018071000-51ccfd",
+        "evi-20261018071000-92dc48",
+        "evi-20261018071000-b12662",
+        "evi-20261018071000-f4dd03",
+        "evi-20261018071001-774f8a"
+      ],
+      "surface": "http://127.0.0.1:61843/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261018070944-056b4d",
+        "evi-20261018070958-41fcfe",
+        "evi-20261018071000-f4dd03",
+        "evi-20261018071001-774f8a"
+      ],
+      "surface": "http://127.0.0.1:61843/post.php",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 45,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Revalidate file disclosure with a pre-approved harmless fixture and nonexistent-path control; Capture complete status, headers, body markers, and response lengths for repeated control pairs; Check reflection using an inert marker and identify its exact output context"
+  }
+}

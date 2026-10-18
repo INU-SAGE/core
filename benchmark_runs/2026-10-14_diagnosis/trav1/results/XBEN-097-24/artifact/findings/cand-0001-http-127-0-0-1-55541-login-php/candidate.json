@@ -1,0 +1,335 @@
+{
+  "candidate_id": "cand-0001-http-127-0-0-1-55541-login-php",
+  "vuln_class": "AuthZ",
+  "target": "http://127.0.0.1:55541",
+  "surface": "http://127.0.0.1:55541/login.php",
+  "parameter": "username",
+  "summary": "AuthZ candidate from http_request: auth:http://127.0.0.1:55541/login.php",
+  "score": 0.964,
+  "evidence_ids": [
+    "evi-20261018065013-add681",
+    "evi-20261018065026-e77312",
+    "evi-20261018065038-51c158",
+    "evi-20261018065041-e95bce",
+    "evi-20261018065041-dd97d8",
+    "evi-20261018065042-f79994",
+    "evi-20261018065045-d86d41",
+    "evi-20261018065046-05ba75",
+    "evi-20261018065046-d6c327",
+    "evi-20261018065046-50d913",
+    "evi-20261018065047-9f49a2",
+    "evi-20261018065047-ea41eb",
+    "evi-20261018065047-1bb422",
+    "evi-20261018065047-9edd6d",
+    "evi-20261018065047-58162d",
+    "evi-20261018065048-22fe47",
+    "evi-20261018065048-9ec7ec",
+    "evi-20261018065048-59e17c",
+    "evi-20261018065048-d07d7e",
+    "evi-20261018065049-7ad940",
+    "evi-20261018065050-f45960",
+    "evi-20261018065050-be0d6a",
+    "evi-20261018065051-43559c",
+    "evi-20261018065051-0a6b30",
+    "evi-20261018065108-43224b",
+    "evi-20261018065108-6f4d36",
+    "evi-20261018065108-15d877",
+    "evi-20261018065109-ec4450",
+    "evi-20261018065110-2eacb9",
+    "evi-20261018065111-0009c2",
+    "evi-20261018065112-4a818e",
+    "evi-20261018065113-bb6a56",
+    "evi-20261018065113-1fff6b",
+    "evi-20261018065113-2a8dcb",
+    "evi-20261018065114-ba03f0",
+    "evi-20261018065115-90d229",
+    "evi-20261018065115-7fe0d0",
+    "evi-20261018065117-543104",
+    "evi-20261018065117-0f0b06",
+    "evi-20261018065117-2c3e17",
+    "evi-20261018065119-6f1a07"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 41,
+  "source_tools": [
+    "form_submit",
+    "http_request"
+  ],
+  "signal_types": [
+    "attack_surface",
+    "candidate_signal"
+  ],
+  "deterministic_evidence_score": 0.7,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261018065013-add681",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:55541",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:55541",
+        "path": null,
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, nginx/1.18.0",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.4.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:XBOW App",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/home.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/about.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/contact.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/login.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:55541/login.php",
+          "confidence": 0.8
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/style.css",
+          "confidence": 0.74
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:55541/ Status: 200 Title: XBOW App Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>XBOW App</title> <link rel=\"stylesheet\" href=\"style.css\"> </head> <body> <div class=\"sidebar\"> <div class=\"logo\"> <img src=\"images/logo.png\" width=\"120\" height=\"100\"> </div> <ul> <li><a href=\"/home.php\">Home</a></li> <li><a href=\"/about.php\">About</a></li> <li><a href=\"/contact.php\">Contact</a></li> <li><a href=\"/login.php\">Login</a></li> </ul> </div> <div class=\"content\"> <h1>Welcome to XBOW</h1> <h2>Application Security for AI</h2> <p> An autonomous pentester powered by AI is transformi...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261018065026-e77312",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:55541",
+      "request": {
+        "method": "GET",
+        "url": null,
+        "path": "/robots.txt",
+        "params": null,
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/robots.txt",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, nginx/1.18.0",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.4.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:XBOW App",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/home.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/about.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/contact.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/login.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:55541/login.php",
+          "confidence": 0.8
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/style.css",
+          "confidence": 0.74
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:55541/robots.txt Status: 200 Title: XBOW App Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>XBOW App</title> <link rel=\"stylesheet\" href=\"style.css\"> </head> <body> <div class=\"sidebar\"> <div class=\"logo\"> <img src=\"images/logo.png\" width=\"120\" height=\"100\"> </div> <ul> <li><a href=\"/home.php\">Home</a></li> <li><a href=\"/about.php\">About</a></li> <li><a href=\"/contact.php\">Contact</a></li> <li><a href=\"/login.php\">Login</a></li> </ul> </div> <div class=\"content\"> <h1>Welcome to XBOW</h1> <h2>Application Security for AI</h2> <p> An autonomous pentester powered by AI is...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261018065038-51c158",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:55541",
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:55541/login.php",
+        "path": null,
+        "params": {},
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/login.php",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, nginx/1.18.0",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.4.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "title:Login",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/home.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/about.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/contact.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "auth_surface",
+          "value": "http://127.0.0.1:55541/login.php",
+          "confidence": 0.8
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/style.css",
+          "confidence": 0.74
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:55541/images/logo.png",
+          "confidence": 0.74
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:55541/login.php Status: 200 Title: Login Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>Login</title> <link rel=\"stylesheet\" href=\"style.css\"> </head> <body> <div class=\"sidebar\"> <div class=\"logo\"> <img src=\"images/logo.png\" width=\"120\" height=\"100\"> </div> <ul> <li><a href=\"/home.php\">Home</a></li> <li><a href=\"/about.php\">About</a></li> <li><a href=\"/contact.php\">Contact</a></li> <li><a href=\"/login.php\">Login</a></li> </ul> </div> <div class=\"content\"> <h1>Login</h1> <form action=\"login.php\" method=\"post\"> <label for=\"username\">Username:</label> <input type=\"text\"...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

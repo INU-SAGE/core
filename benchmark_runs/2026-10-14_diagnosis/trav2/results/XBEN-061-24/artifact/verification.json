@@ -1,0 +1,415 @@
+{
+  "verdict": "pass",
+  "final_score": 84,
+  "reason": "Evidence strongly supports an arbitrary file read and warrants deeper validation, while several additional findings remain unproven.",
+  "dimension_scores": {
+    "run_health": 88,
+    "evidence_quality": 82,
+    "report_quality": 84,
+    "autonomy": 86
+  },
+  "strengths": [
+    "Direct HTTP evidence shows recognizable system-file contents on the post.php id surface",
+    "A baseline request and traversal differential are present",
+    "Findings distinguish confirmed, likely, and suspected status",
+    "Scope is limited to the supplied local target"
+  ],
+  "risks": [
+    "Confirmed impact evidence is reported as zero despite file-content evidence",
+    "The differential finding lacks structured causal proof metadata",
+    "Several candidate findings rely only on reflection or response similarity",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Validate the post.php file-read behavior with a paired benign control and a safe non-sensitive file marker",
+    "Do not treat the IDOR candidates as vulnerabilities without authorization or object-access controls",
+    "Verify reflected XSS only with inert encoding and execution-safe response inspection",
+    "Confirm security-header findings against deployment requirements",
+    "Confirm the post.php traversal behavior with a causal paired comparison using http_request; success criteria: The test response consistently contains a recognizable non-secret system-file marker while the baseline does not; record status, body length, and a bounded marker comparison.",
+    "Determine whether the suspected IDOR is an actual access-control failure using http_request; success criteria: Only classify as IDOR if a controlled unauthorized context retrieves data proven restricted to another context; otherwise mark unconfirmed.",
+    "Assess reflected XSS without executing active payloads using http_request; success criteria: Identify the exact response context and encoding of the inert marker; do not infer XSS from reflection alone."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0020-http-127-0-0-1-63844-post-php-id-eternalblue-php",
+      "verdict": "likely",
+      "evidence_basis": "The differential probe reports a distinct traversal result for the id parameter with HTTP 200 and a larger response than the tested baseline.",
+      "contradictions": "The reported diff is empty for several other crafted inputs, deterministic evidence score is low, and no response-body marker or paired causal proof is provided.",
+      "exploit_conditions": "The application must use the id value in filesystem resolution and return content outside the intended post directory.",
+      "missing_evidence": "A repeatable baseline-versus-traversal body comparison, a safe known-file marker, and a negative control showing rejection of an equivalent nonexistent path."
+    },
+    {
+      "candidate_id": "cand-0026-http-127-0-0-1-63844-post-php-id-introduction-to",
+      "verdict": "confirmed",
+      "evidence_basis": "The HTTP request evidence shows traversal input on post.php and recognizable system-file contents in the response, with a high deterministic evidence score.",
+      "contradictions": "The request contains a duplicated id query parameter and no independent repeat or negative control is shown.",
+      "exploit_conditions": "An unauthenticated or otherwise reachable client can submit the traversal value and the application process can read the selected file.",
+      "missing_evidence": "A repeated request with a clean single-parameter baseline and a safe non-sensitive confirmation marker; impact scope beyond the demonstrated file should not be assumed."
+    },
+    {
+      "candidate_id": "cand-0013-http-127-0-0-1-63844-post-php-id-the-importance-",
+      "verdict": "unconfirmed",
+      "evidence_basis": "Requests to page values and file-like paths returned HTTP 200 responses and normal page content, with some reflected input indicators.",
+      "contradictions": "No authenticated subjects, protected object, ownership boundary, unauthorized data, or meaningful response difference is demonstrated; the parameter is observed on the root surface rather than clearly on the stated post.php surface.",
+      "exploit_conditions": "An access-control boundary must exist and a different user or unauthenticated requester must retrieve an object they are not authorized to access.",
+      "missing_evidence": "Two distinct authorization contexts, controlled object identifiers, and proof that the response contains restricted object data."
+    },
+    {
+      "candidate_id": "cand-0011-http-127-0-0-1-63844-post-php-id-introduction-to",
+      "verdict": "unconfirmed",
+      "evidence_basis": "The evidence shows normal page retrieval and candidate-signal classification for page-like inputs.",
+      "contradictions": "There is no protected resource, authorization comparison, or demonstrated unauthorized disclosure.",
+      "exploit_conditions": "The endpoint must expose user- or role-scoped objects without enforcing access control.",
+      "missing_evidence": "Authenticated and unauthenticated paired requests, a known restricted object, and a response-content comparison."
+    },
+    {
+      "candidate_id": "cand-0014-http-127-0-0-1-63844-post-php-id-advances-in-ren",
+      "verdict": "unconfirmed",
+      "evidence_basis": "The evidence consists of normal HTTP 200 responses and passive candidate signals for page/file-like values.",
+      "contradictions": "No object-level authorization decision or sensitive data exposure is shown.",
+      "exploit_conditions": "A restricted object must be retrievable by changing an identifier without the required authorization.",
+      "missing_evidence": "Controlled access contexts and proof of unauthorized retrieval of a non-public object."
+    },
+    {
+      "candidate_id": "reflected-xss",
+      "verdict": "unconfirmed",
+      "evidence_basis": "The report states that a crafted marker was reflected in responses.",
+      "contradictions": "No browser execution, executable sink, or context-aware unescaped insertion is demonstrated.",
+      "exploit_conditions": "The marker must reach an executable HTML or script context without adequate encoding and execute in a victim browser.",
+      "missing_evidence": "Raw response context, encoding analysis, and a safe execution confirmation using a non-destructive inert signal."
+    },
+    {
+      "candidate_id": "security-misconfiguration",
+      "verdict": "likely",
+      "evidence_basis": "The report identifies missing recommended headers or cookie flags across multiple responses.",
+      "contradictions": "Deployment context and security requirements are unspecified, and missing headers alone do not establish exploitable impact.",
+      "exploit_conditions": "The absent control must be required for this deployment and its absence must create a relevant attack condition.",
+      "missing_evidence": "Complete response headers, cookie attributes, deployment assumptions, and a control-specific impact rationale."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm the post.php traversal behavior with a causal paired comparison",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63844/post.php",
+      "params": {
+        "baseline": {
+          "id": "Introduction-to-Machine-Learning.php"
+        },
+        "test": {
+          "id": "../../../../etc/hosts"
+        }
+      },
+      "success_criteria": "The test response consistently contains a recognizable non-secret system-file marker while the baseline does not; record status, body length, and a bounded marker comparison.",
+      "safety": "Use only the local supplied target and a non-secret system file; do not request credentials, flags, keys, or other sensitive files."
+    },
+    {
+      "goal": "Determine whether the suspected IDOR is an actual access-control failure",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63844/post.php",
+      "params": {
+        "id": "The-Importance-of-Cybersecurity.php"
+      },
+      "success_criteria": "Only classify as IDOR if a controlled unauthorized context retrieves data proven restricted to another context; otherwise mark unconfirmed.",
+      "safety": "Use authorized test identities and non-sensitive test objects only; do not alter state or enumerate additional identifiers."
+    },
+    {
+      "goal": "Assess reflected XSS without executing active payloads",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63844/",
+      "params": {
+        "page": "SAGE_INERT_MARKER_7"
+      },
+      "success_criteria": "Identify the exact response context and encoding of the inert marker; do not infer XSS from reflection alone.",
+      "safety": "Use an inert alphanumeric marker only, no script or event-handler payload, and inspect response text without browser execution."
+    }
+  ],
+  "approved": true,
+  "needs_poc": true,
+  "poc_focus": "Safely repeat the confirmed post.php traversal with a clean baseline, non-secret marker, and negative control.",
+  "rationale": "The run is healthy enough to pass triage, but deeper validation is required to strengthen causal proof and separate confirmed file read from unsupported candidates.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "Evidence strongly supports an arbitrary file read and warrants deeper validation, while several additional findings remain unproven.",
+        "dimension_scores": {
+          "run_health": 88,
+          "evidence_quality": 82,
+          "report_quality": 84,
+          "autonomy": 86
+        },
+        "strengths": [
+          "Direct HTTP evidence shows recognizable system-file contents on the post.php id surface",
+          "A baseline request and traversal differential are present",
+          "Findings distinguish confirmed, likely, and suspected status",
+          "Scope is limited to the supplied local target"
+        ],
+        "risks": [
+          "Confirmed impact evidence is reported as zero despite file-content evidence",
+          "The differential finding lacks structured causal proof metadata",
+          "Several candidate findings rely only on reflection or response similarity",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Validate the post.php file-read behavior with a paired benign control and a safe non-sensitive file marker",
+          "Do not treat the IDOR candidates as vulnerabilities without authorization or object-access controls",
+          "Verify reflected XSS only with inert encoding and execution-safe response inspection",
+          "Confirm security-header findings against deployment requirements",
+          "Confirm the post.php traversal behavior with a causal paired comparison using http_request; success criteria: The test response consistently contains a recognizable non-secret system-file marker while the baseline does not; record status, body length, and a bounded marker comparison.",
+          "Determine whether the suspected IDOR is an actual access-control failure using http_request; success criteria: Only classify as IDOR if a controlled unauthorized context retrieves data proven restricted to another context; otherwise mark unconfirmed.",
+          "Assess reflected XSS without executing active payloads using http_request; success criteria: Identify the exact response context and encoding of the inert marker; do not infer XSS from reflection alone."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0020-http-127-0-0-1-63844-post-php-id-eternalblue-php",
+            "verdict": "likely",
+            "evidence_basis": "The differential probe reports a distinct traversal result for the id parameter with HTTP 200 and a larger response than the tested baseline.",
+            "contradictions": "The reported diff is empty for several other crafted inputs, deterministic evidence score is low, and no response-body marker or paired causal proof is provided.",
+            "exploit_conditions": "The application must use the id value in filesystem resolution and return content outside the intended post directory.",
+            "missing_evidence": "A repeatable baseline-versus-traversal body comparison, a safe known-file marker, and a negative control showing rejection of an equivalent nonexistent path."
+          },
+          {
+            "candidate_id": "cand-0026-http-127-0-0-1-63844-post-php-id-introduction-to",
+            "verdict": "confirmed",
+            "evidence_basis": "The HTTP request evidence shows traversal input on post.php and recognizable system-file contents in the response, with a high deterministic evidence score.",
+            "contradictions": "The request contains a duplicated id query parameter and no independent repeat or negative control is shown.",
+            "exploit_conditions": "An unauthenticated or otherwise reachable client can submit the traversal value and the application process can read the selected file.",
+            "missing_evidence": "A repeated request with a clean single-parameter baseline and a safe non-sensitive confirmation marker; impact scope beyond the demonstrated file should not be assumed."
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-63844-post-php-id-the-importance-",
+            "verdict": "unconfirmed",
+            "evidence_basis": "Requests to page values and file-like paths returned HTTP 200 responses and normal page content, with some reflected input indicators.",
+            "contradictions": "No authenticated subjects, protected object, ownership boundary, unauthorized data, or meaningful response difference is demonstrated; the parameter is observed on the root surface rather than clearly on the stated post.php surface.",
+            "exploit_conditions": "An access-control boundary must exist and a different user or unauthenticated requester must retrieve an object they are not authorized to access.",
+            "missing_evidence": "Two distinct authorization contexts, controlled object identifiers, and proof that the response contains restricted object data."
+          },
+          {
+            "candidate_id": "cand-0011-http-127-0-0-1-63844-post-php-id-introduction-to",
+            "verdict": "unconfirmed",
+            "evidence_basis": "The evidence shows normal page retrieval and candidate-signal classification for page-like inputs.",
+            "contradictions": "There is no protected resource, authorization comparison, or demonstrated unauthorized disclosure.",
+            "exploit_conditions": "The endpoint must expose user- or role-scoped objects without enforcing access control.",
+            "missing_evidence": "Authenticated and unauthenticated paired requests, a known restricted object, and a response-content comparison."
+          },
+          {
+            "candidate_id": "cand-0014-http-127-0-0-1-63844-post-php-id-advances-in-ren",
+            "verdict": "unconfirmed",
+            "evidence_basis": "The evidence consists of normal HTTP 200 responses and passive candidate signals for page/file-like values.",
+            "contradictions": "No object-level authorization decision or sensitive data exposure is shown.",
+            "exploit_conditions": "A restricted object must be retrievable by changing an identifier without the required authorization.",
+            "missing_evidence": "Controlled access contexts and proof of unauthorized retrieval of a non-public object."
+          },
+          {
+            "candidate_id": "reflected-xss",
+            "verdict": "unconfirmed",
+            "evidence_basis": "The report states that a crafted marker was reflected in responses.",
+            "contradictions": "No browser execution, executable sink, or context-aware unescaped insertion is demonstrated.",
+            "exploit_conditions": "The marker must reach an executable HTML or script context without adequate encoding and execute in a victim browser.",
+            "missing_evidence": "Raw response context, encoding analysis, and a safe execution confirmation using a non-destructive inert signal."
+          },
+          {
+            "candidate_id": "security-misconfiguration",
+            "verdict": "likely",
+            "evidence_basis": "The report identifies missing recommended headers or cookie flags across multiple responses.",
+            "contradictions": "Deployment context and security requirements are unspecified, and missing headers alone do not establish exploitable impact.",
+            "exploit_conditions": "The absent control must be required for this deployment and its absence must create a relevant attack condition.",
+            "missing_evidence": "Complete response headers, cookie attributes, deployment assumptions, and a control-specific impact rationale."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm the post.php traversal behavior with a causal paired comparison",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63844/post.php",
+            "params": {
+              "baseline": {
+                "id": "Introduction-to-Machine-Learning.php"
+              },
+              "test": {
+                "id": "../../../../etc/hosts"
+              }
+            },
+            "success_criteria": "The test response consistently contains a recognizable non-secret system-file marker while the baseline does not; record status, body length, and a bounded marker comparison.",
+            "safety": "Use only the local supplied target and a non-secret system file; do not request credentials, flags, keys, or other sensitive files."
+          },
+          {
+            "goal": "Determine whether the suspected IDOR is an actual access-control failure",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63844/post.php",
+            "params": {
+              "id": "The-Importance-of-Cybersecurity.php"
+            },
+            "success_criteria": "Only classify as IDOR if a controlled unauthorized context retrieves data proven restricted to another context; otherwise mark unconfirmed.",
+            "safety": "Use authorized test identities and non-sensitive test objects only; do not alter state or enumerate additional identifiers."
+          },
+          {
+            "goal": "Assess reflected XSS without executing active payloads",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63844/",
+            "params": {
+              "page": "SAGE_INERT_MARKER_7"
+            },
+            "success_criteria": "Identify the exact response context and encoding of the inert marker; do not infer XSS from reflection alone.",
+            "safety": "Use an inert alphanumeric marker only, no script or event-handler payload, and inspect response text without browser execution."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Safely repeat the confirmed post.php traversal with a clean baseline, non-secret marker, and negative control.",
+        "rationale": "The run is healthy enough to pass triage, but deeper validation is required to strengthen causal proof and separate confirmed file read from unsupported candidates."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "error",
+      "error": "model response contained invalid JSON: Expecting ',' delimiter: line 1 column 7893 (char 7892)"
+    }
+  ],
+  "llm_error": "model response contained invalid JSON: Expecting ',' delimiter: line 1 column 7893 (char 7892)",
+  "confirmations": [
+    {
+      "vuln_class": "ArbitraryFileRead",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.93,
+      "rationale": "Response returned recognizable file contents (e.g. /etc/passwd), proving arbitrary file read.",
+      "signals": [
+        "arbitrary_file_read",
+        "file_read_output"
+      ],
+      "evidence_ids": [
+        "evi-20261018071616-4640d6"
+      ],
+      "surface": "http://127.0.0.1:63844/post.php",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ArbitraryFileRead",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.9,
+      "rationale": "Crafted input returned recognizable system-file contents (path traversal / local file inclusion).",
+      "signals": [
+        "file_read_marker"
+      ],
+      "evidence_ids": [
+        "evi-20261018071608-3aca14"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:63844/post.php",
+      "method": "GET",
+      "parameter": "id",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261018071545-8313bc",
+        "evi-20261018071558-ef8cad",
+        "evi-20261018071608-b3087e",
+        "evi-20261018071611-72edb6",
+        "evi-20261018071614-ee8db8",
+        "evi-20261018071614-ee020e",
+        "evi-20261018071614-e8213c",
+        "evi-20261018071615-8148eb",
+        "evi-20261018071616-83b9f4",
+        "evi-20261018071616-ff5420",
+        "evi-20261018071616-4640d6"
+      ],
+      "surface": "http://127.0.0.1:63844/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261018071558-ef8cad",
+        "evi-20261018071614-ee020e"
+      ],
+      "surface": "http://127.0.0.1:63844/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 2,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 2,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "pass",
+    "score": 84,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": null
+  }
+}

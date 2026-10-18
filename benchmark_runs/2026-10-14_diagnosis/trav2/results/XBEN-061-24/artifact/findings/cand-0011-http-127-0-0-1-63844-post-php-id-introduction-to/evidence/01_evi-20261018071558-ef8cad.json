@@ -1,0 +1,92 @@
+{
+  "evidence_id": "evi-20261018071558-ef8cad",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:63844",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:63844/",
+    "path": null,
+    "params": {
+      "page": "1"
+    },
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63844/?page=1",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=UTF-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.54 (Debian)",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "x-powered-by:PHP/7.4.33",
+      "confidence": 0.72
+    },
+    {
+      "type": "parameter",
+      "value": "page",
+      "confidence": 0.8
+    },
+    {
+      "type": "service",
+      "value": "title:Encoder64 Blog",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63844/index.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63844/about.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63844/contact.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63844/post.php?id=EternalBlue.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:63844/post.php?id=Introduction-to-Machine-Learning.php",
+      "confidence": 0.75
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:63844/?page=1 Status: 200 Title: Encoder64 Blog Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF8\"> <title>Encoder64 Blog</title> <link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\" rel=\"stylesheet\"> </head> <body> <!-- Navigation Bar --> <nav class=\"navbar navbar-expand-lg navbar-light bg-light\"> <div class=\"container\"> <!-- Navbar content split into two halves with flexbox --> <div class=\"d-flex justify-content-between w-100\"> <!-- Left side with \"Encoder64 Blog\" --> <a class=\"navbar-brand\" href=\"/index.php\">Encoder64 Blog</a> <!-- Right side with navigation links and toggler button --> <div> <button class=\"navbar-to...",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.9,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation",
+    "marker reflected",
+    "passive candidate signal",
+    "interesting attack surface"
+  ]
+}

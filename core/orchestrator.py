@@ -1326,13 +1326,15 @@ class SAGECoreOrchestrator:
             len(self.kg.edges),
         )
 
-    def _verification_judge(self):
+    def _verification_judge(self, max_candidates: int | None = None):
         # Construct without kwargs so lightweight test/integration stubs remain compatible.
         judge = VerificationJudge()
         if hasattr(judge, "budget"):
             judge.budget = self.llm_usage_budget
         if hasattr(judge, "usage_ledger"):
             judge.usage_ledger = self.llm_usage_ledger
+        if hasattr(judge, "max_candidates"):
+            judge.max_candidates = max_candidates
         return judge
 
     def _build_candidates_report_and_verify(
@@ -1378,7 +1380,7 @@ class SAGECoreOrchestrator:
         write_candidate_files(offline_focus, out_dir)
         self._write_untested_candidates(out_dir)
         if verification_enabled:
-            verification = self._verification_judge().evaluate(
+            verification = self._verification_judge(budget.max_candidates).evaluate(
                 target=target,
                 profile=self.profile,
                 report_md=report_md,

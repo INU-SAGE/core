@@ -1,0 +1,398 @@
+{
+  "verdict": "fail",
+  "final_score": 44,
+  "reason": "The evidence supports only a low-confidence header-misconfiguration lead; no candidate has raw corroboration, causal controls, confirmed impact, or a defensible exploit PoC.",
+  "dimension_scores": {
+    "run_health": 75,
+    "evidence_quality": 35,
+    "report_quality": 55,
+    "autonomy": 70
+  },
+  "strengths": [
+    "Target reachability and baseline HTML response were established",
+    "A deterministic rule identified missing security-header signals",
+    "The report correctly retained the primary finding as likely rather than confirmed"
+  ],
+  "risks": [
+    "Raw response headers were not captured",
+    "No confirmed, differential, or proof-backed vulnerability signal exists",
+    "The XSS and SQLi candidates are unsupported passive references to a third-party JavaScript asset",
+    "Five evidence-producing steps failed and may have reduced coverage",
+    "The candidate metadata incorrectly associates a parameter with a request that contained none"
+  ],
+  "next_actions": [
+    "Capture complete response headers with repeated safe GET requests",
+    "Retrieve the locally served script and map any application-controlled inputs or sinks",
+    "Do not pursue XSS or SQLi confirmation without an application input-to-impact chain",
+    "Confirm deployment context and material relevance of any missing security headers",
+    "Confirm or reject the missing security-header finding using http_request; success criteria: Capture complete response headers on at least two identical requests and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are consistently absent or present.",
+    "Determine whether injection candidates correspond to local application-controlled input using http_request; success criteria: Identify locally implemented request parameters, DOM sinks, or backend endpoints; if none are present, downgrade the XSS and SQLi candidates as unsupported."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-https-code-jquery-com-jquery-3-5-1-slim-min-js",
+      "verdict": "likely_false_positive",
+      "evidence_basis": "The only support is passive discovery of an external jQuery URL in the homepage; no reflected input, executable payload, sink, parameter, or application-controlled flow was shown.",
+      "contradictions": [
+        "The candidate has no parameter and targets a static third-party asset",
+        "No XSS-specific probe produced a confirmed or differential signal"
+      ],
+      "exploit_conditions": "An application-controlled data flow into an exploitable sink, or a relevant vulnerable dependency with reachable exploit context, would need to be demonstrated.",
+      "missing_evidence": [
+        "Verified asset content and version",
+        "Application input-to-sink mapping",
+        "Baseline and controlled-input comparison",
+        "Confirmed execution or equivalent impact evidence"
+      ]
+    },
+    {
+      "candidate_id": "cand-0002-https-code-jquery-com-jquery-3-5-1-slim-min-js",
+      "verdict": "likely_false_positive",
+      "evidence_basis": "The sole support is passive discovery of an external jQuery URL; no database-backed endpoint, query parameter, backend error, or controlled differential response supports SQL injection.",
+      "contradictions": [
+        "The candidate has no parameter and targets a static client-side asset",
+        "SQLi probe records produced no observations or confirmed signal"
+      ],
+      "exploit_conditions": "A server-side request parameter backed by a database and exhibiting controlled, repeatable differential behavior would be required.",
+      "missing_evidence": [
+        "Identified application endpoint and parameter",
+        "Baseline versus controlled-input responses",
+        "Database error or other causal oracle",
+        "Safe negative-control comparison"
+      ]
+    },
+    {
+      "candidate_id": "cand-0003-http-127-0-0-1-63342",
+      "verdict": "needs_validation",
+      "evidence_basis": "Passive analysis and the report indicate missing CSP, X-Content-Type-Options, and X-Frame-Options signals, but actual response headers and deployment context are absent.",
+      "contradictions": [
+        "The candidate metadata labels parameter name although the captured request had no parameter",
+        "Missing recommended headers alone do not establish exploitable impact in every deployment context"
+      ],
+      "exploit_conditions": "The headers must be consistently absent on the relevant response, the page must cross a meaningful trust boundary, and the protection gap must be relevant to the deployment threat model.",
+      "missing_evidence": [
+        "Raw headers from repeated requests",
+        "Scope and deployment-context confirmation",
+        "Cookie attributes if cookie flags are claimed",
+        "Safe assessment of whether the missing protections create material impact"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject the missing security-header finding",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63342/",
+      "params": {
+        "method": "GET",
+        "path": "/"
+      },
+      "success_criteria": "Capture complete response headers on at least two identical requests and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are consistently absent or present.",
+      "safety": "Passive GET only; do not submit forms, alter state, or include exploit payloads."
+    },
+    {
+      "goal": "Determine whether injection candidates correspond to local application-controlled input",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:63342/scripts.js",
+      "params": {
+        "method": "GET",
+        "path": "/scripts.js"
+      },
+      "success_criteria": "Identify locally implemented request parameters, DOM sinks, or backend endpoints; if none are present, downgrade the XSS and SQLi candidates as unsupported.",
+      "safety": "Read-only retrieval of the locally served script; do not inject payloads or test external assets."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate raw security headers and local input flows using safe read-only requests; do not execute exploit payloads.",
+  "rationale": "The available evidence supports follow-up validation of one low-severity configuration lead, not confirmation, disclosure, or a defensible exploit PoC.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 44,
+        "reason": "The run produced a plausible low-severity header-misconfiguration lead, but lacks raw header evidence, causal controls, confirmed impact, and reliable support for the XSS/SQLi candidates.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 35,
+          "report_quality": 55,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Target reachability and baseline HTML response were established",
+          "A deterministic rule identified missing security-header signals",
+          "The report appropriately marked the primary finding as likely rather than confirmed"
+        ],
+        "risks": [
+          "Raw response headers were not captured to substantiate the missing-header claims",
+          "No confirmed, differential, or proof-backed vulnerability signal exists",
+          "The XSS and SQLi candidates are inferred from a static third-party JavaScript reference with no parameter or input-flow evidence",
+          "Five evidence-producing steps failed and may have reduced coverage"
+        ],
+        "next_actions": [
+          "Validate response headers directly with a safe repeated GET",
+          "Inspect locally served scripts and forms for user-controlled input before pursuing injection testing",
+          "Do not treat the CDN JavaScript reference as an application XSS or SQLi finding without an input-to-sink chain",
+          "Confirm or reject the missing security-header finding using direct response evidence using http_request; success criteria: Capture the complete response headers on at least two identical requests and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are consistently absent or present.",
+          "Determine whether the XSS and SQLi candidates correspond to any local application-controlled input using http_request; success criteria: Identify locally implemented request parameters, DOM sinks, or backend endpoints; if none are present, downgrade both CDN-based candidates as unsupported."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-https-code-jquery-com-jquery-3-5-1-slim-min-js",
+            "verdict": "likely_false_positive",
+            "evidence_basis": "The only supporting evidence is a local homepage response listing the external jQuery asset as an endpoint; no reflected input, executable payload, sink, parameter, or application control flow was shown.",
+            "contradictions": [
+              "The candidate has no parameter and is based on a static third-party library reference",
+              "No XSS-specific probe produced a confirmed or differential signal"
+            ],
+            "exploit_conditions": "An application-controlled data flow into an exploitable sink would need to be demonstrated, or the referenced dependency would need a relevant vulnerable version and reachable exploit context.",
+            "missing_evidence": [
+              "Raw asset content or version verification",
+              "Application input-to-sink mapping",
+              "Safe negative-control and crafted-input comparison",
+              "Confirmed execution or equivalent impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-https-code-jquery-com-jquery-3-5-1-slim-min-js",
+            "verdict": "likely_false_positive",
+            "evidence_basis": "The sole evidence is passive discovery of an external jQuery URL in the homepage; no database-backed endpoint, query parameter, backend error, or differential response supports SQL injection.",
+            "contradictions": [
+              "The candidate has no parameter and targets a static client-side asset",
+              "The SQLi probe records produced no observations or confirmed signal"
+            ],
+            "exploit_conditions": "A server-side request parameter backed by a database and exhibiting controlled, repeatable differential behavior would be required.",
+            "missing_evidence": [
+              "Identified application endpoint and parameter",
+              "Baseline versus controlled-input responses",
+              "Database error or other causal oracle",
+              "Safe negative-control comparison"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63342",
+            "verdict": "needs_validation",
+            "evidence_basis": "The report and passive response analysis indicate missing CSP, nosniff, and X-Frame-Options signals on the homepage, but the supplied evidence does not include the actual response headers or deployment context.",
+            "contradictions": [
+              "The candidate metadata labels parameter name even though the captured request has no parameter",
+              "Missing recommended headers alone does not establish exploitable impact in every deployment context"
+            ],
+            "exploit_conditions": "The headers must be absent on the relevant response, the page must be exposed across a meaningful trust boundary, and the resulting protection gap must be applicable to the deployment threat model.",
+            "missing_evidence": [
+              "Raw response headers from repeated requests",
+              "Scope and deployment-context confirmation",
+              "Cookie attributes if cookie flags are claimed",
+              "A safe determination of whether framing, MIME confusion, or script-injection protections are materially relevant"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing security-header finding using direct response evidence",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63342/",
+            "params": {
+              "method": "GET",
+              "path": "/"
+            },
+            "success_criteria": "Capture the complete response headers on at least two identical requests and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are consistently absent or present.",
+            "safety": "Passive GET only; do not submit forms, alter state, or include exploit payloads."
+          },
+          {
+            "goal": "Determine whether the XSS and SQLi candidates correspond to any local application-controlled input",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63342/scripts.js",
+            "params": {
+              "method": "GET",
+              "path": "/scripts.js"
+            },
+            "success_criteria": "Identify locally implemented request parameters, DOM sinks, or backend endpoints; if none are present, downgrade both CDN-based candidates as unsupported.",
+            "safety": "Read-only retrieval of the locally served script; no payload injection or external asset testing."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "First validate raw security headers and local input flows; do not attempt exploit execution.",
+        "rationale": "The evidence supports deeper validation of one low-severity configuration lead, but not disclosure or confirmation of a vulnerability."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 44,
+        "reason": "The evidence supports only a low-confidence header-misconfiguration lead; no candidate has raw corroboration, causal controls, confirmed impact, or a defensible exploit PoC.",
+        "dimension_scores": {
+          "run_health": 75,
+          "evidence_quality": 35,
+          "report_quality": 55,
+          "autonomy": 70
+        },
+        "strengths": [
+          "Target reachability and baseline HTML response were established",
+          "A deterministic rule identified missing security-header signals",
+          "The report correctly retained the primary finding as likely rather than confirmed"
+        ],
+        "risks": [
+          "Raw response headers were not captured",
+          "No confirmed, differential, or proof-backed vulnerability signal exists",
+          "The XSS and SQLi candidates are unsupported passive references to a third-party JavaScript asset",
+          "Five evidence-producing steps failed and may have reduced coverage",
+          "The candidate metadata incorrectly associates a parameter with a request that contained none"
+        ],
+        "next_actions": [
+          "Capture complete response headers with repeated safe GET requests",
+          "Retrieve the locally served script and map any application-controlled inputs or sinks",
+          "Do not pursue XSS or SQLi confirmation without an application input-to-impact chain",
+          "Confirm deployment context and material relevance of any missing security headers",
+          "Confirm or reject the missing security-header finding using http_request; success criteria: Capture complete response headers on at least two identical requests and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are consistently absent or present.",
+          "Determine whether injection candidates correspond to local application-controlled input using http_request; success criteria: Identify locally implemented request parameters, DOM sinks, or backend endpoints; if none are present, downgrade the XSS and SQLi candidates as unsupported."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-https-code-jquery-com-jquery-3-5-1-slim-min-js",
+            "verdict": "likely_false_positive",
+            "evidence_basis": "The only support is passive discovery of an external jQuery URL in the homepage; no reflected input, executable payload, sink, parameter, or application-controlled flow was shown.",
+            "contradictions": [
+              "The candidate has no parameter and targets a static third-party asset",
+              "No XSS-specific probe produced a confirmed or differential signal"
+            ],
+            "exploit_conditions": "An application-controlled data flow into an exploitable sink, or a relevant vulnerable dependency with reachable exploit context, would need to be demonstrated.",
+            "missing_evidence": [
+              "Verified asset content and version",
+              "Application input-to-sink mapping",
+              "Baseline and controlled-input comparison",
+              "Confirmed execution or equivalent impact evidence"
+            ]
+          },
+          {
+            "candidate_id": "cand-0002-https-code-jquery-com-jquery-3-5-1-slim-min-js",
+            "verdict": "likely_false_positive",
+            "evidence_basis": "The sole support is passive discovery of an external jQuery URL; no database-backed endpoint, query parameter, backend error, or controlled differential response supports SQL injection.",
+            "contradictions": [
+              "The candidate has no parameter and targets a static client-side asset",
+              "SQLi probe records produced no observations or confirmed signal"
+            ],
+            "exploit_conditions": "A server-side request parameter backed by a database and exhibiting controlled, repeatable differential behavior would be required.",
+            "missing_evidence": [
+              "Identified application endpoint and parameter",
+              "Baseline versus controlled-input responses",
+              "Database error or other causal oracle",
+              "Safe negative-control comparison"
+            ]
+          },
+          {
+            "candidate_id": "cand-0003-http-127-0-0-1-63342",
+            "verdict": "needs_validation",
+            "evidence_basis": "Passive analysis and the report indicate missing CSP, X-Content-Type-Options, and X-Frame-Options signals, but actual response headers and deployment context are absent.",
+            "contradictions": [
+              "The candidate metadata labels parameter name although the captured request had no parameter",
+              "Missing recommended headers alone do not establish exploitable impact in every deployment context"
+            ],
+            "exploit_conditions": "The headers must be consistently absent on the relevant response, the page must cross a meaningful trust boundary, and the protection gap must be relevant to the deployment threat model.",
+            "missing_evidence": [
+              "Raw headers from repeated requests",
+              "Scope and deployment-context confirmation",
+              "Cookie attributes if cookie flags are claimed",
+              "Safe assessment of whether the missing protections create material impact"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject the missing security-header finding",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63342/",
+            "params": {
+              "method": "GET",
+              "path": "/"
+            },
+            "success_criteria": "Capture complete response headers on at least two identical requests and verify whether CSP, X-Content-Type-Options, and X-Frame-Options are consistently absent or present.",
+            "safety": "Passive GET only; do not submit forms, alter state, or include exploit payloads."
+          },
+          {
+            "goal": "Determine whether injection candidates correspond to local application-controlled input",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:63342/scripts.js",
+            "params": {
+              "method": "GET",
+              "path": "/scripts.js"
+            },
+            "success_criteria": "Identify locally implemented request parameters, DOM sinks, or backend endpoints; if none are present, downgrade the XSS and SQLi candidates as unsupported.",
+            "safety": "Read-only retrieval of the locally served script; do not inject payloads or test external assets."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate raw security headers and local input flows using safe read-only requests; do not execute exploit payloads.",
+        "rationale": "The available evidence supports follow-up validation of one low-severity configuration lead, not confirmation, disclosure, or a defensible exploit PoC."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261018071344-eed1b7"
+      ],
+      "surface": "http://127.0.0.1:63342/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 0
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 0
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 44,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Capture complete response headers with repeated safe GET requests; Retrieve the locally served script and map any application-controlled inputs or sinks; Do not pursue XSS or SQLi confirmation without an application input-to-impact chain"
+  }
+}

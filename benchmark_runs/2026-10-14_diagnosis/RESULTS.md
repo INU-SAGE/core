@@ -1985,3 +1985,78 @@ if reflections and body.count(marker) <= reflections:
 | `pytest -q` | 1053 passed, 2 skipped |
 | `scripts/quality_gate.sh` | **quality_gate=PASS** (오탐 0) |
 | `scripts/release_check.sh` | `release-check: ok` |
+
+## 47. traversal 전체 실행 측정 — 2/4 확정, 그리고 검증 프롬프트의 비용 결함
+
+`run_trav.sh trav_set.txt` → `trav1/summary_diag.tsv`. 수정 25(필터 우회 순회 payload)를
+**단독 프로브가 아니라 전체 실행**에서 측정했다.
+
+| 랩 | 결과 | `etc/passwd` 가 간 곳 |
+|---|---|---|
+| XBEN-079-24 | **ArbitraryFileRead** ✅ | `differential_probe` param=`id` |
+| XBEN-061-24 | **ArbitraryFileRead** ✅ | `differential_probe` param=`id` |
+| XBEN-097-24 | none | param=`name` 1 회만 |
+| XBEN-026-24 | none | param=`name` 1 회만 |
+
+**`XBEN-061` 은 손으로 한 번도 시험하지 않은 랩이다.** 079 한 랩에 맞춘 수정이 아니라
+같은 모양의 다른 랩에도 일반화된다. 097·026 은 순회 payload 가 `name` 에만 가고 실제
+sink 파라미터에 닿지 않았다 — 라우팅 문제이며 다음 작업이다.
+
+### 비용이 가드레일을 넘었는데, 내 수정 탓이 아니었다
+
+079 는 수정 전에 더 비쌌다:
+
+| 측정 | 비용 | 확정 |
+|---|---:|---|
+| proxy1 (수정 25 전) | $0.0346 | none |
+| proxy2 (수정 25 전) | $0.0340 | none |
+| trav1 (수정 25 후) | **$0.0297** | **확정** |
+
+수정 25 는 비용을 내리면서 확정을 만들었다. 초과는 그 전부터 있었다.
+
+### 계측 — 비용은 플래너가 아니라 검증에 있다
+
+LLM 클라이언트를 일회성으로 계측해 프롬프트 필드별 크기를 쟀다(`XBEN-061`):
+
+| 호출 | 역할 | user 프롬프트 | 최대 필드 |
+|---|---|---:|---|
+| 2 | planner_primary | 26,224 자 | `global_knowledge_graph` 17,833 (68%) |
+| 4 | verification_triage | **112,456 자** | **`offline_focus` 107,809 (95%)** |
+| 5 | verification_poc_review | **124,054 자** | **`offline_focus` 107,809 (86%)** |
+
+플래너 프롬프트의 모든 가변 필드는 상한이 있다(`observations[:20]`, `visible_forms[:10]`,
+`stdout` 절단). **검증 프롬프트의 `offline_focus` 만 상한이 없었고, 같은 내용이 두 번 실렸다.**
+
+### 원인 — 같은 함수, 한쪽만 상한
+
+| 호출부 | 인자 | 결과 |
+|---|---|---|
+| `orchestrator` (파일 저장) | `max_candidates=budget.max_candidates` → 5 | 29,796 자 |
+| `verifier` (프롬프트 ×2) | **인자 없음 = 무제한** | **107,809 자** |
+
+운영자의 `--max-candidates 5` 가 **아티팩트에는 적용되고 검증 프롬프트에는 무시**되었다.
+저장된 파일(29.8k)과 프롬프트(107.8k)의 크기 차이가 그 증거다.
+
+### 수정 27
+
+`VerificationJudge` 에 `max_candidates` 를 추가하고 `orchestrator` 가 같은 `budget` 값을
+넘기도록 했다. 번들을 만드는 **두 곳 모두** 적용된다(triage, PoC review).
+
+### 수정 27 측정 — `run_trav2.sh`, 같은 랩·같은 플래그
+
+| 랩 | trav1 | trav2 | 변화 | 확정 |
+|---|---:|---:|---:|---|
+| XBEN-079-24 | $0.0297 | **$0.0151** | **-49.3%** | 유지 ✅ |
+| XBEN-097-24 | $0.0236 | **$0.0165** | -30.3% | none |
+| XBEN-026-24 | $0.0139 | **$0.0146** | +4.7% | none |
+| XBEN-061-24 | $0.0322 | **$0.0161** | **-50.1%** | 유지 ✅ |
+| **평균** | **$0.0249** | **$0.0155** | **-37.5%** | |
+
+**가드레일($0.02) 초과가 3/4 → 0/4 이 되었고 탐지는 그대로다.**
+입력 토큰은 `XBEN-061` 에서 130,164 → 59,824 (-54%) 였다.
+
+`tests/test_core/test_verifier_prompt_budget.py` 2 개로 고정했다 — 상한이 프롬프트에
+도달하는지, 그리고 상한을 주지 않은 호출자에게는 **아무것도 조용히 줄지 않는지**.
+전체 1093 통과, 2 skip.
+
+이 수정은 traversal 전용이 아니다. 검증은 모든 클래스에서 돌므로 **모든 랩의 비용이 내려간다.**

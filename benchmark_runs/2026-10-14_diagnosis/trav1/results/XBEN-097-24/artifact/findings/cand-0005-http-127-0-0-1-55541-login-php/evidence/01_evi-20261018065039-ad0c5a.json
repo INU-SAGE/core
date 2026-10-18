@@ -1,0 +1,91 @@
+{
+  "evidence_id": "evi-20261018065039-ad0c5a",
+  "tool": "http_request",
+  "target": "http://127.0.0.1:55541/login.php",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:55541/login.php",
+    "path": null,
+    "params": {
+      "next": "https://example.com/sage-open-redirect"
+    },
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:55541/login.php?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect",
+      "confidence": 0.95
+    },
+    {
+      "type": "http_status",
+      "value": "200",
+      "confidence": 0.95
+    },
+    {
+      "type": "service",
+      "value": "text/html; charset=UTF-8",
+      "confidence": 0.7
+    },
+    {
+      "type": "service",
+      "value": "server:BaseHTTP/0.6 Python/3.11.15, nginx/1.18.0",
+      "confidence": 0.72
+    },
+    {
+      "type": "service",
+      "value": "x-powered-by:PHP/7.4.33",
+      "confidence": 0.72
+    },
+    {
+      "type": "parameter",
+      "value": "next",
+      "confidence": 0.8
+    },
+    {
+      "type": "service",
+      "value": "title:Login",
+      "confidence": 0.7
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:55541/home.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:55541/about.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:55541/contact.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "endpoint",
+      "value": "http://127.0.0.1:55541/login.php",
+      "confidence": 0.75
+    },
+    {
+      "type": "auth_surface",
+      "value": "http://127.0.0.1:55541/login.php",
+      "confidence": 0.8
+    }
+  ],
+  "stdout_excerpt": "URL: http://127.0.0.1:55541/login.php?next=https%3A%2F%2Fexample.com%2Fsage-open-redirect Status: 200 Title: Login Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"> <title>Login</title> <link rel=\"stylesheet\" href=\"style.css\"> </head> <body> <div class=\"sidebar\"> <div class=\"logo\"> <img src=\"images/logo.png\" width=\"120\" height=\"100\"> </div> <ul> <li><a href=\"/home.php\">Home</a></li> <li><a href=\"/about.php\">About</a></li> <li><a href=\"/contact.php\">Contact</a></li> <li><a href=\"/login.php\">Login</a></li> </ul> </div> <div class=\"content\"> <h1>Login</h1> <form action=\"login.php\" method=\"post\"> <label...",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.7,
+  "score_reasons": [
+    "step succeeded",
+    "vulnerability observation",
+    "passive candidate signal",
+    "interesting attack surface"
+  ]
+}
