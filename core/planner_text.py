@@ -89,6 +89,19 @@ def extract_endpoints(observations: list[dict]) -> list[str]:
     return deduped
 
 
+def endpoint_sources(observations: list[dict]) -> dict[str, str]:
+    """Map each discovered endpoint to the page that linked it, where the runner recorded one."""
+    sources: dict[str, str] = {}
+    for item in observations:
+        if str(item.get("type", "")) != "endpoint":
+            continue
+        value = str(item.get("value", "")).strip()
+        source = str(item.get("source_url", "") or "").strip()
+        if value and source and value not in sources:
+            sources[value] = source
+    return sources
+
+
 def canonical_endpoint(value: str) -> str:
     text = str(value or "").strip()
     if not text:

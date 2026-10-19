@@ -16,6 +16,7 @@ from sage.core.budget import LLMCallBudget
 from sage.core import graphql_ingest
 from sage.core import api_schema
 from sage.core.authz_policy import authz_target_eligible
+from sage.core import object_id_scorer
 
 
 from sage.core import planner_commands
@@ -64,6 +65,10 @@ _ALIAS_PREFIX_CANDIDATES = ("/static", "/assets", "/images", "/admin", "/files")
 #: How many discovered directory prefixes get a slot before the fixed list is added. Two
 #: requests per prefix, so the whole sweep is bounded at sixteen.
 _ALIAS_DISCOVERED_LIMIT = 3
+# Each object_id_probe spends up to ~28 requests (listing, own, anonymous, nonexistent-id
+# control, then the id mutations), so two is the most a 300-request budget can carry while
+# leaving room for the rest of the plan.
+_OBJECT_ID_PROBE_LIMIT = 2
 
 
 @dataclass
@@ -1316,6 +1321,7 @@ class AdaptivePlannerSelfCorrection:
         nosqli_probe_steps = deterministic["nosqli"]
         command_injection_probe_steps = deterministic["command_injection"]
         authz_probe_steps = deterministic["authz"]
+        object_id_probe_steps = deterministic["object_id"]
         dom_xss_probe_steps = deterministic["dom_xss"]
         xss_exfil_steps = deterministic["xss_exfil"]
 
@@ -2020,6 +2026,7 @@ class AdaptivePlannerSelfCorrection:
             + nosqli_probe_steps
             + command_injection_probe_steps
             + authz_probe_steps
+            + object_id_probe_steps
             + dom_xss_probe_steps
             + xss_exfil_steps
         )
@@ -2272,6 +2279,39 @@ class AdaptivePlannerSelfCorrection:
                 authz_probe_steps.append(authz_step)
                 pending.add(authz_signature)
 
+        # Single-session IDOR. Unlike authz_probe this needs no configured identity: the
+        # runner's per-origin jar already carries whatever session a form login established,
+        # and the proof is built against the listing page that disclosed this account's own
+        # object ids (see core/object_id_scorer). Only endpoints the crawl reached *from a
+        # linking page* qualify, because that page is the listing the claim rests on.
+        object_id_probe_steps: list[dict] = []
+        if exit_code == 0 and not passive_only and profile in {"normal", "exploit"}:
+            endpoint_sources = planner_text.endpoint_sources(observations)
+            for endpoint in planner_text.extract_endpoints(observations)[:40]:
+                if len(object_id_probe_steps) >= _OBJECT_ID_PROBE_LIMIT:
+                    break
+                if not _same_origin(endpoint) or not _quick_focus(endpoint):
+                    continue
+                if object_id_scorer.id_slot(endpoint) is None:
+                    continue
+                listing_url = endpoint_sources.get(endpoint, "")
+                if not listing_url or listing_url.split("?", 1)[0] == endpoint.split("?", 1)[0]:
+                    continue
+                object_id_step = planner_steps.render_step(
+                    "object_id_probe",
+                    endpoint,
+                    {"method": "GET", "url": endpoint, "listing_url": listing_url},
+                )
+                object_id_step["planner_source"] = "heuristic"
+                object_id_step["planner_rationale"] = (
+                    "enumerate object ids this session was never shown, against the listing that showed it the rest"
+                )
+                object_id_signature = _step_signature(object_id_step)
+                if object_id_signature in completed or object_id_signature in pending:
+                    continue
+                object_id_probe_steps.append(object_id_step)
+                pending.add(object_id_signature)
+
         # Browser-based DOM/reflected XSS confirmation — exploit-only and only when a JS-
         # executing backend is available (SAGE_BROWSER_ENABLED). Executes payloads in a real
         # browser, so it proves the class SAST/dynamic can only suspect.
@@ -2443,6 +2483,7 @@ class AdaptivePlannerSelfCorrection:
                     "nosqli": nosqli_probe_steps,
                     "command_injection": command_injection_probe_steps,
                     "authz": authz_probe_steps,
+                    "object_id": object_id_probe_steps,
                     "dom_xss": dom_xss_probe_steps,
                     "xss_exfil": xss_exfil_steps,
                 },

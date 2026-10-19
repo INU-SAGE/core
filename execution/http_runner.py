@@ -981,7 +981,12 @@ class HTTPRunner:
             if absolute in seen_extracted:
                 continue
             seen_extracted.add(absolute)
-            observations.append({"type": "endpoint", "value": absolute, "confidence": 0.74})
+            # source_url records *which page linked this endpoint*. object_id_probe needs it:
+            # proving object-level authorization is missing rests on the listing that told the
+            # session which object ids it owns, and only the linking page is that listing.
+            observations.append(
+                {"type": "endpoint", "value": absolute, "source_url": response_url, "confidence": 0.74}
+            )
             observations.extend(endpoint_observations(absolute))
 
         for form in parser.forms[:20]:

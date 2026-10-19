@@ -300,6 +300,23 @@ tools:
         field: "value"
         confidence: 0.85
 
+  object_id_probe:
+    category: agent
+    summary: "Single-session IDOR: enumerate object ids the app never disclosed to this session, with anonymous and nonexistent-id control arms. params: url (object url with an id), listing_url (page that linked it), max_candidates"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "object_id_probe"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.85
+
   serialized_cookie_probe:
     category: agent
     summary: "Type-juggle a serialized session cookie: confirm a loose-comparison auth bypass without guessing any secret. params: cookie (name), value (observed cookie value), url"

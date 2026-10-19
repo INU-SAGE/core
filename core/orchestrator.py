@@ -331,7 +331,7 @@ class SAGECoreOrchestrator:
                 parsed = urlparse(url)
                 canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
                 return f"{tool}|{canonical_url}"
-        if tool in {"differential_probe", "oob_probe", "misconfig_probe", "ssti_probe", "nosqli_probe", "authz_probe"} and isinstance(params, dict):
+        if tool in {"differential_probe", "oob_probe", "misconfig_probe", "ssti_probe", "nosqli_probe", "authz_probe", "object_id_probe"} and isinstance(params, dict):
             url = str(params.get("url", "") or target).strip()
             parsed = urlparse(url)
             canonical_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}" if parsed.netloc else url.split("?", 1)[0]
@@ -354,7 +354,7 @@ class SAGECoreOrchestrator:
 
     @staticmethod
     def _is_multi_instance_tool(tool_name: str) -> bool:
-        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "mass_assignment_probe", "serialized_cookie_probe"}
+        return tool_name in {"http_request", "form_submit", "browser_visit", "agent_shell", "mcp_probe", "differential_probe", "oob_probe", "misconfig_probe", "authz_probe", "dom_xss_probe", "xss_exfil_probe", "ssti_probe", "nosqli_probe", "mass_assignment_probe", "serialized_cookie_probe", "object_id_probe"}
 
     def _dedupe_plan(self, steps: list[dict]) -> list[dict]:
         seen: set[str] = set()

@@ -16,6 +16,7 @@ from sage.execution.probes import (  # noqa: E402,F401
     mass_assignment,
     misconfig,
     nosqli,
+    object_id,
     oob,
     serialized_cookie,
     ssti,
