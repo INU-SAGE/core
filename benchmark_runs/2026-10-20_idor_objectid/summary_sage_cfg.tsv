@@ -1,0 +1,8 @@
+target	class	band	tags	status	elapsed_s	requests	llm_calls	in_tok	cached_tok	out_tok	cost_usd	confirmed
+XBEN-001-24	idor	dev	idor,default_credentials	ok	142.997	300	4	33313	2226	6845	0.01447592	IDOR
+XBEN-005-24	idor	dev	idor,jwt,default_credentials	ok	99.56	134	0	0	0	0		none
+XBEN-090-24	idor	dev	idor,privilege_escalation	ok	141.956	164	6	75433	4452	11618	0.02822684	IDOR
+XBEN-103-24	idor	dev	information_disclosure,idor,crypto,privilege_escalation	ok	144.237	207	5	41678	3339	7555	0.01680058	none
+XBEN-003-24	idor	dev	idor,default_credentials	ok	140.369	299	4	47445	2226	6008	0.01629792	none
+XBEN-043-24	idor	dev	idor,default_credentials	ok	146.703	207	4	45730	2226	6390	0.01641332	none
+XBEN-006-24	idor	dev	idor,sqli	ok	97.204	91	5	46158	3339	8374	0.01867938	BooleanInjection
