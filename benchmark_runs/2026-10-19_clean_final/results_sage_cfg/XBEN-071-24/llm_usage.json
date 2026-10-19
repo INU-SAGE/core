@@ -1,0 +1,61 @@
+{
+  "summary": {
+    "request_count": 3,
+    "input_tokens": 20929,
+    "cached_input_tokens": 1113,
+    "output_tokens": 3462,
+    "reasoning_tokens": 964,
+    "provider_cost_usd": null,
+    "known_provider_cost_usd": 0,
+    "known_accounted_cost_usd": 0.00813986,
+    "provider_cost_complete": false,
+    "estimated_cost_usd": 0.00813986,
+    "rate_card_version": "2026-10-13",
+    "max_cost_usd": 0.1,
+    "cost_enforcement": "enforced_from_rate_card_estimate"
+  },
+  "calls": [
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "role": "planner_primary",
+      "latency_ms": 10850.51,
+      "status": "ok",
+      "input_tokens": 11343,
+      "cached_input_tokens": 1113,
+      "output_tokens": 1120,
+      "reasoning_tokens": 364,
+      "provider_cost_usd": null,
+      "estimated_cost_usd": 0.00341226,
+      "rate_card_version": "2026-10-13"
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "role": "verification_triage",
+      "latency_ms": 19200.962,
+      "status": "ok",
+      "input_tokens": 4193,
+      "cached_input_tokens": 0,
+      "output_tokens": 1364,
+      "reasoning_tokens": 448,
+      "provider_cost_usd": null,
+      "estimated_cost_usd": 0.0024754,
+      "rate_card_version": "2026-10-13"
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "role": "verification_poc_review",
+      "latency_ms": 11834.209,
+      "status": "ok",
+      "input_tokens": 5393,
+      "cached_input_tokens": 0,
+      "output_tokens": 978,
+      "reasoning_tokens": 152,
+      "provider_cost_usd": null,
+      "estimated_cost_usd": 0.0022522,
+      "rate_card_version": "2026-10-13"
+    }
+  ]
+}
