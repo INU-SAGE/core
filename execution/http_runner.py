@@ -993,6 +993,18 @@ class HTTPRunner:
         # `/order/` and `/receipt`, never `/order/300123/receipt`, so no probe could reach the
         # object at all. core/id_templates joins the two halves the page already carries.
         extracted_urls.extend(id_templates.object_urls(body, document_base_url))
+        # The ids themselves, not just the urls they complete. identity_header_probe needs
+        # them: proving a header is trusted as an identity takes an id the application itself
+        # printed, and inventing one proves nothing.
+        for identifier in id_templates.disclosed_identifiers(body, limit=8):
+            observations.append(
+                {
+                    "type": "identifier",
+                    "value": identifier,
+                    "source_url": response_url,
+                    "confidence": 0.7,
+                }
+            )
         seen_extracted: set[str] = set()
         for absolute in extracted_urls:
             if absolute in seen_extracted:

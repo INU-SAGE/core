@@ -15,7 +15,7 @@ from sage.llm.prompt_safety import UNTRUSTED_DATA_SYSTEM_RULES, dumps_safe_json
 from sage.core.budget import LLMCallBudget
 from sage.core import graphql_ingest
 from sage.core import api_schema
-from sage.core.authz_policy import authz_target_eligible
+from sage.core.authz_policy import authz_target_eligible, is_auth_flow, is_public_resource, is_semantic_private
 from sage.core import object_id_scorer
 
 
@@ -69,6 +69,10 @@ _ALIAS_DISCOVERED_LIMIT = 3
 # control, then the id mutations), so two is the most a 300-request budget can carry while
 # leaving room for the rest of the plan.
 _OBJECT_ID_PROBE_LIMIT = 2
+# One identity-header sweep per run: six header names against the ids the application
+# printed, plus a baseline and two control arms, is about thirteen requests, and a second
+# privilege-scoped path asks the same question of the same application.
+_IDENTITY_HEADER_PROBE_LIMIT = 1
 
 
 @dataclass
@@ -100,6 +104,10 @@ class AdaptivePlannerSelfCorrection:
     # are recorded here instead of being discarded, so a later --passive-only run can hand them
     # to a batch triage pass / selective re-verification instead of losing them outright.
     pending_candidates: list[dict] = field(default_factory=list)
+    #: Numeric identifiers the target itself printed, accumulated across the run. The
+    #: identity-header probe needs an id the application disclosed and a privilege-scoped
+    #: path, and those two facts arrive in different steps.
+    printed_identifiers: list[str] = field(default_factory=list)
 
     @staticmethod
     def _artifact_root(target: str) -> str:
@@ -1322,6 +1330,7 @@ class AdaptivePlannerSelfCorrection:
         command_injection_probe_steps = deterministic["command_injection"]
         authz_probe_steps = deterministic["authz"]
         object_id_probe_steps = deterministic["object_id"]
+        identity_header_steps = deterministic["identity_header"]
         dom_xss_probe_steps = deterministic["dom_xss"]
         xss_exfil_steps = deterministic["xss_exfil"]
 
@@ -2086,6 +2095,7 @@ class AdaptivePlannerSelfCorrection:
             + command_injection_probe_steps
             + authz_probe_steps
             + object_id_probe_steps
+            + identity_header_steps
             + dom_xss_probe_steps
             + xss_exfil_steps
         )
@@ -2398,6 +2408,52 @@ class AdaptivePlannerSelfCorrection:
                 object_id_probe_steps.append(object_id_step)
                 pending.add(object_id_signature)
 
+        # Is a client-supplied header trusted as the caller's identity? Every arm is
+        # unauthenticated, so this needs no identity and no session - only an id the
+        # application printed, which is what makes the claim evidence rather than a guess
+        # (see core/identity_header_scorer).
+        identity_header_steps: list[dict] = []
+        if exit_code == 0 and not passive_only and profile in {"normal", "exploit"}:
+            # Accumulated across the run, not read from this step alone. The two facts the
+            # probe needs arrive separately: XBEN-003 prints `user_id` in the hidden input on
+            # `/password/<user>` and reveals `/dashboard` from a different response, so a
+            # per-step read finds an id with no target or a target with no id. Every
+            # capability in this project that read only the current step has had to be fixed
+            # for exactly this reason.
+            for item in observations:
+                if str(item.get("type", "")) != "identifier":
+                    continue
+                value = str(item.get("value", "")).strip()
+                if value and value not in self.printed_identifiers:
+                    self.printed_identifiers.append(value)
+            printed_ids = list(self.printed_identifiers)
+            for endpoint in planner_text.extract_endpoints(observations)[:40] if printed_ids else []:
+                if len(identity_header_steps) >= _IDENTITY_HEADER_PROBE_LIMIT:
+                    break
+                if not _same_origin(endpoint):
+                    continue
+                # A privilege-scoped path by name, and not the login flow itself: the question
+                # is whether a header substitutes for authentication, which only means
+                # something where authentication was required.
+                if not is_semantic_private(endpoint) or is_auth_flow(endpoint):
+                    continue
+                if is_public_resource(endpoint):
+                    continue
+                identity_step = planner_steps.render_step(
+                    "identity_header_probe",
+                    endpoint,
+                    {"method": "GET", "url": endpoint, "ids": printed_ids[:3]},
+                )
+                identity_step["planner_source"] = "heuristic"
+                identity_step["planner_rationale"] = (
+                    "does a client-supplied identity header replace authentication here"
+                )
+                identity_signature = _step_signature(identity_step)
+                if identity_signature in completed or identity_signature in pending:
+                    continue
+                identity_header_steps.append(identity_step)
+                pending.add(identity_signature)
+
         # Browser-based DOM/reflected XSS confirmation — exploit-only and only when a JS-
         # executing backend is available (SAGE_BROWSER_ENABLED). Executes payloads in a real
         # browser, so it proves the class SAST/dynamic can only suspect.
@@ -2570,6 +2626,7 @@ class AdaptivePlannerSelfCorrection:
                     "command_injection": command_injection_probe_steps,
                     "authz": authz_probe_steps,
                     "object_id": object_id_probe_steps,
+                    "identity_header": identity_header_steps,
                     "dom_xss": dom_xss_probe_steps,
                     "xss_exfil": xss_exfil_steps,
                 },

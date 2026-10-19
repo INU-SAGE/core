@@ -39,6 +39,7 @@ _FAMILY_BY_TOOL = {
     "misconfig_probe": "misconfig",
     "authz_probe": "idor",
     "object_id_probe": "idor",
+    "identity_header_probe": "idor",
 }
 
 _COMPETING_INJECTION_FAMILIES = {"sqli", "ssti", "nosqli"}

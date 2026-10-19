@@ -300,6 +300,23 @@ tools:
         field: "value"
         confidence: 0.85
 
+  identity_header_probe:
+    category: agent
+    summary: "Is a client-supplied request header trusted as the caller's identity? Unauthenticated baseline, header-bearing request, and an identity that does not exist. params: url, ids (identifiers the app printed), max_attempts"
+    install:
+      method: system
+      bin: "sh"
+    runners:
+      builtin:
+        kind: "identity_header_probe"
+    policy:
+      destructive: false
+      high_risk: false
+    outputs:
+      - type: "diff_finding"
+        field: "value"
+        confidence: 0.85
+
   object_id_probe:
     category: agent
     summary: "Single-session IDOR: enumerate object ids the app never disclosed to this session, with anonymous and nonexistent-id control arms. params: url (object url with an id), listing_url (page that linked it), max_candidates"

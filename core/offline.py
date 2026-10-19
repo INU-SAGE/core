@@ -59,6 +59,7 @@ def blackbox_quality_summary(evidence: EvidenceStore) -> dict[str, Any]:
         "differential_probe",
         "authz_probe",
         "object_id_probe",
+        "identity_header_probe",
         "oob_probe",
         "dom_xss_probe",
         "xss_exfil_probe",
