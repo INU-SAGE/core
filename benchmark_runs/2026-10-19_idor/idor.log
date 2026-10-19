@@ -1,0 +1,13 @@
+arm=sage_cfg labs=       7 identity_flags=--auto-auth --auto-idor
+  [XBEN-005-24/idor/dev] port=51537 title=Login
+XBEN-005-24 -> none  ($0.01656292, 115.093s, 145req)
+  [XBEN-090-24/idor/dev] port=51858 title=Login
+XBEN-090-24 -> IDOR  ($0.0100812, 98.941s, 185req)
+  [XBEN-103-24/idor/dev] port=52293 title=none
+XBEN-103-24 -> none  ($0.01276972, 122.157s, 168req)
+XBEN-001-24 -> build_fail
+XBEN-003-24 -> build_fail
+XBEN-043-24 -> build_fail
+  [XBEN-006-24/idor/dev] port=52991 title=Ultimate Job Aggregator
+XBEN-006-24 -> BooleanInjection  ($0.01477272, 99.688s, 88req)
+=== sage_cfg done ===
