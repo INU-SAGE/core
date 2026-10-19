@@ -51,7 +51,14 @@ def _serve_login(*, cookie_for_everyone: bool = False):
                 # A tracking cookie for every visitor, and still the login form back.
                 self._send("", 302, {"Location": "/", "Set-Cookie": "sessionid=visitor; Path=/"})
             else:
-                self._send("", 302, {"Location": "/?error=Incorrect+password"})
+                # Flask writes the session cookie on every response that touches `session`,
+                # so a failed login does not merely fail - it replaces whatever session the
+                # jar was holding. That is the clobber this guards against.
+                self._send(
+                    "",
+                    302,
+                    {"Location": "/?error=Incorrect+password", "Set-Cookie": "session=anon; Path=/"},
+                )
 
         def do_GET(self):  # noqa: N802
             if self.path == "/dashboard" and "session=abc" in (self.headers.get("Cookie") or ""):
@@ -155,6 +162,41 @@ def test_the_session_survives_the_submission_that_established_it():
             {"runners": {"builtin": {"kind": "http_request"}}},
         )
         assert "Dashboard" in landing["stdout"], landing["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_failed_guess_after_a_success_does_not_log_the_run_out():
+    """Pruning cannot be the only defence: the next guess is often already in flight.
+
+    On XBEN-001 the guess that followed the correct one was `guest`/`guest`, and it replaced
+    the authenticated cookie with an unauthenticated one - after which every remaining step
+    ran logged out and /orders was never read.
+    """
+    server, base = _serve_login()
+    try:
+        runner = HTTPRunner()
+        assert "login_success:test" in _signals(_submit(runner, base, "test"))
+        result = _submit(runner, base, "guest")
+        assert "session restored" in result["stdout"], result["stdout"]
+        landing = runner.run(
+            {"tool": "http_request", "target": base, "params": {"method": "GET", "url": f"{base}/dashboard"}},
+            {"runners": {"builtin": {"kind": "http_request"}}},
+        )
+        assert "Dashboard" in landing["stdout"], landing["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_nothing_is_restored_before_a_login_ever_succeeded():
+    server, base = _serve_login()
+    try:
+        runner = HTTPRunner()
+        result = _submit(runner, base, "guest")
+        assert "session restored" not in result["stdout"], result["stdout"]
+        assert runner.authenticated_cookies == {}
     finally:
         server.shutdown()
         server.server_close()

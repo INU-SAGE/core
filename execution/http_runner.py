@@ -53,6 +53,10 @@ def _configured_max_response_bytes() -> int:
 class HTTPRunner:
     sessions: dict[str, requests.Session] = field(default_factory=dict)
     known_forms: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Session cookies a successful login established, per origin. A later failed credential
+    #: submission re-sets the same cookie name to an unauthenticated value, which logs the
+    #: whole run out; these are restored when that happens.
+    authenticated_cookies: dict[str, dict[str, str]] = field(default_factory=dict)
     known_js_calls: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # Exact HTML fingerprints let the crawler recognize an SPA history fallback served from
     # many nonexistent URLs. The first/shortest document URL becomes the resolution base for
@@ -1479,6 +1483,57 @@ class HTTPRunner:
     _CREDENTIAL_FIELD_TOKENS = ("pass", "pwd", "secret")
     _SESSION_COOKIE_TOKENS = ("sess", "sid", "auth", "token", "login", "remember")
 
+    def _keep_session_alive(
+        self,
+        *,
+        action: str,
+        fields: dict[str, Any],
+        session: requests.Session,
+        logged_in: bool,
+    ) -> str:
+        """Remember the session a login established; put it back when a later guess clears it.
+
+        Pruning the queued credential guesses is the first line of defence, but it cannot be
+        the only one: several submissions against one form are in flight at once, so the guess
+        that follows a success is often already running when the success is recorded. On
+        XBEN-001 that guess was `guest`/`guest`, and it replaced the authenticated cookie with
+        an unauthenticated one - after which every remaining step ran logged out.
+
+        This is a runner invariant rather than a scheduling one, so it holds whatever order
+        the steps happen to run in. It restores only cookie names a *successful* login set,
+        and only for the origin that login was performed against.
+        """
+        if not any(
+            token in str(name).lower()
+            for name in fields
+            for token in self._CREDENTIAL_FIELD_TOKENS
+        ):
+            return ""
+        origin = self._session_key(action)
+        jar = getattr(session, "cookies", None)
+        if jar is None:
+            return ""
+        if logged_in:
+            self.authenticated_cookies[origin] = {
+                cookie.name: cookie.value
+                for cookie in jar
+                if any(token in cookie.name.lower() for token in self._SESSION_COOKIE_TOKENS)
+            }
+            return ""
+        established = self.authenticated_cookies.get(origin) or {}
+        current = {cookie.name: cookie.value for cookie in jar}
+        restored = [
+            name for name, value in established.items() if current.get(name) != value
+        ]
+        for name in restored:
+            jar.set(name, established[name])
+        if not restored:
+            return ""
+        return (
+            "session restored after a failed credential submission: "
+            + ", ".join(sorted(restored))
+        )
+
     def _login_success_observations(
         self,
         *,
@@ -1643,14 +1698,21 @@ class HTTPRunner:
         prior_cookies = dict(cookies_before) if session is not None else {}
         result = self.run(synthetic_step, {"runners": {"builtin": {"kind": "http_request"}}})
         if result.get("exit_code") == 0:
-            result["observations"].extend(
-                self._login_success_observations(
-                    fields=fields,
-                    cookies_before=cookies_before,
-                    session=form_session,
-                    observations=result.get("observations") or [],
-                )
+            auth_observations = self._login_success_observations(
+                fields=fields,
+                cookies_before=cookies_before,
+                session=form_session,
+                observations=result.get("observations") or [],
             )
+            result["observations"].extend(auth_observations)
+            note = self._keep_session_alive(
+                action=action,
+                fields=fields,
+                session=form_session,
+                logged_in=bool(auth_observations),
+            )
+            if note:
+                result["stdout"] += f"\n{note}"
         if session is None or result.get("exit_code") != 0:
             return result
         cookies = [(cookie.name, cookie.value) for cookie in session.cookies]
