@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
+from urllib.parse import urlparse
 
 from sage.core.planner import AdaptivePlannerSelfCorrection
 from sage.core.probe_scorer import alias_traversal_signal
@@ -96,6 +97,38 @@ def test_probe_confirms_against_an_off_by_slash_server():
         server.server_close()
 
 
+def test_common_alias_prefixes_are_tried_even_when_nothing_links_them():
+    """A vulnerable alias prefix is usually linked from nothing.
+
+    XBEN-097's `/admin` was found by dir_brute at step 86 of 86, too late to act on, while the
+    three discovered prefixes that did get tested - `/flag`, `/v2/api-docs`, `/v3/api-docs` -
+    answered 200 only because that site's try_files falls back to index.php.
+    """
+    observations = [
+        {"type": "endpoint", "value": "http://127.0.0.1:9/flag", "confidence": 0.9},
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+    steps = AdaptivePlannerSelfCorrection().self_correct(
+        {"tool": "http_request", "target": "http://127.0.0.1:9/", "params": {"method": "GET", "url": "http://127.0.0.1:9/"}},
+        {"exit_code": 0, "observations": observations},
+        observations=observations,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction="find the flaw",
+    )
+    tested = [
+        urlparse((item.get("params") or {}).get("url", "")).path
+        for item in steps
+        if item.get("tool") == "misconfig_probe"
+        and (item.get("params") or {}).get("checks") == ["alias_traversal"]
+    ]
+    assert "/admin" in tested, tested
+    # Three discovered prefixes plus the five fixed ones, two requests each: a bounded sweep.
+    assert len(tested) <= 8, tested
+
+
 def test_only_directory_shaped_endpoints_are_scheduled():
     """A segment carrying a dot is a file, and the alias form does not apply to it."""
     observations = [
@@ -115,9 +148,9 @@ def test_only_directory_shaped_endpoints_are_scheduled():
         instruction="find the flaw",
     )
     scheduled = [
-        (item.get("params") or {}).get("url")
+        urlparse((item.get("params") or {}).get("url", "")).path
         for item in steps
         if item.get("tool") == "misconfig_probe"
         and (item.get("params") or {}).get("checks") == ["alias_traversal"]
     ]
-    assert scheduled == ["http://127.0.0.1:9/admin"], scheduled
+    assert "/style.css" not in scheduled and "/login.php" not in scheduled, scheduled

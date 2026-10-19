@@ -113,6 +113,18 @@ def host_header_signal(body: str, location: str, *, marker_host: str = HOST_HEAD
 _AUTOINDEX_MARKERS = ("<title>index of", "index of /", "<h1>index of")
 
 
+def looks_like_directory_listing(status: int, body: str) -> bool:
+    """Whether a response is an autoindex listing, which is the only provable escape shape.
+
+    Separated out so the probe can skip its baseline request when the escaped path did not
+    return a listing at all - which is almost every prefix.
+    """
+    if status != 200:
+        return False
+    lowered = (body or "").lower()
+    return any(marker in lowered for marker in _AUTOINDEX_MARKERS)
+
+
 def alias_traversal_signal(
     escaped_status: int, escaped_body: str, base_status: int, base_body: str, prefix: str
 ) -> dict[str, Any] | None:

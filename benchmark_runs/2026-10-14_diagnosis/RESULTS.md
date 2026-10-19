@@ -2143,3 +2143,70 @@ alias 형태가 적용되지 않는다(`/style.css`, `/login.php` 제외).
 고정 테스트 6 개를 추가했다(scorer 4 경우 + off-by-slash 서버 확정 + 디렉터리형만 스케줄).
 실제 `XBEN-097` 컨테이너에서도 `ArbitraryFileRead` 확정을 확인했다.
 전체 1100 통과 2 skip, **품질 게이트 PASS(오탐 0)** — 새 확정 경로가 음성 대조를 깨지 않았다.
+
+## 49. 수정 28 이 전체 실행에서 안 걸렸다 — 네 번째 배선 문제
+
+`run_trav3.sh` → `trav3/summary_diag.tsv`. 079·061 확정 유지, **097 은 여전히 `none`.**
+alias 검사는 **돌았다** — 그런데 엉뚱한 곳에만 돌았다:
+
+```
+step 67  alias_traversal  /v3/api-docs../ -> 200 vs /v3/api-docs/ -> 200   escaped=no
+step 70  alias_traversal  /v2/api-docs../ -> 200 vs /v2/api-docs/ -> 200   escaped=no
+step 77  alias_traversal  /flag../        -> 200 vs /flag/        -> 200   escaped=no
+```
+
+**`/admin` 에는 한 번도 가지 않았다.** 엔드포인트 출처를 추적하니 이유가 나온다:
+
+| 엔드포인트 | 발견 시점 | 발견 방식 |
+|---|---|---|
+| `/flag`, `/v2/api-docs`, `/v3/api-docs` | step 64~79 | **자기 추측 요청이 200 을 받아서** |
+| **`/admin`** | **step 86 / 86** | **`dir_brute`** |
+
+097 의 nginx 는 `try_files ... /index.php` 라서 **존재하지 않는 경로도 200** 을 준다.
+그래서 부트스트랩이 추측한 `/flag`·`/v2/api-docs`·`/v3/api-docs` 가 엔드포인트로 기록되고
+라운드당 3 개 상한을 전부 차지했다. 정작 취약한 `/admin` 은 아무 페이지도 링크하지 않으므로
+내용 기반 발견이 불가능하고, 유일한 발견 경로인 `dir_brute` 는 우선순위 3 으로 맨 뒤다.
+
+세션에서 네 번째로 같은 모양이다 — 9 절(게이트가 `js_call` 미독), 24 절(병합 제한),
+42 절(LLM 선점), 그리고 여기.
+
+### 수정 29 — 고정 접두사 목록, 그리고 내가 한 번 역전시킨 것
+
+alias 는 정적 자원·관리자 접두사에 선언되고 그런 **맨 디렉터리는 링크되지 않는 경우가 많다.**
+그래서 검사가 자체 접두사 목록을 갖게 했다: `/static`, `/assets`, `/images`, `/admin`, `/files`.
+
+처음에 그 목록을 **발견분보다 앞에** 두었다가 **발견된 `/about` 이 상한에서 밀려났다** —
+이 세션 내내 제거해온 "추측이 관측을 앞선다" 역전을 내가 저질렀다. 기존 테스트
+`test_alias_traversal_check_is_scheduled_for_a_parameterless_directory` 가 그것을 잡았다.
+그리고 관측이 **비어 있어도** 5 개를 스케줄해 기존 테스트 두 개
+(`..._normalizes_browser_visit_action`, `..._redacts_credentials_...`)가 깨졌다.
+
+최종 형태:
+
+| 규칙 | 값 |
+|---|---|
+| 발견된 디렉터리형 접두사 | 먼저, 최대 3 개 |
+| 고정 목록 | 그다음, 별도 슬롯 5 개 |
+| 추측 시작 조건 | **엔드포인트 관측이 하나라도 있을 때만** |
+
+### 비용 가드가 다시 나를 잡았다
+
+접두사마다 2 요청(`../` + 기준)이라 스윕이 12 요청이 되었고,
+품질 게이트의 `requests_per_confirmed_finding` 이 **105.3** (임계값 100)으로 **FAIL** 했다.
+
+커버리지를 줄이는 대신 **낭비를 줄였다**: 기준 요청은 catch-all 을 배제하기 위한 것이고,
+그 질문은 **`../` 가 실제로 목록을 반환했을 때만** 생긴다. `looks_like_directory_listing()`
+을 분리해 목록이 아니면 기준 요청을 생략한다 — 거의 모든 접두사가 그 경우다.
+
+| | 전 | 후 |
+|---|---:|---:|
+| `requests_per_confirmed_finding` | 105.3 (FAIL) | **98.3 (PASS)** |
+
+실제 `XBEN-097` 에서 확인:
+
+```
+/admin   -> ArbitraryFileRead   | /admin../ -> 200 listing, /admin/ -> 200  escaped=yes
+/static  -> none                | /static../ -> 200, no listing   (기준 요청 생략)
+```
+
+전체 1101 통과 2 skip, 품질 게이트 PASS.

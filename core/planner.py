@@ -57,6 +57,15 @@ def _bind_followup_helpers(followups: WebFollowupBuilder, planner_steps_module) 
     )
 
 
+#: Prefixes an nginx/Apache `alias` is commonly declared on. Tried ahead of discovered
+#: endpoints because a vulnerable alias prefix is typically linked from nowhere, so
+#: content-based discovery never reaches it and directory brute force arrives too late.
+_ALIAS_PREFIX_CANDIDATES = ("/static", "/assets", "/images", "/admin", "/files")
+#: How many discovered directory prefixes get a slot before the fixed list is added. Two
+#: requests per prefix, so the whole sweep is bounded at sixteen.
+_ALIAS_DISCOVERED_LIMIT = 3
+
+
 @dataclass
 class AdaptivePlannerSelfCorrection:
     """Adaptive planner with heuristic + LLM agentic next-step selection."""
@@ -1493,20 +1502,39 @@ class AdaptivePlannerSelfCorrection:
             # points that have a `param`. XBEN-097 discovered `/admin` and never tried
             # `/admin../`, which is where its traversal is. Directory-ish endpoints only - a
             # segment with a dot is a file, and the alias form does not apply to it.
+            # The fixed prefixes are tried ahead of discovered ones, and that ordering is the
+            # point: XBEN-097's `/admin` was found by dir_brute at step 86 of 86, too late to
+            # act on, while the three discovered prefixes that did get tested were `/flag`,
+            # `/v2/api-docs` and `/v3/api-docs` - 200 only because that site's try_files falls
+            # back to index.php, so the cap was spent on paths that do not exist.
             if active_validation and not passive_only and profile in {"normal", "exploit"}:
+                # Guess a prefix only once the site has actually answered. Adding the fixed
+                # list unconditionally put five probes in every round, including rounds with no
+                # observations at all - the same "guessed work ahead of observed work" shape
+                # this planner was cleaned of elsewhere.
+                # Discovered prefixes first - putting the fixed list ahead of them crowded a
+                # real discovery out of the cap, which is the inversion this planner was
+                # cleaned of elsewhere. The fixed list then gets its own slots rather than
+                # competing for the same ones, because a vulnerable alias prefix is often
+                # linked from nowhere: XBEN-097's `/admin` was found by dir_brute at step 86
+                # of 86. Guessing only starts once the site has answered at all.
+                discovered_prefixes = [
+                    urlparse(item).path.rstrip("/") for item in endpoints if "?" not in item
+                ]
+                candidate_prefixes: list[str] = discovered_prefixes[:_ALIAS_DISCOVERED_LIMIT]
+                if endpoints:
+                    candidate_prefixes += list(_ALIAS_PREFIX_CANDIDATES)
                 seen_prefixes: set[str] = set()
-                for endpoint in endpoints:
-                    if len(seen_prefixes) >= 3:
+                for prefix in candidate_prefixes:
+                    if len(seen_prefixes) >= _ALIAS_DISCOVERED_LIMIT + len(_ALIAS_PREFIX_CANDIDATES):
                         break
+                    last = prefix.rsplit("/", 1)[-1] if prefix else ""
+                    if not prefix or prefix == "/" or "." in last or prefix in seen_prefixes:
+                        continue
+                    endpoint = urljoin(web_target, prefix)
                     # Quick mode keeps to the current path family; an alias test is no
                     # reason to wander out of it.
-                    if not _same_origin(endpoint) or "?" in endpoint or not _quick_focus(endpoint):
-                        continue
-                    prefix = urlparse(endpoint).path.rstrip("/")
-                    last = prefix.rsplit("/", 1)[-1]
-                    if not prefix or prefix == "/" or "." in last:
-                        continue
-                    if prefix in seen_prefixes:
+                    if not _same_origin(endpoint) or not _quick_focus(endpoint):
                         continue
                     seen_prefixes.add(prefix)
                     alias_step = planner_steps.render_step(

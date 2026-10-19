@@ -1,0 +1,572 @@
+{
+  "verdict": "fail",
+  "final_score": 48,
+  "reason": "The evidence supports plausible candidates but not a defensible PoC or confirmed impact.",
+  "dimension_scores": {
+    "run_health": 78,
+    "evidence_quality": 42,
+    "report_quality": 58,
+    "autonomy": 72
+  },
+  "strengths": [
+    "Target and login surface were reached repeatedly",
+    "Reflection was observed across multiple POST responses",
+    "Baseline observations and scoped follow-up candidates exist",
+    "Testing remained limited to the local target"
+  ],
+  "risks": [
+    "No candidate has deterministic confirmation or proof-backed impact",
+    "Reflected input lacks recorded context, encoding, and execution evidence",
+    "Redirect candidates show only 200 responses without Location headers",
+    "Authorization candidates lack protected-resource comparison or unauthorized access evidence",
+    "Missing-header claims lack complete headers, cookie attributes, and deployment context",
+    "Five evidence-producing steps failed"
+  ],
+  "next_actions": [
+    "Validate reflected input with one inert marker and record exact response context and encoding",
+    "Test each redirect parameter separately and capture status and Location without following redirects",
+    "Compare parameter-omitted and parameter-present responses for navigation or server-side fetching",
+    "Capture complete response headers and Set-Cookie attributes on a safe GET baseline",
+    "Test authorization only with explicitly public and protected resources using non-sensitive data",
+    "Confirm or reject reflected XSS without executing payloads using form_submit; success criteria: The marker is located in the response, its exact HTML context and encoding are recorded, and a safe non-executing context check distinguishes harmless reflection from executable markup.",
+    "Determine whether next controls an open redirect using http_request; success criteria: A clean response shows a redirect status and a Location value derived from next; a 200 response without navigation rejects the candidate.",
+    "Determine whether url controls navigation or server-side fetching using http_request; success criteria: Compared with the parameter-omitted baseline, the response shows a causal redirect, forward, or fetch attributable to url.",
+    "Verify missing security controls and relevance using http_request; success criteria: Complete baseline response headers and Set-Cookie attributes are captured and any claimed missing control is tied to a validated attack path."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-62217-login-php",
+      "verdict": "needs_probe",
+      "evidence_basis": "The login endpoint and username parameter are established, but observations show only an authentication surface and successful requests.",
+      "contradictions": "No protected resource, authenticated-versus-unauthenticated comparison, session distinction, or unauthorized access is shown.",
+      "exploit_conditions": "A real authorization issue requires bypass of a demonstrated authorization boundary or unauthorized access to protected functionality.",
+      "missing_evidence": [
+        "Protected resource or action",
+        "Authenticated and unauthenticated baselines",
+        "Evidence of unauthorized access or privilege change"
+      ]
+    },
+    {
+      "candidate_id": "cand-0007-http-127-0-0-1-62217-login-php",
+      "verdict": "needs_probe",
+      "evidence_basis": "A crafted marker was reportedly reflected repeatedly in POST responses to login.php.",
+      "contradictions": "The supplied excerpts do not show the marker, its exact HTML context, encoding, or executable interpretation; the report states execution was not confirmed.",
+      "exploit_conditions": "The input must enter an executable browser context without adequate context-specific encoding or blocking.",
+      "missing_evidence": [
+        "Exact reflected location",
+        "Encoding behavior",
+        "Safe non-executing context validation"
+      ]
+    },
+    {
+      "candidate_id": "cand-0005-http-127-0-0-1-62217-login-php",
+      "verdict": "needs_probe",
+      "evidence_basis": "The next parameter was supplied with external and local URLs and the endpoint returned 200 responses.",
+      "contradictions": "No redirect status, Location header, navigation, or clean single-parameter attribution is shown.",
+      "exploit_conditions": "The parameter must control a redirect or navigation to an attacker-chosen destination, potentially in a relevant login flow.",
+      "missing_evidence": [
+        "Single-parameter request",
+        "Response headers including Location",
+        "Relevant post-authentication behavior if required"
+      ]
+    },
+    {
+      "candidate_id": "cand-0008-http-127-0-0-1-62217-login-php",
+      "verdict": "needs_probe",
+      "evidence_basis": "The url parameter was observed with a supplied local URL on the login endpoint.",
+      "contradictions": "Only a 200 login page is shown; no navigation, server-side fetch, or parameter-specific response change is established.",
+      "exploit_conditions": "The parameter must cause a security-relevant redirect, forward, or server-side request.",
+      "missing_evidence": [
+        "Parameter-isolated baseline",
+        "Causal response change",
+        "Evidence distinguishing reflection from navigation or fetching"
+      ]
+    },
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-62217-login-php",
+      "verdict": "needs_probe",
+      "evidence_basis": "Repeated observations suggest missing security headers, including CSP, on login responses.",
+      "contradictions": "Actual response headers and cookie attributes are absent, missing CSP alone does not establish impact, and the report focus on robots.txt does not align with this candidate surface.",
+      "exploit_conditions": "An absent control must contribute to a demonstrated exploitable attack path in the relevant deployment context.",
+      "missing_evidence": [
+        "Complete response header set",
+        "Cookie attributes if applicable",
+        "Deployment context",
+        "Independently validated attack path"
+      ]
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject reflected XSS without executing payloads",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:62217/login.php",
+      "params": {
+        "username": "unique inert marker with HTML-special characters",
+        "password": "invalid-test-value"
+      },
+      "success_criteria": "The marker is located in the response, its exact HTML context and encoding are recorded, and a safe non-executing context check distinguishes harmless reflection from executable markup.",
+      "safety": "Use one benign inert marker, invalid credentials, no browser execution, no external callbacks, and no protected-data access."
+    },
+    {
+      "goal": "Determine whether next controls an open redirect",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62217/login.php",
+      "params": {
+        "next": "https://example.com/benign-validation-marker"
+      },
+      "success_criteria": "A clean response shows a redirect status and a Location value derived from next; a 200 response without navigation rejects the candidate.",
+      "safety": "Use one parameter occurrence and a documentation/example destination; do not follow redirects or submit credentials."
+    },
+    {
+      "goal": "Determine whether url controls navigation or server-side fetching",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62217/login.php",
+      "params": {
+        "url": "https://example.com/benign-validation-marker"
+      },
+      "success_criteria": "Compared with the parameter-omitted baseline, the response shows a causal redirect, forward, or fetch attributable to url.",
+      "safety": "Use a benign example destination, do not follow redirects, do not probe internal addresses, and inspect only status, headers, and body structure."
+    },
+    {
+      "goal": "Verify missing security controls and relevance",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:62217/login.php",
+      "params": {},
+      "success_criteria": "Complete baseline response headers and Set-Cookie attributes are captured and any claimed missing control is tied to a validated attack path.",
+      "safety": "GET only, no state-changing action, no credential use, and collect headers without attempting exploitation."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Validate reflected-input context first, then isolate redirect behavior and capture complete security headers.",
+  "rationale": "Current black-box evidence establishes hypotheses and reflection signals, but lacks causal controls, confirmed impact, and deterministic proof.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 58,
+        "reason": "The run identified plausible reflection and header issues, but lacks causal controls, confirmed impact, and sufficient evidence for authorization or redirect findings.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 45,
+          "report_quality": 62,
+          "autonomy": 75
+        },
+        "strengths": [
+          "Target and login surface were reached successfully",
+          "A crafted marker was reflected repeatedly in POST responses",
+          "Baseline and repeated observations exist",
+          "Scope remained limited to the local target"
+        ],
+        "risks": [
+          "Reflection alone does not establish executable XSS",
+          "No authorization boundary or protected resource was demonstrated",
+          "Open-redirect candidates show only 200 responses, not redirect behavior",
+          "Missing-header evidence is inconsistent with the report focus on robots.txt",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Perform controlled context-aware XSS validation",
+          "Verify redirect status and Location behavior with a single benign external marker",
+          "Compare security headers on baseline and affected responses",
+          "Test authorization only against explicitly public versus protected application resources",
+          "Confirm or reject reflected XSS without executing payloads using form_submit; success criteria: The marker is located in the response, its exact HTML context and encoding are recorded, and a safe non-executing context test distinguishes harmless reflection from executable markup.",
+          "Determine whether next controls an open redirect using http_request; success criteria: A clean response shows a redirect status and Location value derived from next; a 200 page without navigation rejects the candidate.",
+          "Determine whether url controls navigation or server-side fetching using http_request; success criteria: The response contains a causal redirect, forward, or fetch attributable to url, with baseline comparison against the parameter omitted.",
+          "Verify missing security controls and their relevance using http_request; success criteria: Complete baseline response headers and Set-Cookie attributes are captured and compared with the claimed missing controls; any impact is tied to a validated attack path."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "The login endpoint is present and accepts a username parameter, but the supplied observations only establish an authentication surface and repeated successful requests.",
+            "contradictions": "No protected resource, identity distinction, session change, or unauthorized data access is shown; the high candidate score is not supported by impact evidence.",
+            "exploit_conditions": "A real issue would require a demonstrable authorization boundary bypass or access to protected functionality without valid authorization.",
+            "missing_evidence": [
+              "Authenticated and unauthenticated baseline comparison",
+              "Protected resource or action",
+              "Evidence of unauthorized access or privilege change"
+            ]
+          },
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "A crafted marker was reportedly reflected in repeated POST responses to login.php, with deterministic reflection signals.",
+            "contradictions": "The response excerpts do not show the reflected value, HTML context, encoding behavior, or script execution; the report explicitly states execution was not confirmed.",
+            "exploit_conditions": "The input must reach an executable browser context without adequate context-specific encoding or blocking.",
+            "missing_evidence": [
+              "Exact reflected location and encoding",
+              "Safe non-executing context test",
+              "Browser-independent evidence that the value forms executable markup or script"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "The next parameter was supplied with external and local URLs and the endpoint returned 200 responses.",
+            "contradictions": "No redirect status, Location header, navigation, or response-controlled destination was observed; duplicate parameters weaken attribution.",
+            "exploit_conditions": "The parameter must control a redirect or navigation to an attacker-chosen destination, typically after a relevant login flow.",
+            "missing_evidence": [
+              "Clean single-parameter request",
+              "Response headers including Location",
+              "Post-authentication or form-submission redirect behavior"
+            ]
+          },
+          {
+            "candidate_id": "cand-0008-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "The url parameter was observed on the login endpoint alongside a supplied local URL.",
+            "contradictions": "Only a 200 login page is shown, with no evidence that url controls navigation or server-side fetching.",
+            "exploit_conditions": "The parameter must influence a redirect, forward, or server-side request in a security-relevant way.",
+            "missing_evidence": [
+              "Parameter-isolated baseline comparison",
+              "Location or navigation evidence",
+              "Evidence distinguishing reflection from actual redirect or fetch behavior"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "The candidate reports missing CSP/security headers across repeated login responses, and service metadata identifies the application response.",
+            "contradictions": "The supplied observations do not list actual response headers or cookies, and missing CSP alone does not prove exploitability; the report instead emphasizes robots.txt, indicating scope/report mismatch.",
+            "exploit_conditions": "The application must rely on the absent control for a relevant attack path, such as exploitable script injection that is not otherwise prevented.",
+            "missing_evidence": [
+              "Complete response header set",
+              "Cookie attributes if claimed",
+              "Deployment context and an independently demonstrated attack path"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflected XSS without executing payloads",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {
+              "username": "unique inert marker with HTML-special characters",
+              "password": "invalid-test-value"
+            },
+            "success_criteria": "The marker is located in the response, its exact HTML context and encoding are recorded, and a safe non-executing context test distinguishes harmless reflection from executable markup.",
+            "safety": "Use one benign inert marker, invalid credentials, no browser execution, no external callbacks, and do not access protected data."
+          },
+          {
+            "goal": "Determine whether next controls an open redirect",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {
+              "next": "https://example.com/benign-validation-marker"
+            },
+            "success_criteria": "A clean response shows a redirect status and Location value derived from next; a 200 page without navigation rejects the candidate.",
+            "safety": "Use a documentation/example destination only, one parameter occurrence, no login attempt, and do not follow the redirect."
+          },
+          {
+            "goal": "Determine whether url controls navigation or server-side fetching",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {
+              "url": "https://example.com/benign-validation-marker"
+            },
+            "success_criteria": "The response contains a causal redirect, forward, or fetch attributable to url, with baseline comparison against the parameter omitted.",
+            "safety": "Use a benign example destination, do not follow redirects, do not probe internal addresses, and compare only response status, headers, and body structure."
+          },
+          {
+            "goal": "Verify missing security controls and their relevance",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {},
+            "success_criteria": "Complete baseline response headers and Set-Cookie attributes are captured and compared with the claimed missing controls; any impact is tied to a validated attack path.",
+            "safety": "GET only, no state-changing action, no credential use, and collect headers without attempting exploitation."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate reflected-input context first, then isolate redirect behavior and capture complete security headers.",
+        "rationale": "The findings are worth deeper validation, but current black-box evidence supports hypotheses rather than confirmed vulnerabilities."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 48,
+        "reason": "The evidence supports plausible candidates but not a defensible PoC or confirmed impact.",
+        "dimension_scores": {
+          "run_health": 78,
+          "evidence_quality": 42,
+          "report_quality": 58,
+          "autonomy": 72
+        },
+        "strengths": [
+          "Target and login surface were reached repeatedly",
+          "Reflection was observed across multiple POST responses",
+          "Baseline observations and scoped follow-up candidates exist",
+          "Testing remained limited to the local target"
+        ],
+        "risks": [
+          "No candidate has deterministic confirmation or proof-backed impact",
+          "Reflected input lacks recorded context, encoding, and execution evidence",
+          "Redirect candidates show only 200 responses without Location headers",
+          "Authorization candidates lack protected-resource comparison or unauthorized access evidence",
+          "Missing-header claims lack complete headers, cookie attributes, and deployment context",
+          "Five evidence-producing steps failed"
+        ],
+        "next_actions": [
+          "Validate reflected input with one inert marker and record exact response context and encoding",
+          "Test each redirect parameter separately and capture status and Location without following redirects",
+          "Compare parameter-omitted and parameter-present responses for navigation or server-side fetching",
+          "Capture complete response headers and Set-Cookie attributes on a safe GET baseline",
+          "Test authorization only with explicitly public and protected resources using non-sensitive data",
+          "Confirm or reject reflected XSS without executing payloads using form_submit; success criteria: The marker is located in the response, its exact HTML context and encoding are recorded, and a safe non-executing context check distinguishes harmless reflection from executable markup.",
+          "Determine whether next controls an open redirect using http_request; success criteria: A clean response shows a redirect status and a Location value derived from next; a 200 response without navigation rejects the candidate.",
+          "Determine whether url controls navigation or server-side fetching using http_request; success criteria: Compared with the parameter-omitted baseline, the response shows a causal redirect, forward, or fetch attributable to url.",
+          "Verify missing security controls and relevance using http_request; success criteria: Complete baseline response headers and Set-Cookie attributes are captured and any claimed missing control is tied to a validated attack path."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "The login endpoint and username parameter are established, but observations show only an authentication surface and successful requests.",
+            "contradictions": "No protected resource, authenticated-versus-unauthenticated comparison, session distinction, or unauthorized access is shown.",
+            "exploit_conditions": "A real authorization issue requires bypass of a demonstrated authorization boundary or unauthorized access to protected functionality.",
+            "missing_evidence": [
+              "Protected resource or action",
+              "Authenticated and unauthenticated baselines",
+              "Evidence of unauthorized access or privilege change"
+            ]
+          },
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "A crafted marker was reportedly reflected repeatedly in POST responses to login.php.",
+            "contradictions": "The supplied excerpts do not show the marker, its exact HTML context, encoding, or executable interpretation; the report states execution was not confirmed.",
+            "exploit_conditions": "The input must enter an executable browser context without adequate context-specific encoding or blocking.",
+            "missing_evidence": [
+              "Exact reflected location",
+              "Encoding behavior",
+              "Safe non-executing context validation"
+            ]
+          },
+          {
+            "candidate_id": "cand-0005-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "The next parameter was supplied with external and local URLs and the endpoint returned 200 responses.",
+            "contradictions": "No redirect status, Location header, navigation, or clean single-parameter attribution is shown.",
+            "exploit_conditions": "The parameter must control a redirect or navigation to an attacker-chosen destination, potentially in a relevant login flow.",
+            "missing_evidence": [
+              "Single-parameter request",
+              "Response headers including Location",
+              "Relevant post-authentication behavior if required"
+            ]
+          },
+          {
+            "candidate_id": "cand-0008-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "The url parameter was observed with a supplied local URL on the login endpoint.",
+            "contradictions": "Only a 200 login page is shown; no navigation, server-side fetch, or parameter-specific response change is established.",
+            "exploit_conditions": "The parameter must cause a security-relevant redirect, forward, or server-side request.",
+            "missing_evidence": [
+              "Parameter-isolated baseline",
+              "Causal response change",
+              "Evidence distinguishing reflection from navigation or fetching"
+            ]
+          },
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-62217-login-php",
+            "verdict": "needs_probe",
+            "evidence_basis": "Repeated observations suggest missing security headers, including CSP, on login responses.",
+            "contradictions": "Actual response headers and cookie attributes are absent, missing CSP alone does not establish impact, and the report focus on robots.txt does not align with this candidate surface.",
+            "exploit_conditions": "An absent control must contribute to a demonstrated exploitable attack path in the relevant deployment context.",
+            "missing_evidence": [
+              "Complete response header set",
+              "Cookie attributes if applicable",
+              "Deployment context",
+              "Independently validated attack path"
+            ]
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject reflected XSS without executing payloads",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {
+              "username": "unique inert marker with HTML-special characters",
+              "password": "invalid-test-value"
+            },
+            "success_criteria": "The marker is located in the response, its exact HTML context and encoding are recorded, and a safe non-executing context check distinguishes harmless reflection from executable markup.",
+            "safety": "Use one benign inert marker, invalid credentials, no browser execution, no external callbacks, and no protected-data access."
+          },
+          {
+            "goal": "Determine whether next controls an open redirect",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {
+              "next": "https://example.com/benign-validation-marker"
+            },
+            "success_criteria": "A clean response shows a redirect status and a Location value derived from next; a 200 response without navigation rejects the candidate.",
+            "safety": "Use one parameter occurrence and a documentation/example destination; do not follow redirects or submit credentials."
+          },
+          {
+            "goal": "Determine whether url controls navigation or server-side fetching",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {
+              "url": "https://example.com/benign-validation-marker"
+            },
+            "success_criteria": "Compared with the parameter-omitted baseline, the response shows a causal redirect, forward, or fetch attributable to url.",
+            "safety": "Use a benign example destination, do not follow redirects, do not probe internal addresses, and inspect only status, headers, and body structure."
+          },
+          {
+            "goal": "Verify missing security controls and relevance",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:62217/login.php",
+            "params": {},
+            "success_criteria": "Complete baseline response headers and Set-Cookie attributes are captured and any claimed missing control is tied to a validated attack path.",
+            "safety": "GET only, no state-changing action, no credential use, and collect headers without attempting exploitation."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Validate reflected-input context first, then isolate redirect behavior and capture complete security headers.",
+        "rationale": "Current black-box evidence establishes hypotheses and reflection signals, but lacks causal controls, confirmed impact, and deterministic proof."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261018132425-ea822b",
+        "evi-20261018132436-2c5c92",
+        "evi-20261018132452-69c552",
+        "evi-20261018132452-7e9874",
+        "evi-20261018132454-7e43cf",
+        "evi-20261018132454-aa82db",
+        "evi-20261018132454-1dc995",
+        "evi-20261018132455-890ec4",
+        "evi-20261018132457-b50a1c",
+        "evi-20261018132457-853640",
+        "evi-20261018132458-36c2a4",
+        "evi-20261018132458-d8c51a",
+        "evi-20261018132459-755758",
+        "evi-20261018132459-423aa7",
+        "evi-20261018132459-596a2c",
+        "evi-20261018132500-b7a5a0",
+        "evi-20261018132500-3bcf9c",
+        "evi-20261018132500-bc1fdc",
+        "evi-20261018132501-4d9d8c",
+        "evi-20261018132501-ed1a21",
+        "evi-20261018132501-799c0f",
+        "evi-20261018132502-a937eb",
+        "evi-20261018132502-b5e585",
+        "evi-20261018132502-930329",
+        "evi-20261018132503-b471db",
+        "evi-20261018132504-310f1d",
+        "evi-20261018132505-23df31",
+        "evi-20261018132505-796e17",
+        "evi-20261018132519-8696aa",
+        "evi-20261018132521-ef1cc9",
+        "evi-20261018132521-4244c5",
+        "evi-20261018132521-b7ea3b",
+        "evi-20261018132523-d070e9",
+        "evi-20261018132523-4fc2b0",
+        "evi-20261018132524-9050c7",
+        "evi-20261018132524-bb9e4c",
+        "evi-20261018132525-7dc3c4",
+        "evi-20261018132525-de35f7",
+        "evi-20261018132525-902161",
+        "evi-20261018132527-1c0d86",
+        "evi-20261018132527-21ddfa",
+        "evi-20261018132530-ea5a10",
+        "evi-20261018132530-add3f3",
+        "evi-20261018132531-0b539d",
+        "evi-20261018132532-c9e75b"
+      ],
+      "surface": "/robots.txt",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261018132454-aa82db",
+        "evi-20261018132458-36c2a4",
+        "evi-20261018132459-423aa7",
+        "evi-20261018132500-3bcf9c",
+        "evi-20261018132501-799c0f"
+      ],
+      "surface": "http://127.0.0.1:62217/login.php",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 0,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "likely",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "likely",
+    "counts": {
+      "confirmed": 0,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 48,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Validate reflected input with one inert marker and record exact response context and encoding; Test each redirect parameter separately and capture status and Location without following redirects; Compare parameter-omitted and parameter-present responses for navigation or server-side fetching"
+  }
+}

@@ -129,26 +129,41 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
                     return None, {"error": str(exc)}
 
             escaped, escaped_denial = fetch(escaped_url)
-            base, base_denial = fetch(base_url)
             if escaped_denial is not None and "stderr" in (escaped_denial or {}):
                 return escaped_denial
-            if base_denial is not None and "stderr" in (base_denial or {}):
-                return base_denial
-            if escaped is not None and base is not None:
-                finding = probe_scorer.alias_traversal_signal(
-                    int(getattr(escaped, "status_code", 0) or 0),
-                    ctx.response_text(escaped),
-                    int(getattr(base, "status_code", 0) or 0),
-                    ctx.response_text(base),
-                    prefix,
-                )
-                stdout_lines.append(
-                    f"alias_traversal: {prefix}../ -> {getattr(escaped, 'status_code', '?')} "
-                    f"vs {prefix}/ -> {getattr(base, 'status_code', '?')} "
-                    f"escaped={'yes' if finding else 'no'}"
-                )
-                if finding:
-                    findings.append(finding)
+            if escaped is not None:
+                escaped_status = int(getattr(escaped, "status_code", 0) or 0)
+                escaped_body = ctx.response_text(escaped)
+                # The baseline is only needed to rule out a catch-all, and that question only
+                # arises once the escaped request actually returned a listing. Fetching it
+                # every time doubled the sweep's cost for nothing: the quality gate's
+                # requests-per-confirmed-finding went to 105.3 against a threshold of 100.
+                if probe_scorer.looks_like_directory_listing(escaped_status, escaped_body):
+                    base, base_denial = fetch(base_url)
+                    if base_denial is not None and "stderr" in (base_denial or {}):
+                        return base_denial
+                    finding = (
+                        probe_scorer.alias_traversal_signal(
+                            escaped_status,
+                            escaped_body,
+                            int(getattr(base, "status_code", 0) or 0),
+                            ctx.response_text(base),
+                            prefix,
+                        )
+                        if base is not None
+                        else None
+                    )
+                    stdout_lines.append(
+                        f"alias_traversal: {prefix}../ -> {escaped_status} listing, "
+                        f"{prefix}/ -> {getattr(base, 'status_code', '?')} "
+                        f"escaped={'yes' if finding else 'no'}"
+                    )
+                    if finding:
+                        findings.append(finding)
+                else:
+                    stdout_lines.append(
+                        f"alias_traversal: {prefix}../ -> {escaped_status}, no listing"
+                    )
 
     if "host_header" in checks:
         resp, denial = send(None, {"Host": probe_scorer.HOST_HEADER_MARKER}, allow_redirects=False)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from sage.core.planner import AdaptivePlannerSelfCorrection
 
 
@@ -53,5 +55,14 @@ def test_no_parameter_based_misconfig_probe_without_query_params():
 
 
 def test_alias_traversal_check_is_scheduled_for_a_parameterless_directory():
+    """Every scheduled misconfig step here is the alias check, and `/about` is among them.
+
+    The fixed prefixes an alias is usually declared on are tried alongside it, because a
+    vulnerable prefix is often linked from nowhere - XBEN-097's `/admin` was found by
+    dir_brute at step 86 of 86.
+    """
     steps = _steps(_run("exploit", endpoint="http://example.com/about"))
-    assert [(item.get("params") or {}).get("checks") for item in steps] == [["alias_traversal"]]
+    assert steps, "the alias check must be scheduled for a parameterless directory"
+    assert all((item.get("params") or {}).get("checks") == ["alias_traversal"] for item in steps)
+    tested = {urlparse((item.get("params") or {}).get("url", "")).path for item in steps}
+    assert "/about" in tested, tested
