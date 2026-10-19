@@ -35,6 +35,15 @@ _NON_RESOURCE_API_ROOTS = frozenset({
 })
 
 
+_SESSION_ENDING_SEGMENTS = ("logout", "log-out", "signout", "sign-out", "logoff", "deauth")
+
+
+def _is_session_ending(endpoint: str) -> bool:
+    """A link whose purpose is to end the session the scan is working inside."""
+    path = urlparse(str(endpoint or "")).path.lower()
+    return any(segment in path for segment in _SESSION_ENDING_SEGMENTS)
+
+
 @dataclass
 class WebFollowupBuilder:
     tool: str
@@ -241,6 +250,12 @@ class WebFollowupBuilder:
             seen.add(canonical)
             lowered = endpoint.lower()
             if lowered.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".woff", ".css")):
+                continue
+            if _is_session_ending(endpoint):
+                # Following this throws away the authenticated surface the run just reached,
+                # and it outranked the surface itself: XBEN-001's login response listed
+                # `/logout` and `/orders`, two followup slots were available, and `/logout`
+                # took one of them. Nothing behind a login is reachable after it is spent.
                 continue
             deduped.append(endpoint)
         for endpoint in deduped[:limit]:

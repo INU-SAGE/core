@@ -2159,6 +2159,14 @@ class AdaptivePlannerSelfCorrection:
         scan_mode = (scan_mode or "balanced").strip().lower()
         focus_url = planner_text.step_url(step) or str(step.get("target", ""))
         focus_path = urlparse(focus_url).path.rstrip("/") or "/"
+        if tool == "form_submit":
+            # Quick mode keeps a step's followups under the path it is focused on. A form
+            # submission has no such path to be scoped to: it changes state, and its response
+            # is where a surface that did not exist before begins. A form_submit's target is
+            # the form action, so scoping to it meant a login could never lead anywhere -
+            # XBEN-001's login response listed `/dashboard` and `/orders` and both were
+            # refused here because the form posts to `/password/test`.
+            focus_path = "/"
         tags = planner_text.instruction_tags(instruction)
         obs_types = {str(item.get("type", "")) for item in observations}
         obs_values = {str(item.get("value", "")) for item in observations}

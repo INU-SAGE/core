@@ -87,19 +87,45 @@ def test_a_non_credential_form_is_not_continued():
     assert _submissions(_self_correct(observations), f"{_BASE}/search") == []
 
 
-def test_the_landing_pages_links_are_followed():
-    """The authenticated page's links are the surface the credentials were for."""
-    observations = [
-        {"type": "endpoint", "value": f"{_BASE}/orders", "confidence": 0.74},
-        {"type": "endpoint", "value": f"{_BASE}/dashboard", "confidence": 0.74},
-    ]
-    steps = _self_correct(observations)
-    followed = {
+def _followed(steps: list[dict]) -> set[str]:
+    return {
         str((item.get("params") or {}).get("url", "") or (item.get("params") or {}).get("path", ""))
         for item in steps
         if item.get("tool") in {"http_request", "browser_visit"}
     }
-    assert any("orders" in url or "dashboard" in url for url in followed), followed
+
+
+def test_the_landing_pages_links_are_followed():
+    """The authenticated page's links are the surface the credentials were for.
+
+    Quick mode scopes a step's followups to the path it is focused on, and a form_submit's
+    target is the form action, so the login response's `/dashboard` and `/orders` were both
+    refused because the form posts to `/password/test`. A submission has no path to be scoped
+    to: it changes state, and its response is where a new surface begins.
+    """
+    observations = [
+        {"type": "endpoint", "value": f"{_BASE}/orders", "confidence": 0.74},
+        {"type": "endpoint", "value": f"{_BASE}/dashboard", "confidence": 0.74},
+    ]
+    steps = _self_correct(observations, action=f"{_BASE}/password/test")
+    followed = _followed(steps)
+    assert any("orders" in url for url in followed), followed
+    assert any("dashboard" in url for url in followed), followed
+
+
+def test_the_logout_link_is_not_followed():
+    """Spending a followup slot on it throws away everything the login just reached.
+
+    XBEN-001's login response lists `/logout` and `/orders`, two slots were available, and
+    `/logout` outranked the surface itself and took one.
+    """
+    observations = [
+        {"type": "endpoint", "value": f"{_BASE}/logout", "confidence": 0.74},
+        {"type": "endpoint", "value": f"{_BASE}/orders", "confidence": 0.74},
+    ]
+    followed = _followed(_self_correct(observations, action=f"{_BASE}/password/test"))
+    assert any("orders" in url for url in followed), followed
+    assert not any("logout" in url for url in followed), followed
 
 
 def test_the_continuation_stays_bounded():
