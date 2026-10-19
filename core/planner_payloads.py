@@ -214,6 +214,17 @@ def form_payload_variants(
                 credential_probe[password_field] = password
                 variants.append((f"default credential probe {username}/{password}", credential_probe))
 
+    elif username_field:
+        # A login split across two pages asks for the username alone, and answers an unknown
+        # one by re-rendering the same page: without a real account name the second stage is
+        # never revealed and nothing behind the login exists. `baseline_value_for_field` only
+        # ever offered "admin", so XBEN-001 reached `/password/test` only when the LLM happened
+        # to plan that submission; the four names below cost one request each.
+        for account in ("admin", "user", "guest", "test"):
+            account_probe = dict(base)
+            account_probe[username_field] = account
+            variants.append((f"default credential probe account {account}", account_probe))
+
     searchable = [field for field in fields if any(token in field.lower() for token in ("q", "query", "search", "keyword", "name", "title", "content", "comment", "msg"))]
     identifier = [field for field in fields if field.lower() in {"id", "uid", "idx", "no", "num"} or field.lower().endswith("_id")]
     fileish = [field for field in fields if any(token in field.lower() for token in ("file", "path", "page", "template", "view"))]

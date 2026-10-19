@@ -126,6 +126,24 @@ def test_credential_pairs_are_not_crowded_out_by_injection_payloads():
     assert {"admin", "user", "guest", "test"} <= passwords, passwords
 
 
+def test_the_first_stage_tries_real_account_names():
+    """A username-only stage answers an unknown name by re-rendering itself.
+
+    Without a real account name the second stage is never revealed, so nothing behind the
+    login exists at all. `baseline_value_for_field` only ever offered "admin": XBEN-001
+    reached `/password/test` only when the LLM happened to plan that submission, and the run
+    where it did not got four submissions of `admin`, `SAGE_REFLECT_7x7`, `' OR '1'='1` and
+    `<svg/onload=alert(1)>`, none of which is an account.
+    """
+    variants = planner_payloads.bounded_form_variants(
+        {"action": f"{_BASE}/", "method": "POST", "fields": ["username"]},
+        tags={"sqli", "xss"},
+        instruction="",
+    )
+    names = {payload.get("username") for _, payload in variants}
+    assert {"admin", "user", "guest", "test"} <= names, names
+
+
 def test_an_identifier_field_is_filled_with_an_identifier():
     """`user_id` was filled with "admin" because "user" is a substring of "user_id"."""
     assert planner_payloads.baseline_value_for_field("user_id") == "1"
