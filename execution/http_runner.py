@@ -21,6 +21,7 @@ from sage.core.deterministic import endpoint_observations, extract_endpoints_fro
 from sage.core.openapi_ingest import ingest_openapi_text
 from sage.core import php_serial
 from sage.core import id_templates
+from sage.core import object_id_scorer
 from sage.core.graphql_ingest import ingest_graphql_text, operation_from_template
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.access_control import anonymous_access_signal
@@ -840,6 +841,12 @@ class HTTPRunner:
         response_url = str(response_url_override or response.url)
         observations.append({"type": "endpoint", "value": response_url, "confidence": 0.95})
         observations.append({"type": "http_status", "value": str(response.status_code), "confidence": 0.95})
+        # Whether what came back is a credential prompt. Session-based apps answer an
+        # unauthenticated request with redirect(url_for('login')), which a redirect-following
+        # runner sees as 200, so status cannot tell a denial from content and a failed login
+        # cannot be told from a successful one.
+        if object_id_scorer.looks_like_login_document(self._response_text(response)):
+            observations.append({"type": "auth_surface", "value": "login_document", "confidence": 0.8})
 
         content_type = response.headers.get("Content-Type", "")
         if content_type:
@@ -1469,6 +1476,78 @@ class HTTPRunner:
                     return form
         return forms[0] if forms else None
 
+    _CREDENTIAL_FIELD_TOKENS = ("pass", "pwd", "secret")
+    _SESSION_COOKIE_TOKENS = ("sess", "sid", "auth", "token", "login", "remember")
+
+    def _login_success_observations(
+        self,
+        *,
+        fields: dict[str, Any],
+        cookies_before: dict[str, str],
+        session: requests.Session,
+        observations: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Did this credential submission actually log in?
+
+        The run needs to know, for a reason that has nothing to do with reporting: the runner
+        keeps one cookie jar per origin, so a *failed* login attempted after a successful one
+        replaces the session and logs the scan back out. Measured on XBEN-001 - seven
+        submissions to the password form, the fourth one correct, and the three injection
+        payloads after it put the scan back on `/?error=Incorrect+password`, after which
+        `/dashboard` and `/orders` were never reached again.
+
+        Two facts decide it, both already on hand: the response is not a credential prompt,
+        and the jar gained or changed a session-shaped cookie. A wrong password that returns
+        the login form fails the first; a site that hands every visitor a tracking cookie
+        fails the second only if it also stops showing the form, and the cost of being wrong
+        here is a login not retried, never a finding claimed.
+        """
+        if not any(
+            token in str(name).lower()
+            for name in fields
+            for token in self._CREDENTIAL_FIELD_TOKENS
+        ):
+            return []
+        if any(
+            str(item.get("type", "")) == "auth_surface"
+            and str(item.get("value", "")) == "login_document"
+            for item in observations
+        ):
+            return []
+        established = [
+            cookie.name
+            for cookie in (getattr(session, "cookies", None) or [])
+            if any(token in cookie.name.lower() for token in self._SESSION_COOKIE_TOKENS)
+            and cookies_before.get(cookie.name) != cookie.value
+        ]
+        if not established:
+            return []
+        account = next(
+            (
+                str(value)
+                for name, value in fields.items()
+                if any(
+                    token in str(name).lower()
+                    for token in ("user", "login", "email", "account")
+                )
+                and not str(name).lower().endswith(("id", "_id"))
+            ),
+            "",
+        )
+        return [
+            {
+                "type": "auth_signal",
+                "value": f"login_success:{account or 'account'}",
+                "confidence": 0.9,
+            },
+            {"type": "capability", "value": "valid_credentials_found", "confidence": 0.9},
+            {
+                "type": "auth_surface",
+                "value": f"session_cookie:{established[0]}",
+                "confidence": 0.85,
+            },
+        ]
+
     def _run_form_submit(self, step: dict, request_cfg: dict[str, Any]) -> dict:
         target = str(step.get("target", ""))
         form = self._resolve_form(request_cfg=request_cfg, default_target=target)
@@ -1556,9 +1635,22 @@ class HTTPRunner:
         }
         synthetic_step = {**step, "tool": "http_request", "params": payload}
         wargame = "ctf_wargame" in (step.get("signal_packs") or [])
-        session = self._session(action) if wargame else None
-        prior_cookies = {cookie.name: cookie.value for cookie in session.cookies} if session is not None else {}
+        form_session = self._session(action)
+        cookies_before = {
+            cookie.name: cookie.value for cookie in (getattr(form_session, "cookies", None) or [])
+        }
+        session = form_session if wargame else None
+        prior_cookies = dict(cookies_before) if session is not None else {}
         result = self.run(synthetic_step, {"runners": {"builtin": {"kind": "http_request"}}})
+        if result.get("exit_code") == 0:
+            result["observations"].extend(
+                self._login_success_observations(
+                    fields=fields,
+                    cookies_before=cookies_before,
+                    session=form_session,
+                    observations=result.get("observations") or [],
+                )
+            )
         if session is None or result.get("exit_code") != 0:
             return result
         cookies = [(cookie.name, cookie.value) for cookie in session.cookies]

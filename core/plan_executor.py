@@ -73,6 +73,39 @@ def _openapi_surface_found(observations: list[dict]) -> bool:
     )
 
 
+def _authenticated_form_action(step: dict, observations: list[dict]) -> str:
+    """The credential form a submission just logged in through, if one did."""
+    if str(step.get("tool", "")) != "form_submit":
+        return ""
+    if not any(
+        str(item.get("type", "")) == "auth_signal"
+        and str(item.get("value", "")).startswith("login_success:")
+        for item in observations
+    ):
+        return ""
+    params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+    return str(params.get("action", "") or "").split("?", 1)[0]
+
+
+def _superseded_by_login(step: dict, action: str) -> bool:
+    """A further credential guess at a form we are already through, which would log us out.
+
+    One cookie jar per origin means the next failed submission replaces the session. On
+    XBEN-001 the correct password was the fourth of seven queued variants and the three after
+    it put the scan back on the login page, so `/dashboard` and `/orders` - already queued as
+    followups - were fetched unauthenticated or not at all.
+    """
+    if str(step.get("tool", "")) != "form_submit":
+        return False
+    params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+    if str(params.get("action", "") or "").split("?", 1)[0] != action:
+        return False
+    fields = params.get("fields") if isinstance(params.get("fields"), dict) else {}
+    return any(
+        token in str(name).lower() for name in fields for token in ("pass", "pwd", "secret")
+    )
+
+
 def _redundant_after_openapi(step: dict) -> bool:
     tool = str(step.get("tool", ""))
     if tool == "dir_brute":
@@ -397,6 +430,14 @@ class PlanExecutor:
                         state.completed_step_signatures.add(signature)
 
                     remember_confirmations(step, observations)
+                    authenticated_action = _authenticated_form_action(step, observations)
+                    if authenticated_action:
+                        pruner.prune_where(
+                            lambda candidate: _superseded_by_login(candidate, authenticated_action),
+                            queued_at=queued_at,
+                            add_metric=add_metric,
+                            metric_name="post_login_steps_pruned",
+                        )
                     if _openapi_surface_found(observations):
                         pruner.prune_where(
                             _redundant_after_openapi,
