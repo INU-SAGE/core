@@ -297,6 +297,69 @@ def test_the_planner_schedules_the_probe_against_the_page_that_linked_the_object
     assert len(scheduled) <= 2, scheduled
 
 
+def test_quick_mode_does_not_refuse_the_listings_own_siblings():
+    """An object hangs off a sibling path of its listing, not a child of it.
+
+    Quick mode keeps a step's followups under the path being read, so focusing on `/orders`
+    refused `/order/300123/receipt` - the only endpoint the probe exists for. Measured on
+    XBEN-001: the object urls were extracted, carried the right source_url, and were dropped
+    here. The exemption applies only when the page being read is the page that disclosed them.
+    """
+    observations = [
+        {
+            "type": "endpoint",
+            "value": "http://127.0.0.1:9/order/300123/receipt",
+            "source_url": "http://127.0.0.1:9/orders",
+            "confidence": 0.74,
+        },
+        {
+            "type": "endpoint",
+            "value": "http://127.0.0.1:9/order/300481/receipt",
+            "source_url": "http://127.0.0.1:9/orders",
+            "confidence": 0.74,
+        },
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+    steps = AdaptivePlannerSelfCorrection().self_correct(
+        {"tool": "http_request", "target": "http://127.0.0.1:9/", "params": {"method": "GET", "url": "http://127.0.0.1:9/orders"}},
+        {"exit_code": 0, "observations": observations},
+        observations=observations,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction="find the flaw",
+    )
+    scheduled = [item for item in steps if item.get("tool") == "object_id_probe"]
+    # Same endpoint shape asked twice is the same question: one probe, not two.
+    assert len(scheduled) == 1, [(item.get("params") or {}).get("url") for item in scheduled]
+    assert (scheduled[0].get("params") or {}).get("listing_url") == "http://127.0.0.1:9/orders"
+
+
+def test_quick_mode_still_refuses_an_unrelated_path():
+    """The exemption is for the page being read, not a licence to leave the focus path."""
+    observations = [
+        {
+            "type": "endpoint",
+            "value": "http://127.0.0.1:9/order/300123/receipt",
+            "source_url": "http://127.0.0.1:9/elsewhere",
+            "confidence": 0.74,
+        },
+        {"type": "service", "value": "text/html", "confidence": 0.8},
+    ]
+    steps = AdaptivePlannerSelfCorrection().self_correct(
+        {"tool": "http_request", "target": "http://127.0.0.1:9/", "params": {"method": "GET", "url": "http://127.0.0.1:9/orders"}},
+        {"exit_code": 0, "observations": observations},
+        observations=observations,
+        profile="exploit",
+        completed_tools=set(),
+        pending_tools=set(),
+        scan_mode="quick",
+        instruction="find the flaw",
+    )
+    assert [item for item in steps if item.get("tool") == "object_id_probe"] == []
+
+
 def test_an_endpoint_nothing_linked_is_not_scheduled():
     """A bare id with no listing behind it gives the claim nothing to rest on."""
     observations = [

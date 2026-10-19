@@ -2346,16 +2346,35 @@ class AdaptivePlannerSelfCorrection:
         object_id_probe_steps: list[dict] = []
         if exit_code == 0 and not passive_only and profile in {"normal", "exploit"}:
             endpoint_sources = planner_text.endpoint_sources(observations)
+            # One probe per endpoint *shape*. A listing discloses several ids of the same
+            # object, and `/order/300123/receipt` and `/order/300214/receipt` are the same
+            # question asked twice - the step signature keeps the id, so both were scheduled
+            # and the second spent fifteen requests re-deriving the first one's answer.
+            probed_shapes: set[str] = set()
             for endpoint in planner_text.extract_endpoints(observations)[:40]:
                 if len(object_id_probe_steps) >= _OBJECT_ID_PROBE_LIMIT:
                     break
-                if not _same_origin(endpoint) or not _quick_focus(endpoint):
+                if not _same_origin(endpoint):
                     continue
                 if object_id_scorer.id_slot(endpoint) is None:
                     continue
                 listing_url = endpoint_sources.get(endpoint, "")
                 if not listing_url or listing_url.split("?", 1)[0] == endpoint.split("?", 1)[0]:
                     continue
+                # Quick mode keeps a step's followups under the path it is focused on, which
+                # for this probe excludes the only endpoint that matters: an object hangs off a
+                # *sibling* path of its listing - `/order/300123/receipt` beside `/orders` - so
+                # focusing on the listing refused every probe built from it. The exemption is
+                # narrow on purpose: it applies only when the page being read right now is the
+                # page that disclosed the link, which is also the page the claim rests on.
+                focused_listing = (urlparse(listing_url).path.rstrip("/") or "/") == focus_path
+                if not focused_listing and not _quick_focus(endpoint):
+                    continue
+                slot = object_id_scorer.id_slot(endpoint)
+                shape = object_id_scorer.with_id(endpoint, slot, "{id}") if slot else endpoint
+                if shape in probed_shapes:
+                    continue
+                probed_shapes.add(shape)
                 object_id_step = planner_steps.render_step(
                     "object_id_probe",
                     endpoint,
