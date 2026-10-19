@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
 from sage.core.diff_scorer import ResponseSnapshot, body_similarity
+from sage.core import id_templates
 from sage.core.response_evidence import canonical_body
 
 CONFIRMED = "confirmed"
@@ -150,8 +151,16 @@ def _sibling_pattern(url: str, slot: dict[str, Any]) -> re.Pattern[str]:
 
 
 def disclosed_ids(listing_body: str, url: str, slot: dict[str, Any]) -> set[str]:
-    """Ids the application itself showed this account, read off a listing page it served."""
-    found = set(_sibling_pattern(url, slot).findall(str(listing_body or "")))
+    """Ids the application itself showed this account, read off a listing page it served.
+
+    Sibling links are the obvious carrier, and the less obvious one is more common: a table
+    whose rows open a detail view over XHR holds its ids in ``data-order-id`` attributes,
+    hidden inputs or a JSON payload, and links to nothing. Over-collecting here is safe - an
+    id counted as disclosed is one the probe will not claim - so every carrier is read.
+    """
+    body = str(listing_body or "")
+    found = set(_sibling_pattern(url, slot).findall(body))
+    found.update(id_templates.disclosed_identifiers(body, limit=64))
     found.add(str(slot.get("value", "")))
     return {value for value in found if value}
 

@@ -136,10 +136,13 @@ def baseline_value_for_field(field: str) -> str:
     lowered = field.lower()
     if "pass" in lowered:
         return "admin"
-    if any(token in lowered for token in ("user", "login", "email", "account")):
-        return "admin"
+    # The identifier test comes first because "user" is a substring of "user_id": with the
+    # username test ahead of it, every `user_id`/`account_id` hidden field was filled with
+    # "admin", which a backend that looks the value up rejects outright.
     if lowered in {"id", "uid", "idx", "no", "num", "page"} or lowered.endswith("_id"):
         return "1"
+    if any(token in lowered for token in ("user", "login", "email", "account")):
+        return "admin"
     if any(token in lowered for token in ("url", "uri", "next", "redirect", "return", "callback")):
         return "http://127.0.0.1/"
     if any(token in lowered for token in ("file", "path", "page", "template")):
@@ -147,6 +150,29 @@ def baseline_value_for_field(field: str) -> str:
     if any(token in lowered for token in ("host", "ip", "domain")):
         return "127.0.0.1"
     return "sage"
+
+
+#: Credential pairs are cheap - one request each - and a wrong guess makes every
+#: authenticated surface unreachable, so they get their own slots instead of competing with
+#: the injection payloads for the same three. XBEN-001 is why: its password form yielded
+#: admin/admin, user/user, guest/guest and test/test in that order, the shared cap kept the
+#: first three, and `test`/`test` - the pair the lab actually seeds - was never tried.
+_CREDENTIAL_VARIANT_LIMIT = 5
+_PAYLOAD_VARIANT_LIMIT = 3
+
+
+def bounded_form_variants(
+    form: dict[str, Any],
+    tags: set[str],
+    instruction: str,
+) -> list[tuple[str, dict[str, str]]]:
+    """``form_payload_variants`` with credential and injection variants bounded separately."""
+    credentials: list[tuple[str, dict[str, str]]] = []
+    payloads: list[tuple[str, dict[str, str]]] = []
+    for rationale, payload in form_payload_variants(form, tags=tags, instruction=instruction):
+        bucket = credentials if "credential" in rationale.lower() else payloads
+        bucket.append((rationale, payload))
+    return credentials[:_CREDENTIAL_VARIANT_LIMIT] + payloads[:_PAYLOAD_VARIANT_LIMIT]
 
 
 def form_payload_variants(

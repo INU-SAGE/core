@@ -1773,7 +1773,9 @@ class AdaptivePlannerSelfCorrection:
                     )
                 if active_validation and not passive_only:
                     text_form = {**form, "fields": fields}
-                    for rationale, payload in planner_payloads.form_payload_variants(text_form, tags=tags, instruction=instruction)[:3]:
+                    for rationale, payload in planner_payloads.bounded_form_variants(
+                        text_form, tags=tags, instruction=instruction
+                    ):
                         _push_form(
                             next_steps,
                             action,
@@ -1853,6 +1855,63 @@ class AdaptivePlannerSelfCorrection:
             # shapes were observed, and nothing ever acted on them.
             _js_call_followups(next_steps, limit=2 if scan_mode == "quick" else 4)
             _xml_entity_followups(next_steps)
+            # The same omission, twice over, for plain HTML: only the `http_request` branch
+            # acted on `form` and `endpoint` observations, so everything a form response
+            # revealed was discarded. Two consequences, both measured on XBEN-001:
+            #
+            #   - a login split across two pages can never complete. The username form posts
+            #     to `/`, which answers with the *password* form on `/password/<user>`; that
+            #     form was observed and never submitted, so the scan held valid credentials it
+            #     never finished using and no authenticated surface existed at all.
+            #   - the links on the authenticated landing page are never followed, so `/orders`
+            #     - the listing object_id_probe builds its claim from - was never fetched.
+            if active_validation and not passive_only:
+                submitted_action = planner_text.canonical_endpoint(
+                    str((step.get("params") or {}).get("action", "") or "")
+                )
+                revealed_forms = []
+                for item in observations:
+                    if str(item.get("type", "")) != "form":
+                        continue
+                    parsed_form = planner_text.safe_json_structure(item.get("value", ""))
+                    if not isinstance(parsed_form, dict):
+                        continue
+                    action = str(parsed_form.get("action", "") or "")
+                    if not action or not _same_origin(action) or not _quick_focus(action):
+                        continue
+                    if planner_text.canonical_endpoint(action) == submitted_action:
+                        continue
+                    revealed_forms.append(parsed_form)
+                for form in revealed_forms[:2]:
+                    stage_fields = [
+                        str(field)
+                        for field in form.get("fields", [])
+                        if isinstance(field, str)
+                        and field not in (form.get("file_fields") or [])
+                    ]
+                    if not any("pass" in field.lower() for field in stage_fields):
+                        # Only a credential stage is worth continuing automatically; any other
+                        # form is a payload surface the probes already cover.
+                        continue
+                    action = str(form.get("action", ""))
+                    for _, payload in planner_payloads.bounded_form_variants(
+                        {**form, "fields": stage_fields}, tags=tags, instruction=instruction
+                    ):
+                        _push_form(
+                            next_steps,
+                            action,
+                            {
+                                "source_url": str(form.get("source_url", web_target)),
+                                "action": action,
+                                "method": str(form.get("method", "POST")).upper(),
+                                "fields": payload,
+                            },
+                        )
+                _endpoint_followups(
+                    next_steps,
+                    planner_text.extract_endpoints(observations),
+                    limit=2 if scan_mode == "quick" else 4,
+                )
             if "wargame" in tags and (
                 "valid_credentials_found" in obs_values
                 or any(value.startswith("login_success:") for value in obs_values)

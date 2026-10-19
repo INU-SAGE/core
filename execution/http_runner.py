@@ -20,6 +20,7 @@ from sage.core.budget import HTTPRequestBudget, HTTPRequestBudgetExceeded, HTTPR
 from sage.core.deterministic import endpoint_observations, extract_endpoints_from_text
 from sage.core.openapi_ingest import ingest_openapi_text
 from sage.core import php_serial
+from sage.core import id_templates
 from sage.core.graphql_ingest import ingest_graphql_text, operation_from_template
 from sage.core.robots_ingest import ingest_robots_text, ingest_sitemap_text, looks_like_robots, looks_like_sitemap
 from sage.core.access_control import anonymous_access_signal
@@ -976,6 +977,11 @@ class HTTPRunner:
             if "html" in content_type.lower():
                 observations.append({"type": "js_api_call", "value": absolute, "source_url": response_url, "confidence": 0.8})
         extracted_urls.extend(extract_endpoints_from_text(body, document_base_url, limit=80))
+        # Object URLs a script assembles from an id the page printed. Reading the listing as
+        # text finds the fragments and not the endpoint: XBEN-001's order table yielded
+        # `/order/` and `/receipt`, never `/order/300123/receipt`, so no probe could reach the
+        # object at all. core/id_templates joins the two halves the page already carries.
+        extracted_urls.extend(id_templates.object_urls(body, document_base_url))
         seen_extracted: set[str] = set()
         for absolute in extracted_urls:
             if absolute in seen_extracted:

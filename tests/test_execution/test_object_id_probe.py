@@ -56,11 +56,20 @@ def _receipt_page(order_id: str) -> str:
 
 
 def _orders_page() -> str:
+    """The lab's listing: the ids are in attributes and jQuery builds the URL, so the page
+    links to no order at all."""
     rows = "".join(
-        f"<tr><td>{order_id}</td><td><a href='/order/{order_id}/receipt'>Receipt</a></td></tr>"
+        f"<tr><td>{order_id}</td><td><a href='#' class='receipt-link' "
+        f"data-order-id='{order_id}'>Receipt</a></td></tr>"
         for order_id in _OWN_IDS
     )
-    return f"<html><body><h2>Your orders</h2><table>{rows}</table></body></html>"
+    return (
+        f"<html><body><h2>Your orders</h2><table>{rows}</table>"
+        "<script>$('.receipt-link').on('click', function () {"
+        "  var orderId = $(this).data('order-id');"
+        "  $.ajax({ url: '/order/' + orderId + '/receipt' });"
+        "});</script></body></html>"
+    )
 
 
 def _serve_trading_platform(*, public_receipts: bool = False, ignore_id: bool = False):
@@ -217,6 +226,34 @@ def test_an_unauthenticated_session_makes_no_claim():
     try:
         result = _probe(HTTPRunner(), base)
         assert _confirmed(result) == [], result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_object_url_is_reached_from_a_listing_that_links_nothing():
+    """The ids are in `data-order-id`, the path is assembled in script: joining them is the
+    only way any probe reaches the object, and reading the page as text yields two fragments."""
+    server, base, counter = _serve_trading_platform()
+    try:
+        runner = HTTPRunner()
+        _login(runner, base)
+        result = runner.run(
+            {"tool": "http_request", "target": base, "params": {"method": "GET", "url": f"{base}/orders"}},
+            {"runners": {"builtin": {"kind": "http_request"}}},
+        )
+        endpoints = {
+            item["value"]
+            for item in (result.get("observations") or [])
+            if item.get("type") == "endpoint"
+        }
+        assert f"{base}/order/{_OWN_IDS[0]}/receipt" in endpoints, sorted(endpoints)
+        sourced = {
+            item["value"]: item.get("source_url")
+            for item in (result.get("observations") or [])
+            if item.get("type") == "endpoint"
+        }
+        assert sourced[f"{base}/order/{_OWN_IDS[0]}/receipt"] == f"{base}/orders"
     finally:
         server.shutdown()
         server.server_close()
