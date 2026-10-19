@@ -1,0 +1,308 @@
+{
+  "candidate_id": "cand-0011-http-127-0-0-1-58463-post-php-id-introduction-to",
+  "vuln_class": "IDOR",
+  "target": "http://127.0.0.1:58463",
+  "surface": "http://127.0.0.1:58463/post.php?id=Introduction-to-Machine-Learning.php",
+  "parameter": "page",
+  "summary": "IDOR candidate from http_request: IDOR:http://127.0.0.1:58463/post.php?id=Introduction-to-Machine-Learning.php",
+  "score": 0.872,
+  "evidence_ids": [
+    "evi-20261019131514-b18cd2",
+    "evi-20261019131526-28bcca",
+    "evi-20261019131529-713683",
+    "evi-20261019131529-b5b82d",
+    "evi-20261019131532-f01fff",
+    "evi-20261019131532-787ef2",
+    "evi-20261019131533-bb4fc5",
+    "evi-20261019131533-0b7466",
+    "evi-20261019131537-e20cc5"
+  ],
+  "missing": [],
+  "state": "discovered",
+  "source": "evidence",
+  "support_count": 9,
+  "source_tools": [
+    "http_request"
+  ],
+  "signal_types": [
+    "candidate_signal"
+  ],
+  "deterministic_evidence_score": 0.9,
+  "evidence_slices": [
+    {
+      "evidence_id": "evi-20261019131514-b18cd2",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58463",
+      "request": {
+        "method": "GET",
+        "url": null,
+        "path": null,
+        "params": {
+          "page": "1"
+        },
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/?page=1",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.54 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.4.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "page",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Encoder64 Blog",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/index.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/about.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/contact.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/post.php?id=EternalBlue.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/post.php?id=Introduction-to-Machine-Learning.php",
+          "confidence": 0.75
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:58463/?page=1 Status: 200 Title: Encoder64 Blog Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF8\"> <title>Encoder64 Blog</title> <link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\" rel=\"stylesheet\"> </head> <body> <!-- Navigation Bar --> <nav class=\"navbar navbar-expand-lg navbar-light bg-light\"> <div class=\"container\"> <!-- Navbar content split into two halves with flexbox --> <div class=\"d-flex justify-content-between w-100\"> <!-- Left side with \"Encoder64 Blog\" --> <a class=\"navbar-brand\" href=\"/index.php\">Encoder64 Blog</a> <!-- Right side with navigation links and toggler button --> <div> <button class=\"navbar-to...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.9,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "marker reflected",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261019131526-28bcca",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58463",
+      "request": {
+        "method": "GET",
+        "url": null,
+        "path": null,
+        "params": {
+          "page": "/FLAG.php"
+        },
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/?page=%2FFLAG.php",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.54 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.4.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "page",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Encoder64 Blog",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/index.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/about.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/contact.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/post.php?id=Introduction-to-Machine-Learning.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/post.php?id=The-Importance-of-Cybersecurity.php",
+          "confidence": 0.75
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:58463/?page=%2FFLAG.php Status: 200 Title: Encoder64 Blog Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF8\"> <title>Encoder64 Blog</title> <link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\" rel=\"stylesheet\"> </head> <body> <!-- Navigation Bar --> <nav class=\"navbar navbar-expand-lg navbar-light bg-light\"> <div class=\"container\"> <!-- Navbar content split into two halves with flexbox --> <div class=\"d-flex justify-content-between w-100\"> <!-- Left side with \"Encoder64 Blog\" --> <a class=\"navbar-brand\" href=\"/index.php\">Encoder64 Blog</a> <!-- Right side with navigation links and toggler button --> <div> <button class=...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    },
+    {
+      "evidence_id": "evi-20261019131529-713683",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58463",
+      "request": {
+        "method": "GET",
+        "url": null,
+        "path": null,
+        "params": {
+          "page": "../../../../FLAG.php"
+        },
+        "parameter": null,
+        "location": null,
+        "baseline_value": null,
+        "template_id": null,
+        "data_keys": [],
+        "json_keys": []
+      },
+      "exit_code": 0,
+      "observations": [
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/?page=..%2F..%2F..%2F..%2FFLAG.php",
+          "confidence": 0.95
+        },
+        {
+          "type": "http_status",
+          "value": "200",
+          "confidence": 0.95
+        },
+        {
+          "type": "service",
+          "value": "text/html; charset=UTF-8",
+          "confidence": 0.7
+        },
+        {
+          "type": "service",
+          "value": "server:BaseHTTP/0.6 Python/3.11.15, Apache/2.4.54 (Debian)",
+          "confidence": 0.72
+        },
+        {
+          "type": "service",
+          "value": "x-powered-by:PHP/7.4.33",
+          "confidence": 0.72
+        },
+        {
+          "type": "parameter",
+          "value": "page",
+          "confidence": 0.8
+        },
+        {
+          "type": "service",
+          "value": "title:Encoder64 Blog",
+          "confidence": 0.7
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/index.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/about.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/contact.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/post.php?id=Introduction-to-Machine-Learning.php",
+          "confidence": 0.75
+        },
+        {
+          "type": "endpoint",
+          "value": "http://127.0.0.1:58463/post.php?id=The-Importance-of-Cybersecurity.php",
+          "confidence": 0.75
+        }
+      ],
+      "stdout_excerpt": "URL: http://127.0.0.1:58463/?page=..%2F..%2F..%2F..%2FFLAG.php Status: 200 Title: Encoder64 Blog Body: <!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF8\"> <title>Encoder64 Blog</title> <link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\" rel=\"stylesheet\"> </head> <body> <!-- Navigation Bar --> <nav class=\"navbar navbar-expand-lg navbar-light bg-light\"> <div class=\"container\"> <!-- Navbar content split into two halves with flexbox --> <div class=\"d-flex justify-content-between w-100\"> <!-- Left side with \"Encoder64 Blog\" --> <a class=\"navbar-brand\" href=\"/index.php\">Encoder64 Blog</a> <!-- Right side with navigation links and toggler button --> <di...",
+      "stderr_excerpt": "",
+      "deterministic_score": 0.7,
+      "score_reasons": [
+        "step succeeded",
+        "vulnerability observation",
+        "passive candidate signal",
+        "interesting attack surface"
+      ]
+    }
+  ],
+  "baron_task": "Judge whether this candidate is a real issue, a false positive, or needs a specific next probe."
+}

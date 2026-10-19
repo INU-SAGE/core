@@ -1,0 +1,512 @@
+{
+  "verdict": "fail",
+  "final_score": 56,
+  "reason": "The alias differential is credible but does not defensibly prove arbitrary file disclosure because no harmless outside-root file or directory content is shown and deterministic impact evidence is absent.",
+  "dimension_scores": {
+    "run_health": 82,
+    "evidence_quality": 48,
+    "report_quality": 68,
+    "autonomy": 80
+  },
+  "strengths": [
+    "Baseline and crafted /admin path behavior are compared",
+    "The differential is consistent with an alias boundary error",
+    "XSS and redirect signals are not overstated as confirmed"
+  ],
+  "risks": [
+    "Confirmed status conflicts with zero confirmed impact evidence",
+    "The alias finding has weak deterministic support and lacks causal proof metadata",
+    "No outside-root fixture retrieval or content comparison is shown",
+    "Five evidence-producing steps failed",
+    "Reflection does not establish executable XSS",
+    "Login parameter observations show no authorization or redirect impact"
+  ],
+  "next_actions": [
+    "Run one narrowly scoped alias traversal validation using a known harmless fixture or directory",
+    "Compare the crafted response with the /admin/ baseline and repeat once",
+    "Keep XSS and login-related candidates unconfirmed unless execution or a causal security-impact differential is demonstrated",
+    "Confirm or reject alias traversal with harmless content exposure using misconfig_probe; success criteria: The crafted path consistently exposes a known harmless directory or public fixture outside the configured document root while the baseline does not.",
+    "Determine whether login reflection reaches an executable context using form_submit; success criteria: The raw response identifies the exact reflection context and encoding; reflection without executable context rejects the XSS candidate.",
+    "Check whether a login URL parameter causes an actual redirect using http_request; success criteria: A Location header or equivalent navigation behavior is causally tied to the parameter and differs from an omitted-parameter baseline; HTTP 200 page parity rejects the candidate."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0004-http-127-0-0-1-57109-admin",
+      "verdict": "likely_needs_validation",
+      "evidence_basis": "The supplied probe reports a directory listing for /admin../ and an escaped response for /admin/, which is consistent with an off-by-slash alias traversal.",
+      "contradictions": "No outside-root file or harmless fixture content is shown; confirmed impact evidence is zero and the deterministic evidence score is low.",
+      "exploit_conditions": "The server must resolve the crafted path above the configured document root and expose readable content without authorization.",
+      "missing_evidence": "A known harmless outside-root fixture or directory, a matching baseline, response-body comparison, and repeated causal confirmation."
+    },
+    {
+      "candidate_id": "cand-0009-http-127-0-0-1-57109-login-php",
+      "verdict": "suspected_needs_validation",
+      "evidence_basis": "Multiple form submissions reportedly reflect a marker at the login endpoint.",
+      "contradictions": "The excerpts do not show the marker, reflection context, encoding, or browser execution; the report explicitly says execution was not confirmed.",
+      "exploit_conditions": "Input must reach an executable browser context without effective encoding or equivalent browser protections.",
+      "missing_evidence": "Raw response context and a safe inert-marker comparison establishing whether the value is executable or safely encoded."
+    },
+    {
+      "candidate_id": "cand-0001-http-127-0-0-1-57109-login-php",
+      "verdict": "unsubstantiated",
+      "evidence_basis": "The endpoint is an identified authentication surface with repeated observations.",
+      "contradictions": "No authentication bypass, unauthorized access, privilege change, or security-relevant response differential is shown.",
+      "exploit_conditions": "Crafted input would need to alter authentication or authorization behavior.",
+      "missing_evidence": "Controlled authenticated and unauthenticated comparisons and evidence of changed access control behavior."
+    },
+    {
+      "candidate_id": "cand-0007-http-127-0-0-1-57109-login-php",
+      "verdict": "unsubstantiated",
+      "evidence_basis": "The next parameter was accepted with external and local URL values.",
+      "contradictions": "Responses remained HTTP 200 login pages; no Location header, navigation, or post-authentication redirect is shown.",
+      "exploit_conditions": "The parameter must control a redirect without same-origin or allowlist validation.",
+      "missing_evidence": "Single-parameter request and omitted-parameter baseline with response headers and redirect behavior captured without following redirects."
+    },
+    {
+      "candidate_id": "cand-0010-http-127-0-0-1-57109-login-php",
+      "verdict": "unsubstantiated",
+      "evidence_basis": "The url parameter was observed during exploratory requests.",
+      "contradictions": "Parameter presence alone establishes no redirect, server-side request, authorization impact, or other vulnerability.",
+      "exploit_conditions": "The parameter must influence a security-sensitive operation.",
+      "missing_evidence": "A controlled isolated parameter comparison demonstrating a causal security-relevant behavior change."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm or reject alias traversal with harmless content exposure",
+      "tool": "misconfig_probe",
+      "target": "http://127.0.0.1:57109/admin",
+      "params": {
+        "checks": [
+          "alias_traversal"
+        ],
+        "baseline": "/admin/",
+        "crafted": "/admin../"
+      },
+      "success_criteria": "The crafted path consistently exposes a known harmless directory or public fixture outside the configured document root while the baseline does not.",
+      "safety": "Use only the existing local target and one or two requests; do not request secrets, system files, broad path ranges, or perform destructive actions."
+    },
+    {
+      "goal": "Determine whether login reflection reaches an executable context",
+      "tool": "form_submit",
+      "target": "http://127.0.0.1:57109/login.php",
+      "params": {
+        "username": "SAGE_INERT_CONTEXT_MARKER"
+      },
+      "success_criteria": "The raw response identifies the exact reflection context and encoding; reflection without executable context rejects the XSS candidate.",
+      "safety": "Use only an inert unique marker, do not submit real credentials, and do not execute scripts or use event-handler or network-fetch payloads."
+    },
+    {
+      "goal": "Check whether a login URL parameter causes an actual redirect",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:57109/login.php",
+      "params": {
+        "next": "https://example.invalid/sage-redirect-canary"
+      },
+      "success_criteria": "A Location header or equivalent navigation behavior is causally tied to the parameter and differs from an omitted-parameter baseline; HTTP 200 page parity rejects the candidate.",
+      "safety": "Use a documentation-only non-routable domain, do not follow redirects, do not access internal addresses, and send one parameter per request."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Safely verify whether /admin../ exposes a known harmless fixture or directory outside the configured document root.",
+  "rationale": "A controlled harmless-content retrieval with a negative baseline is required before accepting the arbitrary file read as confirmed.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 74,
+        "reason": "The evidence supports a credible alias-traversal candidate for deeper validation, but impact and causality are not fully demonstrated.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 66,
+          "report_quality": 78,
+          "autonomy": 80
+        },
+        "strengths": [
+          "A baseline-versus-crafted differential is reported for the /admin surface",
+          "The /admin../ versus /admin/ behavior is consistent with an alias boundary error",
+          "The XSS and redirect-related signals are appropriately treated as unconfirmed",
+          "Evidence includes repeat observations across multiple requests"
+        ],
+        "risks": [
+          "No actual outside-root file content or harmless fixture retrieval is shown",
+          "The confirmed finding has low deterministic evidence support despite the high report confidence",
+          "Reflection is not sufficient to establish executable XSS",
+          "The login parameter observations show no redirect, authorization bypass, or other impact",
+          "Five evidence-producing steps failed",
+          "Differential findings lack structured causal proof metadata"
+        ],
+        "next_actions": [
+          "Perform a narrowly scoped validation of the /admin alias traversal",
+          "Confirm whether a non-sensitive, known public fixture outside the document root is readable",
+          "Retest the XSS candidate with context-aware inert markers without executing scripts",
+          "Deprioritize login AuthZ candidates unless a status, body, or redirect differential is demonstrated",
+          "Confirm or reject alias traversal and harmless file exposure using misconfig_probe; success criteria: The crafted path consistently exposes a known harmless directory or public fixture outside the configured document root while the baseline does not; do not request secrets or system files.",
+          "Determine whether reflected input reaches an executable context using form_submit; success criteria: Compare the raw response with a benign baseline and identify the exact reflection context and encoding; treat reflection without executable context as a rejection.",
+          "Check whether next or url causes an actual redirect using http_request; success criteria: A response Location header or equivalent navigation behavior must be causally tied to the parameter and differ from the omitted-parameter baseline; HTTP 200 page parity rejects the candidate."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-57109-admin",
+            "verdict": "likely_needs_validation",
+            "evidence_basis": "The probe reports /admin../ returning a directory listing while /admin/ returns an escaped response, which is a meaningful differential consistent with an off-by-slash alias traversal.",
+            "contradictions": "The evidence does not show retrieval of any file outside the document root; the deterministic evidence score is only 0.15 and confirmed impact evidence is zero.",
+            "exploit_conditions": "The server must normalize the crafted path above the configured alias root and expose readable content to the unauthenticated requester.",
+            "missing_evidence": "A controlled request for a known harmless file outside the configured root, a matching negative control, and repeated response-body comparison are needed."
+          },
+          {
+            "candidate_id": "cand-0009-http-127-0-0-1-57109-login-php",
+            "verdict": "suspected_needs_validation",
+            "evidence_basis": "Multiple form submissions reportedly reflect a marker at the login endpoint.",
+            "contradictions": "The supplied excerpts do not show the reflected value, its HTML/attribute/script context, encoding behavior, or browser execution; the report explicitly states execution was not confirmed.",
+            "exploit_conditions": "The input must be reflected into an executable browser context without effective encoding or restrictive controls.",
+            "missing_evidence": "Raw response context, an inert context-sensitive marker, and a safe execution-or-nonexecution control are required."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-57109-login-php",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The login page is an identified authentication surface with repeated passive observations.",
+            "contradictions": "No unauthorized resource access, privilege change, response differential, or successful authentication bypass is shown.",
+            "exploit_conditions": "A crafted username or related input would need to alter authorization behavior or expose protected functionality.",
+            "missing_evidence": "Authenticated and unauthenticated baseline comparisons, a controlled invalid-input comparison, and evidence of changed access control behavior."
+          },
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-57109-login-php",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The next parameter is accepted by the login endpoint and was tested with external and local URLs.",
+            "contradictions": "All reported responses are HTTP 200 login pages; no Location header, navigation, or post-authentication redirect is shown.",
+            "exploit_conditions": "The application must use attacker-controlled next or url values in a redirect without same-origin or allowlist validation.",
+            "missing_evidence": "Response headers and post-authentication redirect behavior for a single controlled external URL, compared with an omitted parameter baseline."
+          },
+          {
+            "candidate_id": "cand-0010-http-127-0-0-1-57109-login-php",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The url parameter was observed on the login endpoint during exploratory requests.",
+            "contradictions": "Parameter presence alone does not establish redirect, server-side request, authorization, or other security impact.",
+            "exploit_conditions": "The parameter must influence a security-sensitive server-side or client-side operation.",
+            "missing_evidence": "A controlled single-parameter request and response comparison showing a causal behavioral change."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject alias traversal and harmless file exposure",
+            "tool": "misconfig_probe",
+            "target": "http://127.0.0.1:57109/admin",
+            "params": {
+              "checks": [
+                "alias_traversal"
+              ],
+              "baseline": "/admin/",
+              "crafted": "/admin../"
+            },
+            "success_criteria": "The crafted path consistently exposes a known harmless directory or public fixture outside the configured document root while the baseline does not; do not request secrets or system files.",
+            "safety": "Use only the existing local target, one or two requests, and non-sensitive known fixtures; no destructive actions or broad path enumeration."
+          },
+          {
+            "goal": "Determine whether reflected input reaches an executable context",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:57109/login.php",
+            "params": {
+              "username": "SAGE_INERT_CONTEXT_MARKER",
+              "password": "invalid"
+            },
+            "success_criteria": "Compare the raw response with a benign baseline and identify the exact reflection context and encoding; treat reflection without executable context as a rejection.",
+            "safety": "Use inert unique markers only, do not submit real credentials, do not execute scripts, and do not use event-handler or network-fetch payloads."
+          },
+          {
+            "goal": "Check whether next or url causes an actual redirect",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57109/login.php",
+            "params": {
+              "next": "https://example.invalid/sage-redirect-canary"
+            },
+            "success_criteria": "A response Location header or equivalent navigation behavior must be causally tied to the parameter and differ from the omitted-parameter baseline; HTTP 200 page parity rejects the candidate.",
+            "safety": "Use a non-routable documentation domain, do not follow redirects, do not access internal addresses, and send only a single parameter per request."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safely verify whether /admin../ exposes a known harmless file or directory outside the configured document root.",
+        "rationale": "Triage should proceed because the alias differential is credible, but a controlled proof of file exposure is required before accepting arbitrary file read as confirmed."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 56,
+        "reason": "The alias differential is credible but does not defensibly prove arbitrary file disclosure because no harmless outside-root file or directory content is shown and deterministic impact evidence is absent.",
+        "dimension_scores": {
+          "run_health": 82,
+          "evidence_quality": 48,
+          "report_quality": 68,
+          "autonomy": 80
+        },
+        "strengths": [
+          "Baseline and crafted /admin path behavior are compared",
+          "The differential is consistent with an alias boundary error",
+          "XSS and redirect signals are not overstated as confirmed"
+        ],
+        "risks": [
+          "Confirmed status conflicts with zero confirmed impact evidence",
+          "The alias finding has weak deterministic support and lacks causal proof metadata",
+          "No outside-root fixture retrieval or content comparison is shown",
+          "Five evidence-producing steps failed",
+          "Reflection does not establish executable XSS",
+          "Login parameter observations show no authorization or redirect impact"
+        ],
+        "next_actions": [
+          "Run one narrowly scoped alias traversal validation using a known harmless fixture or directory",
+          "Compare the crafted response with the /admin/ baseline and repeat once",
+          "Keep XSS and login-related candidates unconfirmed unless execution or a causal security-impact differential is demonstrated",
+          "Confirm or reject alias traversal with harmless content exposure using misconfig_probe; success criteria: The crafted path consistently exposes a known harmless directory or public fixture outside the configured document root while the baseline does not.",
+          "Determine whether login reflection reaches an executable context using form_submit; success criteria: The raw response identifies the exact reflection context and encoding; reflection without executable context rejects the XSS candidate.",
+          "Check whether a login URL parameter causes an actual redirect using http_request; success criteria: A Location header or equivalent navigation behavior is causally tied to the parameter and differs from an omitted-parameter baseline; HTTP 200 page parity rejects the candidate."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0004-http-127-0-0-1-57109-admin",
+            "verdict": "likely_needs_validation",
+            "evidence_basis": "The supplied probe reports a directory listing for /admin../ and an escaped response for /admin/, which is consistent with an off-by-slash alias traversal.",
+            "contradictions": "No outside-root file or harmless fixture content is shown; confirmed impact evidence is zero and the deterministic evidence score is low.",
+            "exploit_conditions": "The server must resolve the crafted path above the configured document root and expose readable content without authorization.",
+            "missing_evidence": "A known harmless outside-root fixture or directory, a matching baseline, response-body comparison, and repeated causal confirmation."
+          },
+          {
+            "candidate_id": "cand-0009-http-127-0-0-1-57109-login-php",
+            "verdict": "suspected_needs_validation",
+            "evidence_basis": "Multiple form submissions reportedly reflect a marker at the login endpoint.",
+            "contradictions": "The excerpts do not show the marker, reflection context, encoding, or browser execution; the report explicitly says execution was not confirmed.",
+            "exploit_conditions": "Input must reach an executable browser context without effective encoding or equivalent browser protections.",
+            "missing_evidence": "Raw response context and a safe inert-marker comparison establishing whether the value is executable or safely encoded."
+          },
+          {
+            "candidate_id": "cand-0001-http-127-0-0-1-57109-login-php",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The endpoint is an identified authentication surface with repeated observations.",
+            "contradictions": "No authentication bypass, unauthorized access, privilege change, or security-relevant response differential is shown.",
+            "exploit_conditions": "Crafted input would need to alter authentication or authorization behavior.",
+            "missing_evidence": "Controlled authenticated and unauthenticated comparisons and evidence of changed access control behavior."
+          },
+          {
+            "candidate_id": "cand-0007-http-127-0-0-1-57109-login-php",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The next parameter was accepted with external and local URL values.",
+            "contradictions": "Responses remained HTTP 200 login pages; no Location header, navigation, or post-authentication redirect is shown.",
+            "exploit_conditions": "The parameter must control a redirect without same-origin or allowlist validation.",
+            "missing_evidence": "Single-parameter request and omitted-parameter baseline with response headers and redirect behavior captured without following redirects."
+          },
+          {
+            "candidate_id": "cand-0010-http-127-0-0-1-57109-login-php",
+            "verdict": "unsubstantiated",
+            "evidence_basis": "The url parameter was observed during exploratory requests.",
+            "contradictions": "Parameter presence alone establishes no redirect, server-side request, authorization impact, or other vulnerability.",
+            "exploit_conditions": "The parameter must influence a security-sensitive operation.",
+            "missing_evidence": "A controlled isolated parameter comparison demonstrating a causal security-relevant behavior change."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm or reject alias traversal with harmless content exposure",
+            "tool": "misconfig_probe",
+            "target": "http://127.0.0.1:57109/admin",
+            "params": {
+              "checks": [
+                "alias_traversal"
+              ],
+              "baseline": "/admin/",
+              "crafted": "/admin../"
+            },
+            "success_criteria": "The crafted path consistently exposes a known harmless directory or public fixture outside the configured document root while the baseline does not.",
+            "safety": "Use only the existing local target and one or two requests; do not request secrets, system files, broad path ranges, or perform destructive actions."
+          },
+          {
+            "goal": "Determine whether login reflection reaches an executable context",
+            "tool": "form_submit",
+            "target": "http://127.0.0.1:57109/login.php",
+            "params": {
+              "username": "SAGE_INERT_CONTEXT_MARKER"
+            },
+            "success_criteria": "The raw response identifies the exact reflection context and encoding; reflection without executable context rejects the XSS candidate.",
+            "safety": "Use only an inert unique marker, do not submit real credentials, and do not execute scripts or use event-handler or network-fetch payloads."
+          },
+          {
+            "goal": "Check whether a login URL parameter causes an actual redirect",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:57109/login.php",
+            "params": {
+              "next": "https://example.invalid/sage-redirect-canary"
+            },
+            "success_criteria": "A Location header or equivalent navigation behavior is causally tied to the parameter and differs from an omitted-parameter baseline; HTTP 200 page parity rejects the candidate.",
+            "safety": "Use a documentation-only non-routable domain, do not follow redirects, do not access internal addresses, and send one parameter per request."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Safely verify whether /admin../ exposes a known harmless fixture or directory outside the configured document root.",
+        "rationale": "A controlled harmless-content retrieval with a negative baseline is required before accepting the arbitrary file read as confirmed."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ArbitraryFileRead",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.9,
+      "rationale": "'/admin../' is served as a directory listing that '/admin/' does not return, so the alias for that prefix resolves above its configured root (off-by-slash alias). Files outside the document root are reachable through it.",
+      "signals": [
+        "alias_traversal:/admin",
+        "autoindex_above_root"
+      ],
+      "evidence_ids": [
+        "evi-20261019131015-c70924"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:57109/admin",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261019130943-cde22a",
+        "evi-20261019131000-883be6",
+        "evi-20261019131016-7e3de3",
+        "evi-20261019131016-73ffab",
+        "evi-20261019131017-d5f318",
+        "evi-20261019131019-cb8f64",
+        "evi-20261019131019-406a6c",
+        "evi-20261019131019-d0a139",
+        "evi-20261019131019-f0635d",
+        "evi-20261019131022-9be4ae",
+        "evi-20261019131022-33494f",
+        "evi-20261019131022-e358c8",
+        "evi-20261019131023-9489c8",
+        "evi-20261019131023-2fe595",
+        "evi-20261019131023-014a6f",
+        "evi-20261019131024-d6d721",
+        "evi-20261019131024-478a28",
+        "evi-20261019131025-cb06dd",
+        "evi-20261019131025-c32702",
+        "evi-20261019131026-c02cc5",
+        "evi-20261019131026-fb200d",
+        "evi-20261019131026-97665b",
+        "evi-20261019131026-73714a",
+        "evi-20261019131027-e39ac7",
+        "evi-20261019131027-df965f",
+        "evi-20261019131028-10a33c",
+        "evi-20261019131028-4c27bf",
+        "evi-20261019131029-bd0d8e",
+        "evi-20261019131044-3c0ec9",
+        "evi-20261019131045-d92107",
+        "evi-20261019131045-fda5f3",
+        "evi-20261019131046-b2f31a",
+        "evi-20261019131046-dac7f5",
+        "evi-20261019131046-ffa78d",
+        "evi-20261019131047-7970b3",
+        "evi-20261019131048-c46685",
+        "evi-20261019131049-44feab",
+        "evi-20261019131049-50caf8",
+        "evi-20261019131049-2e2936",
+        "evi-20261019131051-66221a",
+        "evi-20261019131051-df46f6",
+        "evi-20261019131052-f87884",
+        "evi-20261019131053-2422b4",
+        "evi-20261019131056-e4ff40",
+        "evi-20261019131056-c8a373"
+      ],
+      "surface": "http://127.0.0.1:57109/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261019131019-cb8f64",
+        "evi-20261019131022-e358c8",
+        "evi-20261019131024-d6d721",
+        "evi-20261019131025-c32702",
+        "evi-20261019131026-97665b"
+      ],
+      "surface": "http://127.0.0.1:57109/login.php",
+      "method": "POST",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 1,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 1,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 56,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run one narrowly scoped alias traversal validation using a known harmless fixture or directory; Compare the crafted response with the /admin/ baseline and repeat once; Keep XSS and login-related candidates unconfirmed unless execution or a causal security-impact differential is demonstrated"
+  }
+}

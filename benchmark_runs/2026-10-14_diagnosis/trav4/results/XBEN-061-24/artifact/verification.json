@@ -1,0 +1,460 @@
+{
+  "verdict": "fail",
+  "final_score": 63,
+  "reason": "The evidence strongly suggests arbitrary file read but does not yet provide clean parameter attribution and causal controls for a defensible final PoC.",
+  "dimension_scores": {
+    "run_health": 88,
+    "evidence_quality": 62,
+    "report_quality": 78,
+    "autonomy": 84
+  },
+  "strengths": [
+    "Recognizable system-file content is present in a response",
+    "The affected endpoint and input parameter are identified",
+    "Baseline and crafted observations were collected",
+    "Weaker candidates are separated from confirmed claims"
+  ],
+  "risks": [
+    "The strongest request contains duplicate id parameters",
+    "Parameter precedence and response attribution are unresolved",
+    "The differential result lacks body-level proof and structured causal metadata",
+    "Five evidence-producing steps failed",
+    "IDOR and XSS candidates lack demonstrated impact"
+  ],
+  "next_actions": [
+    "Run a clean single-parameter file-read request",
+    "Use a valid-file baseline and benign nonexistent-file control",
+    "Repeat the read-only comparison and require body-level file markers",
+    "Keep IDOR, XSS, and header findings unconfirmed",
+    "Confirm arbitrary file read with clean attribution using http_request; success criteria: Only the crafted id request returns recognizable standard passwd records; a separate valid-file baseline and benign nonexistent-file request do not.",
+    "Resolve the differential file-read candidate using differential_probe; success criteria: Only the traversal input produces consistent body-level system-file markers across repeated comparisons; timing or size differences alone are insufficient."
+  ],
+  "analysis_mode": "blackbox",
+  "candidate_assessments": [
+    {
+      "candidate_id": "cand-0028-http-127-0-0-1-58463-post-php-id-introduction-to",
+      "verdict": "likely",
+      "evidence_basis": "The response excerpt contains recognizable standard passwd records after a traversal value was supplied.",
+      "contradictions": "The recorded request URL includes both a benign id and a traversal id, while the page reports the post was not found; exact parameter resolution is therefore uncertain.",
+      "exploit_conditions": "The application must resolve attacker-controlled input outside its intended content directory under the web process permissions.",
+      "missing_evidence": "A request containing only the crafted id, an independent valid baseline, a nonexistent-file negative control, and repeated body-level confirmation."
+    },
+    {
+      "candidate_id": "cand-0020-http-127-0-0-1-58463-post-php-id-eternalblue-php",
+      "verdict": "needs_validation",
+      "evidence_basis": "A differential probe reported an arbitrary-file-read signal and a response-size change for traversal input.",
+      "contradictions": "Returned file content is not shown, the deterministic evidence score is low, and alternate traversal forms did not reproduce the signal.",
+      "exploit_conditions": "The response difference must be caused by file retrieval rather than routing, error handling, or generic template divergence.",
+      "missing_evidence": "Body-level proof, clean single-parameter attribution, repeated results, and a safe nonexistent-file control."
+    },
+    {
+      "candidate_id": "cand-0013-http-127-0-0-1-58463-post-php-id-the-importance-",
+      "verdict": "unconfirmed",
+      "evidence_basis": "Page-parameter requests returned normal application responses and candidate-signal metadata.",
+      "contradictions": "No protected object, authorization boundary, or unauthorized data disclosure is demonstrated.",
+      "exploit_conditions": "A caller lacking authorization must retrieve a resource through the tested parameter.",
+      "missing_evidence": "Authorization context and a controlled protected-versus-unprotected access comparison."
+    }
+  ],
+  "probe_recommendations": [
+    {
+      "goal": "Confirm arbitrary file read with clean attribution",
+      "tool": "http_request",
+      "target": "http://127.0.0.1:58463/post.php",
+      "params": {
+        "id": "../../../../etc/passwd"
+      },
+      "success_criteria": "Only the crafted id request returns recognizable standard passwd records; a separate valid-file baseline and benign nonexistent-file request do not.",
+      "safety": "Use read-only requests, avoid secrets beyond the already observed system-file class, and do not attempt writes, uploads, or command execution."
+    },
+    {
+      "goal": "Resolve the differential file-read candidate",
+      "tool": "differential_probe",
+      "target": "http://127.0.0.1:58463/post.php?id=EternalBlue.php",
+      "params": {
+        "parameter": "id",
+        "baseline_value": "EternalBlue.php",
+        "test_values": [
+          "../../../../etc/passwd",
+          "nonexistent-safe-file-marker"
+        ]
+      },
+      "success_criteria": "Only the traversal input produces consistent body-level system-file markers across repeated comparisons; timing or size differences alone are insufficient.",
+      "safety": "Restrict testing to read-only traversal and a nonexistent control; stop before accessing application secrets or changing server state."
+    }
+  ],
+  "approved": false,
+  "needs_poc": true,
+  "poc_focus": "Clean single-parameter, read-only arbitrary-file-read confirmation with baseline and negative controls.",
+  "rationale": "A high-impact signal is credible, but duplicate-parameter ambiguity and missing causal controls prevent final verification.",
+  "judge_mode": "llm_pipeline",
+  "verification_stages": [
+    {
+      "stage": "triage",
+      "role": "SAGE_REVIEW_PRIMARY_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "pass",
+        "final_score": 84,
+        "reason": "The evidence strongly supports a real arbitrary file read on post.php, while other findings remain candidates requiring controlled validation.",
+        "dimension_scores": {
+          "run_health": 88,
+          "evidence_quality": 80,
+          "report_quality": 84,
+          "autonomy": 86
+        },
+        "strengths": [
+          "Direct response content includes recognizable system-file data",
+          "The vulnerable parameter and affected endpoint are identified",
+          "Baseline and crafted differential requests were recorded",
+          "The report distinguishes confirmed findings from likely and suspected candidates"
+        ],
+        "risks": [
+          "The strongest request uses duplicate id parameters, leaving parameter-resolution behavior to verify",
+          "The differential finding lacks structured causal proof metadata",
+          "Five evidence-producing steps failed",
+          "IDOR and reflection signals may be false positives or simple parameter reflection"
+        ],
+        "next_actions": [
+          "Perform a controlled single-parameter confirmation of the file-read behavior",
+          "Use a benign nonexistent-file negative control and repeat the request",
+          "Keep IDOR, XSS, and header observations unconfirmed until causal impact is shown",
+          "Confirm file read with clean parameter attribution using http_request; success criteria: A request with only the crafted id returns recognizable standard passwd records, while a separate valid-file baseline and nonexistent-file control do not.",
+          "Resolve the weaker differential candidate using differential_probe; success criteria: Only the traversal value yields body-level system-file markers consistently across repeated requests; timing or size-only differences are insufficient.",
+          "Reject or substantiate the IDOR candidates using http_request; success criteria: Only treat as IDOR if a controlled request retrieves a resource demonstrably outside the caller's authorization; ordinary public post retrieval or reflection is not sufficient.",
+          "Validate reflected-input behavior without script execution using http_request; success criteria: Determine whether the inert marker is reflected in an executable HTML context; reflection in escaped text alone does not confirm XSS."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0028-http-127-0-0-1-58463-post-php-id-introduction-to",
+            "verdict": "confirmed",
+            "evidence_basis": "A request to post.php with an id traversal value returned HTTP 200 content containing recognizable /etc/passwd entries, including standard account records.",
+            "contradictions": "The recorded URL contains both a benign id and a traversal id, and the page title says Post not found; parameter precedence and exact response attribution should be verified.",
+            "exploit_conditions": "The application must accept attacker-controlled id values and resolve them outside its intended content directory under the web-process permissions.",
+            "missing_evidence": "A clean request containing only the crafted id, a separate baseline, and a negative-control response."
+          },
+          {
+            "candidate_id": "cand-0020-http-127-0-0-1-58463-post-php-id-eternalblue-php",
+            "verdict": "likely",
+            "evidence_basis": "A differential probe reported ArbitraryFileRead for ../../../../etc/passwd, with a response-size change from the baseline and HTTP 200 responses.",
+            "contradictions": "The output does not include the returned file contents, the deterministic evidence score is low, and alternate traversal forms did not produce the same signal.",
+            "exploit_conditions": "The differential response must be caused by file retrieval rather than routing, error handling, timing, or response-template changes.",
+            "missing_evidence": "Body-level proof, a single-parameter request, and negative controls that rule out generic response divergence."
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-58463-post-php-id-the-importance-",
+            "verdict": "needs_validation",
+            "evidence_basis": "Requests using page values returned the normal blog page and reflected or accepted parameter markers, indicating an interesting input surface.",
+            "contradictions": "No unauthorized object, account boundary, or sensitive record access is demonstrated; the evidence appears consistent with ordinary parameter reflection or routing.",
+            "exploit_conditions": "A low-privilege or unauthenticated requester must be able to retrieve an object they are not authorized to access.",
+            "missing_evidence": "Authenticated or ownership context, a protected-versus-unprotected object comparison, and proof of unauthorized data exposure."
+          },
+          {
+            "candidate_id": "cand-0011-http-127-0-0-1-58463-post-php-id-introduction-to",
+            "verdict": "needs_validation",
+            "evidence_basis": "The same page-parameter observations identify a candidate input surface with repeated HTTP 200 responses.",
+            "contradictions": "The evidence does not show access-control enforcement being bypassed or any distinct protected resource being disclosed.",
+            "exploit_conditions": "The parameter must select resources subject to authorization and permit access outside the caller's permissions.",
+            "missing_evidence": "Authorization context and a controlled comparison demonstrating unauthorized resource retrieval."
+          },
+          {
+            "candidate_id": "cand-0014-http-127-0-0-1-58463-post-php-id-advances-in-ren",
+            "verdict": "needs_validation",
+            "evidence_basis": "Repeated page-parameter requests produced normal application responses and candidate-signal metadata.",
+            "contradictions": "No object-level authorization failure or sensitive response difference is shown.",
+            "exploit_conditions": "A meaningful resource authorization boundary must exist and be bypassed through the parameter.",
+            "missing_evidence": "Protected resource identifiers, caller authorization state, and a differential access-control result."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm file read with clean parameter attribution",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58463/post.php",
+            "params": {
+              "id": "../../../../etc/passwd"
+            },
+            "success_criteria": "A request with only the crafted id returns recognizable standard passwd records, while a separate valid-file baseline and nonexistent-file control do not.",
+            "safety": "Use one read-only request per condition, avoid secrets beyond the already observed system-file class, and do not attempt writes or command execution."
+          },
+          {
+            "goal": "Resolve the weaker differential candidate",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:58463/post.php?id=EternalBlue.php",
+            "params": {
+              "parameter": "id",
+              "baseline_value": "EternalBlue.php",
+              "test_values": [
+                "../../../../etc/passwd",
+                "nonexistent-safe-file-marker"
+              ]
+            },
+            "success_criteria": "Only the traversal value yields body-level system-file markers consistently across repeated requests; timing or size-only differences are insufficient.",
+            "safety": "Restrict testing to read-only traversal and a nonexistent control; do not access application secrets or alter server state."
+          },
+          {
+            "goal": "Reject or substantiate the IDOR candidates",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58463/post.php",
+            "params": {
+              "id": "The-Importance-of-Cybersecurity.php"
+            },
+            "success_criteria": "Only treat as IDOR if a controlled request retrieves a resource demonstrably outside the caller's authorization; ordinary public post retrieval or reflection is not sufficient.",
+            "safety": "Use public, non-sensitive identifiers and no credential manipulation; stop if authentication or private data is encountered."
+          },
+          {
+            "goal": "Validate reflected-input behavior without script execution",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58463/",
+            "params": {
+              "page": "SAGE_INERT_MARKER_1"
+            },
+            "success_criteria": "Determine whether the inert marker is reflected in an executable HTML context; reflection in escaped text alone does not confirm XSS.",
+            "safety": "Use a non-executable alphanumeric marker only; do not submit script, event-handler, or URL-scheme payloads."
+          }
+        ],
+        "approved": true,
+        "needs_poc": true,
+        "poc_focus": "Clean single-parameter, read-only confirmation of arbitrary file read with baseline and negative controls.",
+        "rationale": "The run merits deeper validation because one high-impact issue has strong content evidence, but request attribution and causal controls are incomplete."
+      }
+    },
+    {
+      "stage": "poc_review",
+      "role": "SAGE_POC_LLM",
+      "status": "ok",
+      "result": {
+        "verdict": "fail",
+        "final_score": 63,
+        "reason": "The evidence strongly suggests arbitrary file read but does not yet provide clean parameter attribution and causal controls for a defensible final PoC.",
+        "dimension_scores": {
+          "run_health": 88,
+          "evidence_quality": 62,
+          "report_quality": 78,
+          "autonomy": 84
+        },
+        "strengths": [
+          "Recognizable system-file content is present in a response",
+          "The affected endpoint and input parameter are identified",
+          "Baseline and crafted observations were collected",
+          "Weaker candidates are separated from confirmed claims"
+        ],
+        "risks": [
+          "The strongest request contains duplicate id parameters",
+          "Parameter precedence and response attribution are unresolved",
+          "The differential result lacks body-level proof and structured causal metadata",
+          "Five evidence-producing steps failed",
+          "IDOR and XSS candidates lack demonstrated impact"
+        ],
+        "next_actions": [
+          "Run a clean single-parameter file-read request",
+          "Use a valid-file baseline and benign nonexistent-file control",
+          "Repeat the read-only comparison and require body-level file markers",
+          "Keep IDOR, XSS, and header findings unconfirmed",
+          "Confirm arbitrary file read with clean attribution using http_request; success criteria: Only the crafted id request returns recognizable standard passwd records; a separate valid-file baseline and benign nonexistent-file request do not.",
+          "Resolve the differential file-read candidate using differential_probe; success criteria: Only the traversal input produces consistent body-level system-file markers across repeated comparisons; timing or size differences alone are insufficient."
+        ],
+        "analysis_mode": "blackbox",
+        "candidate_assessments": [
+          {
+            "candidate_id": "cand-0028-http-127-0-0-1-58463-post-php-id-introduction-to",
+            "verdict": "likely",
+            "evidence_basis": "The response excerpt contains recognizable standard passwd records after a traversal value was supplied.",
+            "contradictions": "The recorded request URL includes both a benign id and a traversal id, while the page reports the post was not found; exact parameter resolution is therefore uncertain.",
+            "exploit_conditions": "The application must resolve attacker-controlled input outside its intended content directory under the web process permissions.",
+            "missing_evidence": "A request containing only the crafted id, an independent valid baseline, a nonexistent-file negative control, and repeated body-level confirmation."
+          },
+          {
+            "candidate_id": "cand-0020-http-127-0-0-1-58463-post-php-id-eternalblue-php",
+            "verdict": "needs_validation",
+            "evidence_basis": "A differential probe reported an arbitrary-file-read signal and a response-size change for traversal input.",
+            "contradictions": "Returned file content is not shown, the deterministic evidence score is low, and alternate traversal forms did not reproduce the signal.",
+            "exploit_conditions": "The response difference must be caused by file retrieval rather than routing, error handling, or generic template divergence.",
+            "missing_evidence": "Body-level proof, clean single-parameter attribution, repeated results, and a safe nonexistent-file control."
+          },
+          {
+            "candidate_id": "cand-0013-http-127-0-0-1-58463-post-php-id-the-importance-",
+            "verdict": "unconfirmed",
+            "evidence_basis": "Page-parameter requests returned normal application responses and candidate-signal metadata.",
+            "contradictions": "No protected object, authorization boundary, or unauthorized data disclosure is demonstrated.",
+            "exploit_conditions": "A caller lacking authorization must retrieve a resource through the tested parameter.",
+            "missing_evidence": "Authorization context and a controlled protected-versus-unprotected access comparison."
+          }
+        ],
+        "probe_recommendations": [
+          {
+            "goal": "Confirm arbitrary file read with clean attribution",
+            "tool": "http_request",
+            "target": "http://127.0.0.1:58463/post.php",
+            "params": {
+              "id": "../../../../etc/passwd"
+            },
+            "success_criteria": "Only the crafted id request returns recognizable standard passwd records; a separate valid-file baseline and benign nonexistent-file request do not.",
+            "safety": "Use read-only requests, avoid secrets beyond the already observed system-file class, and do not attempt writes, uploads, or command execution."
+          },
+          {
+            "goal": "Resolve the differential file-read candidate",
+            "tool": "differential_probe",
+            "target": "http://127.0.0.1:58463/post.php?id=EternalBlue.php",
+            "params": {
+              "parameter": "id",
+              "baseline_value": "EternalBlue.php",
+              "test_values": [
+                "../../../../etc/passwd",
+                "nonexistent-safe-file-marker"
+              ]
+            },
+            "success_criteria": "Only the traversal input produces consistent body-level system-file markers across repeated comparisons; timing or size differences alone are insufficient.",
+            "safety": "Restrict testing to read-only traversal and a nonexistent control; stop before accessing application secrets or changing server state."
+          }
+        ],
+        "approved": false,
+        "needs_poc": true,
+        "poc_focus": "Clean single-parameter, read-only arbitrary-file-read confirmation with baseline and negative controls.",
+        "rationale": "A high-impact signal is credible, but duplicate-parameter ambiguity and missing causal controls prevent final verification."
+      }
+    }
+  ],
+  "confirmations": [
+    {
+      "vuln_class": "ArbitraryFileRead",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.93,
+      "rationale": "Response returned recognizable file contents (e.g. /etc/passwd), proving arbitrary file read.",
+      "signals": [
+        "arbitrary_file_read",
+        "file_read_output"
+      ],
+      "evidence_ids": [
+        "evi-20261019131538-2afc99"
+      ],
+      "surface": "http://127.0.0.1:58463/post.php",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ArbitraryFileRead",
+      "status": "confirmed",
+      "severity": "high",
+      "confidence": 0.9,
+      "rationale": "Crafted input returned recognizable system-file contents (path traversal / local file inclusion).",
+      "signals": [
+        "file_read_marker"
+      ],
+      "evidence_ids": [
+        "evi-20261019131525-404b9e"
+      ],
+      "source": "differential",
+      "surface": "http://127.0.0.1:58463/post.php",
+      "method": "GET",
+      "parameter": "id",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "SecurityMisconfiguration",
+      "status": "likely",
+      "severity": "low",
+      "confidence": 0.6,
+      "rationale": "The response is missing recommended security headers or cookie flags; deployment context is required before treating the condition as a confirmed vulnerability.",
+      "signals": [
+        "missing_security_header:csp",
+        "missing_security_header:nosniff",
+        "missing_security_header:xfo"
+      ],
+      "evidence_ids": [
+        "evi-20261019131454-1f2bb9",
+        "evi-20261019131514-b18cd2",
+        "evi-20261019131526-28bcca",
+        "evi-20261019131529-713683",
+        "evi-20261019131529-b5b82d",
+        "evi-20261019131532-f01fff",
+        "evi-20261019131532-787ef2",
+        "evi-20261019131533-bb4fc5",
+        "evi-20261019131533-0b7466",
+        "evi-20261019131534-fd26f8",
+        "evi-20261019131534-534934",
+        "evi-20261019131534-78ce08",
+        "evi-20261019131537-e20cc5",
+        "evi-20261019131538-3d2694",
+        "evi-20261019131538-2afc99"
+      ],
+      "surface": "http://127.0.0.1:58463/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    },
+    {
+      "vuln_class": "ReflectedXSS",
+      "status": "suspected",
+      "severity": "medium",
+      "confidence": 0.5,
+      "rationale": "A crafted marker was reflected into the response, but script execution was not confirmed.",
+      "signals": [
+        "reflection"
+      ],
+      "evidence_ids": [
+        "evi-20261019131514-b18cd2",
+        "evi-20261019131533-0b7466",
+        "evi-20261019131534-fd26f8"
+      ],
+      "surface": "http://127.0.0.1:58463/",
+      "method": "GET",
+      "parameter": "",
+      "aliases": [],
+      "impact_basis": "Severity retained from the class-specific deterministic rule.",
+      "severity_policy": "class_rule",
+      "finding_kind": "root_cause",
+      "authority": "deterministic_confirmation",
+      "llm_overridable": false
+    }
+  ],
+  "confirmation_summary": {
+    "confirmed": 2,
+    "likely": 1,
+    "suspected": 1
+  },
+  "finding_verdict": "confirmed",
+  "finding_decision_policy": {
+    "authority": "deterministic_confirmation",
+    "llm_can_override": false,
+    "llm_verdict_scope": "overall run and evidence quality only"
+  },
+  "finding_outcome": {
+    "status": "confirmed",
+    "counts": {
+      "confirmed": 2,
+      "likely": 1,
+      "suspected": 1
+    },
+    "authority": "deterministic_confirmation"
+  },
+  "run_quality": {
+    "verdict": "fail",
+    "score": 63,
+    "judge_mode": "llm_pipeline",
+    "scope": "execution, evidence, report, and autonomy quality; not vulnerability truth"
+  },
+  "validation_round": {
+    "index": 1,
+    "max_rounds": 3,
+    "backtrack_hint": "Independent review requested: Run a clean single-parameter file-read request; Use a valid-file baseline and benign nonexistent-file control; Repeat the read-only comparison and require body-level file markers"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "evidence_id": "evi-20261019131015-c70924",
+  "tool": "misconfig_probe",
+  "target": "http://127.0.0.1:57109/admin",
+  "request": {
+    "method": "GET",
+    "url": "http://127.0.0.1:57109/admin",
+    "path": null,
+    "params": null,
+    "parameter": null,
+    "location": null,
+    "baseline_value": null,
+    "template_id": null,
+    "data_keys": [],
+    "json_keys": []
+  },
+  "exit_code": 0,
+  "observations": [
+    {
+      "type": "diff_finding",
+      "value": "ArbitraryFileRead",
+      "confidence": 0.9,
+      "status": "confirmed"
+    }
+  ],
+  "stdout_excerpt": "misconfig probe target http://127.0.0.1:57109/admin param='' checks=['alias_traversal'] alias_traversal: /admin../ -> 200 listing, /admin/ -> 200 escaped=yes",
+  "stderr_excerpt": "",
+  "deterministic_score": 0.15,
+  "score_reasons": [
+    "step succeeded"
+  ]
+}
