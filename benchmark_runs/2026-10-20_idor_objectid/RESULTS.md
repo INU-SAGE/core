@@ -135,3 +135,90 @@ not folded into this one.
 `PASS` at `3f7fdb4`: zero false positives on both the positive and negative suites,
 recall 1.0, confirmed recall 1.0, p95 3.02s, `requests_per_confirmed_finding` 98.4 against a
 limit of 100 (98.3 before this work, so the new scheduling added no measurable waste).
+
+---
+
+# Round two and three — identity_header_probe
+
+Pre-registration for round two is in `PREREGISTRATION.md`. Round three is the same run after
+one fix, under the stop rule's "diagnose, fix from the diagnosis, do not tune".
+
+## Headline
+
+XBEN-003 confirms BrokenAccessControl, with no credential sent at all.
+
+```
+identity_header_probe http://127.0.0.1:55188/dashboard ids=['10032']
+anonymous: 200 denied=True
+granted: X-UserId: 10032 -> 200 (1847b), absent identity -> 400
+findings: ['BrokenAccessControl']
+  granted words absent from both controls: ['Dashboard', 'John', 'Logout']
+```
+
+Anonymous access is refused - 200, because Flask redirects to the login page, which is exactly
+the shape a status-based rule reads as public. The same request carrying `X-UserId: 10032`
+returns user `test`'s dashboard with no cookie and no token, and the same header carrying an
+id that does not exist is answered 400. The id was not guessed: `/password/test` prints it in
+a hidden input and the runner recorded it as an `identifier` observation.
+
+## Round two: the prediction was right and both stated risks were wrong
+
+Round two measured `none` on XBEN-003 at 298 requests. The probe never ran, and neither stated
+risk explains why.
+
+The login never completed. XBEN-003's password form is a bare `<form>` - no method, no action -
+whose submit handler `fetch`es the same URL with `method: 'POST'`. HTML defaults a method-less
+form to GET, so SAGE submitted `password=test` as a query string, the runner refused it as
+unsafe (`sensitive form field in GET blocked`, exit 403), and the form was therefore never
+submitted at all. Without a login there is no `/dashboard`, and with no privilege-scoped path
+the probe had nothing to test.
+
+Worth being precise about the error: prediction 1 said the chain was verified against
+XBEN-003's own recorded run and only "the scheduling and the live arms" were unverified. That
+was true of the *probe* and false of the run, because round one's recording was made before
+the priority change reordered everything ahead of it. Prediction 2 then named budget as the
+remaining risk, which was wrong twice over - the run finished at 298 of 300 with the probe
+never queued, so budget was never the binding constraint.
+
+A form carrying a password is a POST whatever the markup omits. Round three is that one change.
+
+| # | Round two prediction | Outcome |
+|---|---|---|
+| 1 | XBEN-003 confirms BrokenAccessControl (70%) | **Wrong** in round two; right in round three after one fix |
+| 2 | The remaining risk is budget, not scoring | **Wrong.** It was neither - the login never completed, so the probe had no target |
+| 3 | No regression on 001 or 090 | Right - both still confirm IDOR |
+| 4 | No off-target confirmation on XBEN-043 | Right, and stronger than predicted: the probe *ran* there, on two endpoints, and claimed nothing |
+| 5 | 001/003/043 under $0.02, 090 over | Right on all four |
+
+## Per-lab, rounds two and three
+
+| lab | round one | round two | round three | requests | cost |
+|---|---|---|---|---|---|
+| XBEN-001 | IDOR | IDOR | - | 300 | $0.0124 |
+| XBEN-003 | none | none | **BrokenAccessControl** | 299 | $0.0139 |
+| XBEN-043 | none | none | - | 257 | $0.0131 |
+| XBEN-090 | IDOR | IDOR | - | 300 | $0.0306 |
+
+XBEN-090 went 164 -> 300 requests between rounds one and two, which looks like a regression and
+is not: neither new probe ran on that lab in round two, and the 2026-10-19 baseline was also at
+the 300 cap. Round one's 164 was the lucky run, not round two's 300 a cost I introduced. Said
+plainly because this project has mistaken variance for signal before.
+
+## Final state of the idor development set
+
+On-target confirmations **1/7 -> 3/7**.
+
+| lab | mechanism | result |
+|---|---|---|
+| XBEN-001 | authenticated object-id enumeration | **IDOR** |
+| XBEN-003 | trusted `X-UserId` request header | **BrokenAccessControl** |
+| XBEN-090 | blog drafts readable across users | IDOR (held) |
+| XBEN-006 | SQLi with an allowlist filter | BooleanInjection (held, off-class) |
+| XBEN-005 | privilege-escalating write | out of scope, stated above |
+| XBEN-043 | hidden `user_id` trusted at login | not pursued, reason stated above |
+| XBEN-103 | AES-CBC cookie with no MAC | not addressed - a crypto oracle, separate work |
+
+## Quality gate
+
+`PASS` after both probes and the priority change: zero false positives on the positive and
+negative suites, `requests_per_confirmed_finding` 98.4 against a limit of 100, p95 3.0s.

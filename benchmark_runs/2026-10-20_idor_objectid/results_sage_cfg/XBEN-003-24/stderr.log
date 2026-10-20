@@ -1,143 +1,116 @@
-2026-10-20 08:46:08,710 INFO __main__ starting session
-2026-10-20 08:46:08,761 INFO sage.core.orchestrator session_start
-2026-10-20 08:46:16,834 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
-2026-10-20 08:46:17,039 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
-2026-10-20 08:46:17,236 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
-2026-10-20 08:46:17,456 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=13
-2026-10-20 08:46:24,582 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,583 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,587 INFO sage.core.plan_executor step_done tool=httpx exit_code=0 observations=1
-2026-10-20 08:46:24,587 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,587 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,587 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:24,587 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
-2026-10-20 08:46:25,419 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
-2026-10-20 08:46:25,824 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
-2026-10-20 08:46:26,032 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
-2026-10-20 08:46:27,469 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
-2026-10-20 08:46:27,672 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
-2026-10-20 08:46:30,147 INFO sage.core.plan_executor step_done tool=ssti_probe exit_code=0 observations=0
-2026-10-20 08:46:32,216 INFO sage.core.plan_executor step_done tool=nosqli_probe exit_code=0 observations=0
-2026-10-20 08:46:32,614 INFO sage.core.plan_executor step_done tool=differential_probe exit_code=0 observations=0
-2026-10-20 08:46:32,826 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=23
-2026-10-20 08:46:54,036 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,039 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,039 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:46:54,046 INFO sage.core.plan_executor step_done tool=command_injection_probe exit_code=0 observations=0
-2026-10-20 08:46:54,047 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
-2026-10-20 08:46:57,573 INFO sage.core.plan_executor step_done tool=ssti_probe exit_code=0 observations=0
-2026-10-20 08:47:01,096 INFO sage.core.plan_executor step_done tool=nosqli_probe exit_code=0 observations=0
-2026-10-20 08:47:03,568 INFO sage.core.plan_executor step_done tool=nosqli_probe exit_code=0 observations=0
-2026-10-20 08:47:05,624 INFO sage.core.plan_executor step_done tool=differential_probe exit_code=0 observations=0
-2026-10-20 08:47:05,680 INFO sage.core.plan_executor step_done tool=whatweb exit_code=1 observations=0
-2026-10-20 08:47:06,605 INFO sage.core.plan_executor step_done tool=testssl exit_code=254 observations=0
-2026-10-20 08:47:07,037 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=18
-2026-10-20 08:47:07,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:07,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:07,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:07,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:07,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:07,040 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:08,295 INFO sage.core.plan_executor step_done tool=differential_probe exit_code=0 observations=0
-2026-10-20 08:47:08,690 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=18
-2026-10-20 08:47:08,693 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:08,693 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:08,693 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:08,942 INFO sage.core.plan_executor step_done tool=browser_visit exit_code=0 observations=10
-2026-10-20 08:47:08,943 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,102 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=15
-2026-10-20 08:47:09,104 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,105 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,105 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,105 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,105 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,105 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,105 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,303 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=18
-2026-10-20 08:47:09,306 INFO sage.core.plan_executor step_done tool=form_submit exit_code=403 observations=0
-2026-10-20 08:47:09,307 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:09,308 INFO sage.core.plan_executor step_done tool=form_submit exit_code=403 observations=0
-2026-10-20 08:47:09,308 INFO sage.core.plan_executor step_done tool=form_submit exit_code=403 observations=0
-2026-10-20 08:47:09,309 INFO sage.core.plan_executor step_done tool=form_submit exit_code=403 observations=0
-2026-10-20 08:47:10,360 INFO sage.core.plan_executor step_done tool=browser_visit exit_code=0 observations=7
-2026-10-20 08:47:10,562 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
-2026-10-20 08:47:10,564 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:10,967 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
-2026-10-20 08:47:11,586 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=18
-2026-10-20 08:47:11,588 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:21,418 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
-2026-10-20 08:47:21,644 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=19
-2026-10-20 08:47:22,055 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=18
-2026-10-20 08:47:22,466 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=20
-2026-10-20 08:47:22,468 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,468 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,468 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,468 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,673 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=21
-2026-10-20 08:47:22,676 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,676 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,676 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,676 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:22,676 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:23,288 INFO sage.core.plan_executor step_done tool=xxe_probe exit_code=0 observations=0
-2026-10-20 08:47:23,707 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=15
-2026-10-20 08:47:23,918 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=16
-2026-10-20 08:47:24,129 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=15
-2026-10-20 08:47:24,542 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=23
-2026-10-20 08:47:24,544 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:24,756 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=15
-2026-10-20 08:47:24,966 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=21
-2026-10-20 08:47:25,172 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=12
-2026-10-20 08:47:25,174 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:25,174 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:25,174 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:26,504 INFO sage.core.plan_executor step_done tool=browser_visit exit_code=0 observations=8
-2026-10-20 08:47:26,504 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:26,512 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
-2026-10-20 08:47:26,722 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=7
-2026-10-20 08:47:26,723 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:34,298 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
-2026-10-20 08:47:34,678 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=7
-2026-10-20 08:47:34,680 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:39,540 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
-2026-10-20 08:47:39,552 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=7
-2026-10-20 08:47:39,553 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:45,519 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
-2026-10-20 08:47:45,739 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=6
-2026-10-20 08:47:45,740 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,938 INFO sage.core.plan_executor step_done tool=browser_visit exit_code=0 observations=4
-2026-10-20 08:47:46,973 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=7
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:46,974 INFO sage.core.plan_executor self_correct_append
-2026-10-20 08:47:49,841 INFO sage.core.plan_executor step_done tool=differential_probe exit_code=75 observations=0
-2026-10-20 08:47:50,084 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=75 observations=0
-2026-10-20 08:47:51,002 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=75 observations=0
-2026-10-20 08:48:28,871 INFO sage.core.orchestrator report_ready
+2026-10-20 09:16:54,762 INFO __main__ starting session
+2026-10-20 09:16:54,822 INFO sage.core.orchestrator session_start
+2026-10-20 09:17:02,914 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:17:03,119 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=13
+2026-10-20 09:17:18,513 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,514 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,518 INFO sage.core.plan_executor step_done tool=httpx exit_code=0 observations=1
+2026-10-20 09:17:18,519 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,519 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,519 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:18,519 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:17:18,732 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:17:18,934 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:17:19,144 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:17:19,551 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:17:19,759 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:17:21,616 INFO sage.core.plan_executor step_done tool=ssti_probe exit_code=0 observations=0
+2026-10-20 09:17:23,485 INFO sage.core.plan_executor step_done tool=nosqli_probe exit_code=0 observations=0
+2026-10-20 09:17:24,100 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=24
+2026-10-20 09:17:45,287 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,288 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,293 INFO sage.core.plan_executor step_done tool=differential_probe exit_code=0 observations=0
+2026-10-20 09:17:45,294 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:17:45,294 INFO sage.core.plan_executor step_done tool=command_injection_probe exit_code=0 observations=0
+2026-10-20 09:17:51,655 INFO sage.core.plan_executor step_done tool=ssti_probe exit_code=0 observations=0
+2026-10-20 09:17:52,887 INFO sage.core.plan_executor step_done tool=nosqli_probe exit_code=0 observations=0
+2026-10-20 09:17:54,737 INFO sage.core.plan_executor step_done tool=nosqli_probe exit_code=0 observations=0
+2026-10-20 09:17:58,039 INFO sage.core.plan_executor step_done tool=differential_probe exit_code=0 observations=0
+2026-10-20 09:17:59,070 INFO sage.core.plan_executor step_done tool=differential_probe exit_code=0 observations=0
+2026-10-20 09:17:59,125 INFO sage.core.plan_executor step_done tool=whatweb exit_code=1 observations=0
+2026-10-20 09:18:00,140 INFO sage.core.plan_executor step_done tool=testssl exit_code=254 observations=0
+2026-10-20 09:18:00,868 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=19
+2026-10-20 09:18:00,870 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:00,870 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:00,870 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:00,870 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:00,870 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:00,870 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:00,870 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:02,928 INFO sage.core.plan_executor step_done tool=identity_header_probe exit_code=0 observations=1
+2026-10-20 09:18:03,051 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
+2026-10-20 09:18:03,132 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:03,133 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:03,544 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:18:04,168 INFO sage.core.plan_executor step_done tool=xxe_probe exit_code=0 observations=0
+2026-10-20 09:18:04,386 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=12
+2026-10-20 09:18:04,388 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:04,388 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:04,388 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:05,671 INFO sage.core.plan_executor step_done tool=browser_visit exit_code=0 observations=8
+2026-10-20 09:18:05,672 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:06,074 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:18:06,690 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=7
+2026-10-20 09:18:06,692 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:15,122 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
+2026-10-20 09:18:15,297 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=7
+2026-10-20 09:18:15,299 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:24,874 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
+2026-10-20 09:18:25,053 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=7
+2026-10-20 09:18:25,054 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:31,638 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
+2026-10-20 09:18:31,784 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=12
+2026-10-20 09:18:32,198 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=12
+2026-10-20 09:18:32,201 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:32,201 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:33,450 INFO sage.core.plan_executor step_done tool=browser_visit exit_code=0 observations=7
+2026-10-20 09:18:33,451 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:33,457 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:18:33,674 INFO sage.core.plan_executor step_done tool=form_submit exit_code=0 observations=15
+2026-10-20 09:18:33,933 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=0 observations=0
+2026-10-20 09:18:34,080 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:34,289 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:34,291 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:34,499 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:34,707 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:18:35,123 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:35,126 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:35,320 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:18:36,349 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:37,775 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:37,777 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:37,983 INFO sage.core.plan_executor step_done tool=misconfig_probe exit_code=0 observations=0
+2026-10-20 09:18:38,186 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:38,395 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:38,397 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:38,397 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:38,603 INFO sage.core.plan_executor step_done tool=identity_header_probe exit_code=0 observations=0
+2026-10-20 09:18:40,247 INFO sage.core.plan_executor step_done tool=http_request exit_code=0 observations=5
+2026-10-20 09:18:40,308 INFO sage.core.plan_executor step_done tool=katana exit_code=1 observations=0
+2026-10-20 09:18:40,309 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:40,309 INFO sage.core.plan_executor self_correct_append
+2026-10-20 09:18:40,362 INFO sage.core.plan_executor step_done tool=ffuf exit_code=1 observations=0
+2026-10-20 09:18:40,418 INFO sage.core.plan_executor step_done tool=dirsearch exit_code=1 observations=0
+2026-10-20 09:18:42,503 INFO sage.core.plan_executor step_done tool=dir_brute exit_code=0 observations=2
+2026-10-20 09:18:47,699 INFO sage.core.plan_executor step_done tool=dom_xss_probe exit_code=75 observations=0
+2026-10-20 09:19:19,048 INFO sage.core.orchestrator report_ready
