@@ -1760,7 +1760,9 @@ class AdaptivePlannerSelfCorrection:
                     if isinstance(field, str) and field not in file_fields
                 ]
                 action = str(form.get("action", "") or web_target)
-                method = str(form.get("method", "GET")).upper()
+                method = planner_payloads.submission_method(
+                    str(form.get("method", "") or ""), fields
+                )
                 serialized_file = next(
                     (
                         field for field in file_fields
@@ -1912,7 +1914,9 @@ class AdaptivePlannerSelfCorrection:
                             {
                                 "source_url": str(form.get("source_url", web_target)),
                                 "action": action,
-                                "method": str(form.get("method", "POST")).upper(),
+                                "method": planner_payloads.submission_method(
+                                    str(form.get("method", "") or ""), stage_fields
+                                ),
                                 "fields": payload,
                             },
                         )

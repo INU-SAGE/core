@@ -175,3 +175,30 @@ def test_an_identifier_field_is_filled_with_an_identifier():
     assert planner_payloads.baseline_value_for_field("user_id") == "1"
     assert planner_payloads.baseline_value_for_field("account_id") == "1"
     assert planner_payloads.baseline_value_for_field("username") == "admin"
+
+
+def test_a_method_less_credential_form_is_posted():
+    """HTML defaults a bare `<form>` to GET, and a script-driven login leaves it out.
+
+    XBEN-003's password form is `<form>` with no method and no action; its submit handler
+    `fetch`es the same URL with `method: 'POST'`. Taking the markup at its word puts the
+    password in a query string, which the runner refuses as unsafe - so the form was never
+    submitted at all, the login never completed, and `/dashboard` was never discovered.
+    """
+    assert planner_payloads.submission_method("", ["username", "user_id", "password"]) == "POST"
+    assert planner_payloads.submission_method("get", ["passwd"]) == "POST"
+    # A search form is left exactly as the markup declares it.
+    assert planner_payloads.submission_method("GET", ["q"]) == "GET"
+    assert planner_payloads.submission_method("", ["q"]) == "GET"
+
+
+def test_the_scheduled_step_carries_post_for_a_method_less_password_form():
+    form = {**_PASSWORD_FORM, "method": "", "action": f"{_BASE}/password/test"}
+    observations = [{"type": "form", "value": json.dumps(form), "confidence": 0.85}]
+    methods = {
+        str((item.get("params") or {}).get("method", ""))
+        for item in _self_correct(observations)
+        if item.get("tool") == "form_submit"
+        and str((item.get("params") or {}).get("action", "")) == f"{_BASE}/password/test"
+    }
+    assert methods == {"POST"}, methods

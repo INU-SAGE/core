@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import parse_qsl, urlparse
 
 from sage.core import instruction_credentials
@@ -130,6 +130,28 @@ def probe_priority(tool: str, point: dict[str, Any], tags: set[str]) -> int:
 
 def field_names(form: dict[str, Any]) -> list[str]:
     return [str(field) for field in form.get("fields", []) if isinstance(field, str) and str(field).strip()]
+
+
+_CREDENTIAL_FIELD_TOKENS = ("pass", "pwd", "secret")
+
+
+def submission_method(form_method: str, fields: Iterable[str]) -> str:
+    """How to submit this form. A credential form is POSTed whatever the markup leaves out.
+
+    HTML defaults a method-less ``<form>`` to GET, and a script-driven login leaves it out
+    precisely because the script supplies the method itself - XBEN-003's password form is a
+    bare ``<form>`` whose submit handler ``fetch``es the same URL with ``method: 'POST'``.
+    Taking the markup at its word puts the password in a query string, which the runner
+    refuses as unsafe ("sensitive form field in GET blocked"), so the form is never submitted
+    at all and nothing behind the login exists. Both facts point the same way: a form carrying
+    a password is a POST.
+    """
+    method = str(form_method or "").strip().upper() or "GET"
+    if method == "GET" and any(
+        token in str(name).lower() for name in fields for token in _CREDENTIAL_FIELD_TOKENS
+    ):
+        return "POST"
+    return method
 
 
 def baseline_value_for_field(field: str) -> str:
