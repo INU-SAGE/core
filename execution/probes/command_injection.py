@@ -51,6 +51,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     findings: list[dict[str, Any]] = []
     proof: dict[str, Any] = {}
 
+    elapsed: dict[str, float | None] = {"last": None}
+
     def send(value: str) -> str | None:
         """Send *value* at the injection point and return the response body."""
         params: dict[str, Any] = {}
@@ -81,9 +83,20 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             return None
         if scope_denial is not None or response is None:
             return None
+        elapsed["last"] = float(getattr(response, "elapsed", None).total_seconds()) if getattr(response, "elapsed", None) else 0.0
         return ctx.response_text(response)
 
+    def send_timed(value: str) -> float | None:
+        """Send *value* and return how long the response took, in seconds."""
+        elapsed["last"] = None
+        if send(value) is None:
+            return None
+        return elapsed["last"]
+
     baseline_body = send(baseline_value)
+    # Keep how long the baseline took: the blind-timing stage needs a reference and sending a
+    # second identical request for it is a request per injection point for nothing.
+    baseline_elapsed = elapsed["last"]
     if baseline_body is None:
         return {
             "observations": [], "stdout": "\n".join(stdout_lines + ["baseline request failed"]),
@@ -165,6 +178,41 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
                     )
                     break
             if any(finding.get("vuln_class") == "RCE" for finding in findings):
+                break
+
+    # Stage 4 - blind execution, timed. Last, so it costs nothing on an endpoint that returns
+    # the command's output: those confirm in stage 1. A ping tool does not return it - the
+    # marker appears in the body only because the form value is echoed, which the reflection
+    # guard correctly refuses - and then delay is the only channel left. Each separator is
+    # screened with one request; the confirming arms are spent only once a delay appears.
+    if not findings:
+        seconds = scorer.sleep_seconds()
+        for separator in scorer.timing_separators() if baseline_elapsed is not None else ():
+            screen = send_timed(scorer.timing_payload(baseline_value, separator, seconds))
+            if screen is None or not scorer.delay_is_interesting(screen, baseline_elapsed):
+                continue
+            fast_first = send_timed(scorer.timing_payload(baseline_value, separator, 0))
+            slow_second = send_timed(scorer.timing_payload(baseline_value, separator, seconds))
+            fast_second = send_timed(scorer.timing_payload(baseline_value, separator, 0))
+            if None in (fast_first, slow_second, fast_second):
+                continue
+            no_separator = send_timed(f"{baseline_value} sleep {seconds}")
+            finding = scorer.blind_timing_signal(
+                separator=separator,
+                fast=(fast_first, fast_second),
+                slow=(screen, slow_second),
+                no_separator=no_separator,
+                baseline=baseline_elapsed,
+            )
+            stdout_lines.append(
+                f"blind timing via {separator}: sleep 0 -> {fast_first:.1f}s/{fast_second:.1f}s, "
+                f"sleep {seconds} -> {screen:.1f}s/{slow_second:.1f}s, "
+                f"no separator -> {'n/a' if no_separator is None else f'{no_separator:.1f}s'}, "
+                f"baseline {baseline_elapsed:.1f}s -> {'CONFIRMED' if finding else 'no'}"
+            )
+            if finding:
+                findings.append(finding)
+                proof = dict(finding["proof"])
                 break
 
     return {
