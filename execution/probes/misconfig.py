@@ -174,6 +174,15 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
             stdout_lines.append(f"host_header: reflected={'yes' if finding else 'no'}")
             if finding:
                 findings.append(finding)
+        else:
+            # Say why instead of printing nothing. A check that fails silently is
+            # indistinguishable from one that decided "no", and that cost an hour of
+            # diagnosis when XBEN-024's HostHeaderInjection went missing: the Host header
+            # this check rewrites is also what the measurement proxy routes on, so the
+            # request can fail before it reaches the target at all.
+            reason = str((denial or {}).get("error") or "")
+            status = f"status={resp.status_code}" if resp is not None else "no response"
+            stdout_lines.append(f"host_header: not evaluated ({status}{': ' + reason if reason else ''})")
 
     observations = ctx.diff_findings_to_observations(findings)
     return {
