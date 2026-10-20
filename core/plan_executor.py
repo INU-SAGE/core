@@ -32,6 +32,12 @@ from sage.utils.logger import get_logger
 _HIGH_VALUE_TOOLS = frozenset({
     "differential_probe", "mass_assignment_probe", "ssti_probe", "nosqli_probe",
     "oob_probe", "authz_probe", "dom_xss_probe", "misconfig_probe", "xss_exfil_probe",
+    # Both access-control probes are bounded (about 15 and 11 requests) and both are only
+    # scheduled once the evidence they need already exists - a listing that disclosed object
+    # ids, or an identifier the application printed plus a privilege-scoped path. The labs
+    # where they matter are the ones that reach the request cap: XBEN-003 spent 299 of 300
+    # before this, so a probe queued behind the path-guessing tail never runs at all.
+    "object_id_probe", "identity_header_probe",
 })
 
 

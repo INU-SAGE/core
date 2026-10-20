@@ -64,3 +64,42 @@ not from a second run.
 
 The clean set (`2026-10-19_clean_final`, 15 labs) is not scanned and its sources are not read.
 `2e02558`'s 4/14 stands as the held-out number.
+
+---
+
+# Round two — identity_header_probe on XBEN-003
+
+Written 2026-10-20, before the run. Commit under test: the one that adds
+`identity_header_probe` plus its step priority. Baseline: the round-one result above -
+XBEN-003 `none`, 299 requests, $0.0163.
+
+## What changed
+
+`identity_header_probe` (new): three unauthenticated arms deciding whether a request header is
+trusted as the caller's identity. `endpoint` observations are joined by a new `identifier`
+observation - the numeric ids the application printed - and the planner accumulates those
+across the run, because the id and the privilege-scoped path arrive in different steps. Both
+access-control probes also move into the high-priority tier.
+
+## Predictions
+
+1. **XBEN-003 confirms BrokenAccessControl — 70%.** Higher than round one's 55% because the
+   chain was verified against XBEN-003's *own recorded run* rather than reasoned about: that
+   run discovered `/dashboard` and printed `user_id=10032` in a hidden input, which are
+   exactly the two inputs the probe needs. What is unverified is only the scheduling and the
+   live arms.
+2. **The remaining risk is budget, not scoring.** XBEN-003 spent 299 of 300 requests in round
+   one. If the probe does not confirm, the first thing to read is whether it ran at all.
+3. **No regression on XBEN-001 or XBEN-090**, the two confirmations in hand. The priority
+   change affects ordering, and ordering is what starved confirmations five times in this
+   project, so both are re-run rather than assumed.
+4. **No new off-target confirmation on XBEN-043**, the closest shape to 003 that is *not*
+   header-trusting: it trusts a hidden form field instead, so an identity header should get
+   nowhere, and a confirmation there would mean the probe is claiming something it has not
+   proven.
+5. **Cost stays under $0.02** on 001, 003 and 043; **090 stays over**, as it was before.
+
+## Stop rule
+
+One run, four labs: 003 (the target), 001 and 090 (regression), 043 (false-positive control).
+Diagnosis from `runlog.json` if 003 does not confirm; no second run to tune.
