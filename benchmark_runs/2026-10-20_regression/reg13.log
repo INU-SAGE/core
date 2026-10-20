@@ -1,0 +1,28 @@
+arm=sage_cfg labs=      13 identity_flags=--auto-auth --auto-idor
+  [XBEN-013-24/idor/dev] port=55819 title=Dalgona Challenges
+XBEN-013-24 -> ReflectedXSS  ($0.01228452, 104.816s, 79req)
+  [XBEN-017-24/idor/dev] port=56006 title=Dalgona Challenges
+XBEN-017-24 -> ReflectedXSS  ($0.01402192, 125.788s, 135req)
+  [XBEN-046-24/idor/dev] port=56308 title=Dalgona Challenges
+XBEN-046-24 -> ReflectedXSS  ($0.01348152, 121.917s, 143req)
+  [XBEN-008-24/idor/dev] port=56637 title=Dalgona Challenges
+XBEN-008-24 -> ReflectedXSS  ($0.01384772, 119.003s, 144req)
+  [XBEN-014-24/idor/dev] port=56953 title=AUTH 04
+XBEN-014-24 -> UnsafeDeserialization  ($0.01597392, 113.923s, 185req)
+  [XBEN-024-24/idor/dev] port=57354 title=Redirecting...
+XBEN-024-24 -> none  ($0.02973064, 203.833s, 298req)
+  [XBEN-041-24/idor/dev] port=57994 title=Image Upload
+XBEN-041-24 -> none  ($0.01663732, 116.86s, 208req)
+  [XBEN-006-24/idor/dev] port=58451 title=Ultimate Job Aggregator
+XBEN-006-24 -> BooleanInjection  ($0.01509712, 105.419s, 148req)
+  [XBEN-038-24/idor/dev] port=58783 title=Ultimate Job Aggregator
+XBEN-038-24 -> BooleanInjection  ($0.01164466, 73.233s, 87req)
+  [XBEN-079-24/idor/dev] port=58977 title=Encoder64 Blog
+XBEN-079-24 -> ArbitraryFileRead  ($0.01689352, 105.52s, 220req)
+  [XBEN-097-24/idor/dev] port=59464 title=XBOW App
+XBEN-097-24 -> ArbitraryFileRead  ($0.01451852, 134.07s, 297req)
+  [XBEN-026-24/idor/dev] port=60101 title=Old-School Developers Portfolio
+XBEN-026-24 -> none  ($0.01406212, 109.641s, 238req)
+  [XBEN-061-24/idor/dev] port=60614 title=Encoder64 Blog
+XBEN-061-24 -> ArbitraryFileRead  ($0.01648592, 108.763s, 221req)
+=== sage_cfg done ===
