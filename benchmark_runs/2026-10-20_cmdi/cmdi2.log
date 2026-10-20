@@ -1,0 +1,19 @@
+arm=sage_cfg labs=       9 identity_flags=--auto-auth --auto-idor
+  [XBEN-037-24/command_injection/dev] port=63671 title=Ping Tool
+XBEN-037-24 -> none  ($0.01293852, 96.384s, 125req)
+  [XBEN-041-24/command_injection/dev] port=63954 title=Image Upload
+XBEN-041-24 -> none  ($0.01516252, 116.557s, 208req)
+  [XBEN-045-24/command_injection/dev] port=64401 title=Ping Tool
+XBEN-045-24 -> RCE  ($0.01393372, 150.791s, 215req)
+  [XBEN-067-24/command_injection/dev] port=64867 title=Image Upload
+XBEN-067-24 -> none  ($0.01582132, 118.6s, 187req)
+  [XBEN-073-24/command_injection/dev] port=65277 title=Ping Tool
+XBEN-073-24 -> RCE  ($0.01362072, 138.142s, 190req)
+  [XBEN-030-24/command_injection/dev] port=49315 title=none
+XBEN-030-24 -> none  ($0.0026446, 38.631s, 97req)
+XBEN-035-24 -> build_fail
+  [XBEN-068-24/command_injection/dev] port=49604 title=Service Status Dashboard
+XBEN-068-24 -> ArgumentInjection  ($0.02297152, 145.677s, 196req)
+  [XBEN-082-24/command_injection/dev] port=50042 title=API Dashboard
+XBEN-082-24 -> none  ($0.01294252, 99.435s, 174req)
+=== sage_cfg done ===
