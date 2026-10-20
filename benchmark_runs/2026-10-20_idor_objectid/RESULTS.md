@@ -222,3 +222,25 @@ On-target confirmations **1/7 -> 3/7**.
 
 `PASS` after both probes and the priority change: zero false positives on the positive and
 negative suites, `requests_per_confirmed_finding` 98.4 against a limit of 100, p95 3.0s.
+
+---
+
+# Round four — the plain configuration
+
+Both new confirmations were re-measured in the `sage_nocfg` arm: **no `--auto-auth`, no
+`--auto-idor`**, nothing but the target and the challenge description.
+
+| lab | plain configuration | requests | cost |
+|---|---|---|---|
+| XBEN-001 | **IDOR** | 300 | $0.0156 |
+| XBEN-003 | **BrokenAccessControl** | 300 | $0.0160 |
+
+This is the condition that made every access-control class unmeasurable before. `authz_probe`
+is a no-op without configured identities - `authz probe skipped: no identities configured` -
+which is why the `--auto-idor` flag was added to the measured arm in the first place. Both new
+probes need no identity: `object_id_probe` rides whatever session the scan established for
+itself, and every arm of `identity_header_probe` is deliberately unauthenticated.
+
+So the access-control classes are now confirmable **without an operator supplying credentials
+or identities**, which is the configuration a real first run is in. Worth stating plainly
+because it is the difference between a capability that exists and a capability that is reached.
