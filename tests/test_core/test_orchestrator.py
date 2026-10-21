@@ -30,6 +30,27 @@ def test_add_auto_idor_identities_feeds_authz_probe_identity_list(monkeypatch):
     assert os.environ.get("SAGE_AUTHZ_ENABLED") == "1"
 
 
+def test_auto_idor_uses_confirmed_form_flow_before_json_guess(monkeypatch):
+    orchestrator = SAGECoreOrchestrator()
+    monkeypatch.setattr("sage.core.form_idor.find_form_idor", lambda *args: (
+        {"vuln_class": "IDOR", "status": "confirmed", "endpoint": "http://target.test/profile/1"}, []
+    ))
+    monkeypatch.setattr("sage.core.bola.provision_bola_pair", lambda *args: pytest.fail("JSON registration must not run"))
+    orchestrator._run_autonomous_auth("http://target.test", ["target.test"], auto_auth=False, auto_idor=True)
+    assert any(item for item in orchestrator.evidence.to_list() if item.get("step", {}).get("tool") == "auto_idor_form")
+
+
+def test_auto_idor_falls_back_to_json_when_no_forms_work(monkeypatch):
+    orchestrator = SAGECoreOrchestrator()
+    monkeypatch.setattr("sage.core.form_idor.find_form_idor", lambda *args: (None, []))
+    monkeypatch.setattr("sage.core.bola.provision_bola_pair", lambda *args: (
+        {"token": "a-token", "user_id": 1}, {"token": "b-token", "user_id": 2}
+    ))
+    monkeypatch.setattr("sage.core.bola.find_bola_with_pair", lambda *args: None)
+    orchestrator._run_autonomous_auth("http://target.test", ["target.test"], auto_auth=False, auto_idor=True)
+    assert [identity.name for identity in orchestrator.runtime.http.identities] == ["auto_idor_a", "auto_idor_b"]
+
+
 def test_write_untested_candidates_writes_file_with_stable_ids(tmp_path, monkeypatch):
     monkeypatch.setattr("sage.core.orchestrator.triage_candidates", lambda points, *, client: [
         {**p, "suspected_class": "SQLi", "priority": "high", "rationale": "looks like an id lookup"}

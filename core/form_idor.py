@@ -13,6 +13,8 @@ import secrets
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
+from sage.core.js_calls import extract_js_call_specs
+
 
 @dataclass
 class _Form:
@@ -103,7 +105,13 @@ def _login_or_register(
             payload = _credential_fields(form, username=username, password=password, email=email)
             if payload is None:
                 continue
-            result = request(session, form.method, _form_url(page[2], form), payload)
+            action = _form_url(page[2], form)
+            matching_calls = [call for call in extract_js_call_specs(page[1], page[2])
+                              if call["url"] == action and set(call.get("body_fields", [])) <= set(payload)]
+            method = matching_calls[0]["method"] if matching_calls else form.method
+            if method == "GET":
+                continue  # Credentials must never enter the query string.
+            result = request(session, method, action, payload)
             if _response_ok(result):
                 return result
     return None
@@ -177,16 +185,40 @@ def find_form_idor(
         logged_in = _login_or_register(request, session, origin, ("/login", "/signin", "/sign-in"), username=username, password=password, email=email)
         if not logged_in:
             return None, []
-        accounts.append({"name": f"auto_idor_{label}", "cookies": cookies(session), "_session": session})
+        accounts.append({"name": f"auto_idor_{label}", "cookies": cookies(session), "_session": session, "_username": username})
         landing = request(session, "GET", _session_url(origin, logged_in), None)
         landings.append(landing if _response_ok(landing) else logged_in)  # type: ignore[arg-type]
     marker = f"sage-idor-{suffix}"
+    first_url, second_url = landings[0][2], landings[1][2]
+    first_path, second_path = urlparse(first_url).path, urlparse(second_url).path
+    if (first_url != second_url and
+            re.fullmatch(r"/(?:profile|account|users?)/[^/]+", first_path, re.I) and
+            re.fullmatch(r"/(?:profile|account|users?)/[^/]+", second_path, re.I) and
+            accounts[0]["_username"] in landings[0][1] and
+            accounts[1]["_username"] in landings[1][1] and
+            accounts[1]["_username"] not in landings[0][1] and
+            accounts[0]["_username"] not in landings[1][1]):
+        cross = request(accounts[1]["_session"], "GET", first_url, None)
+        anonymous = request(new_session(), "GET", first_url, None)
+        if (_response_ok(cross) and cross is not None and accounts[0]["_username"] in cross[1]
+                and accounts[1]["_username"] not in cross[1]
+                and not (_response_ok(anonymous) and anonymous is not None and accounts[0]["_username"] in anonymous[1])):
+            return {
+                "vuln_class": "IDOR", "status": "confirmed", "confidence": 0.9,
+                "endpoint": first_url,
+                "rationale": "A second self-created account read the first account's profile by object URL.",
+                "proof": {
+                    "owner_status": landings[0][0], "cross_user_status": cross[0],
+                    "anonymous_status": anonymous[0] if anonymous else None,
+                    "owner_marker": accounts[0]["_username"],
+                },
+            }, [{key: value for key, value in account.items() if not key.startswith("_")} for account in accounts]
     owned_url = _create_owned_resource(request, accounts[0]["_session"], origin, landings[0], marker)
     if not owned_url:
-        return None, [{key: value for key, value in account.items() if key != "_session"} for account in accounts]
+        return None, [{key: value for key, value in account.items() if not key.startswith("_")} for account in accounts]
     attacker = request(accounts[0]["_session"], "GET", owned_url, None)
     victim = request(accounts[1]["_session"], "GET", owned_url, None)
-    public_accounts = [{key: value for key, value in account.items() if key != "_session"} for account in accounts]
+    public_accounts = [{key: value for key, value in account.items() if not key.startswith("_")} for account in accounts]
     if not (_response_ok(attacker) and _response_ok(victim) and attacker is not None and victim is not None):
         return None, public_accounts
     if marker not in attacker[1] or marker not in victim[1]:
