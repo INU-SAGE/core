@@ -181,4 +181,5 @@ def test_xss_exfil_skipped_without_listener(challenge):
     }
     result = runner.run(step, _tool())
     assert result["exit_code"] == 0
-    assert result["observations"] == []
+    assert [o["type"] for o in result["observations"]] == ["probe_declined"]
+    assert result["observations"][0]["reason"] == "no collaborator listener"

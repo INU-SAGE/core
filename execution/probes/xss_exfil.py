@@ -7,7 +7,7 @@ from typing import Any
 import requests
 
 from sage.core import xss_chain
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 
 @register("xss_exfil_probe")
@@ -22,7 +22,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     """
     base_url = str(step.get("oob_base_url", "") or "").rstrip("/")
     if not base_url:
-        return {"observations": [], "stdout": "xss_exfil skipped: no collaborator listener", "stderr": "", "exit_code": 0, "runner": "builtin"}
+        return declined("xss_exfil_probe", "no collaborator listener",
+                        stdout="xss_exfil skipped: no collaborator listener")
 
     vuln_url = str(request_cfg.get("vuln_url", "") or "")
     param = str(request_cfg.get("param", "") or "")

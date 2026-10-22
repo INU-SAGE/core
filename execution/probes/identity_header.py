@@ -17,7 +17,7 @@ import requests
 from sage.core.diff_scorer import ResponseSnapshot
 from sage.core import identity_header_scorer as scorer
 from sage.core.object_id_scorer import is_denied
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 _DEFAULT_MAX_ATTEMPTS = 10
 
@@ -152,4 +152,4 @@ def _nothing(stdout_lines: list[str]) -> dict:
 
 def _skip(stdout_lines: list[str], reason: str) -> dict:
     stdout_lines.append(f"identity_header probe skipped: {reason}")
-    return {"observations": [], "stdout": "\n".join(stdout_lines), "stderr": "", "exit_code": 0, "runner": "builtin"}
+    return declined("identity_header_probe", reason, stdout="\n".join(stdout_lines))

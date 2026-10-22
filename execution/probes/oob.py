@@ -7,7 +7,7 @@ from typing import Any
 import requests
 
 from sage.core.oob_payloads import family_payload
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 
 @register("oob_probe")
@@ -23,7 +23,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     """
     base_url = str(step.get("oob_base_url", "") or "").rstrip("/")
     if not base_url:
-        return {"observations": [], "stdout": "oob probe skipped: no collaborator listener", "stderr": "", "exit_code": 0, "runner": "builtin"}
+        return declined("oob_probe", "no collaborator listener",
+                        stdout="oob probe skipped: no collaborator listener")
 
     target = str(step.get("target", ""))
     timeout = int(step.get("timeout_sec", 60))

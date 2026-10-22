@@ -8,7 +8,7 @@ from typing import Any
 import requests
 
 from sage.core import ssti_scorer
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 
 @register("ssti_probe")
@@ -27,7 +27,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     url = ctx.build_url(target, request_cfg)
     allowlist = ctx.scope_allowlist(step)
     if not param:
-        return {"observations": [], "stdout": "ssti probe skipped: no param", "stderr": "", "exit_code": 0, "runner": "builtin"}
+        return declined("ssti_probe", "no param", stdout="ssti probe skipped: no param",
+                        needed=("param",), supplied=request_cfg)
     denial = ctx.scope_denial(url, allowlist)
     if denial is not None:
         return denial

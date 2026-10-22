@@ -162,7 +162,8 @@ def test_oob_probe_skipped_without_listener():
     step = {"tool": "oob_probe", "target": "http://example.com/x", "params": {"param": "url", "families": ["ssrf"]}}
     result = runner.run(step, _oob_tool())
     assert result["exit_code"] == 0
-    assert result["observations"] == []
+    assert [o["type"] for o in result["observations"]] == ["probe_declined"]
+    assert result["observations"][0]["reason"] == "no collaborator listener"
 
 
 def test_raw_xml_oob_probe_sends_entity_in_xml_body(monkeypatch):

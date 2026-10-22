@@ -103,7 +103,7 @@ def test_no_base_body_is_skipped():
     try:
         step = {"tool": "mass_assignment_probe", "target": base, "params": {"method": "POST", "url": f"{base}/api/Users"}}
         result = HTTPRunner().run(step, {"runners": {"builtin": {"kind": "mass_assignment_probe"}}})
-        assert result["observations"] == []
+        assert [o["type"] for o in result["observations"]] == ["probe_declined"]
         assert "skipped" in result["stdout"]
     finally:
         server.shutdown()

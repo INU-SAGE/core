@@ -23,7 +23,7 @@ from typing import Any
 
 import requests
 
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 # Generic privileged field -> plausible privileged value (most impactful first).
 _PRIV_VALUES: tuple[tuple[str, str | bool], ...] = (
@@ -84,7 +84,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
         if isinstance(candidate, dict) and candidate:
             templates.append(candidate)
     if not templates:
-        return {"observations": [], "stdout": "mass_assignment skipped: no base body", "stderr": "", "exit_code": 0, "runner": "builtin"}
+        return declined("mass_assignment_probe", "no base body",
+                        stdout="mass_assignment skipped: no base body", supplied=request_cfg)
     denial = ctx.scope_denial(url, allowlist)
     if denial is not None:
         return denial

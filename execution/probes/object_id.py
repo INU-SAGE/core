@@ -19,7 +19,7 @@ import requests
 
 from sage.core.diff_scorer import ResponseSnapshot
 from sage.core import object_id_scorer
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 _DEFAULT_MAX_CANDIDATES = 24
 # Long enough that no real table holds it, and still numeric so a backend that casts the id
@@ -190,4 +190,4 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
 
 def _skip(stdout_lines: list[str], reason: str) -> dict:
     stdout_lines.append(f"object_id probe skipped: {reason}")
-    return {"observations": [], "stdout": "\n".join(stdout_lines), "stderr": "", "exit_code": 0, "runner": "builtin"}
+    return declined("object_id_probe", reason, stdout="\n".join(stdout_lines))

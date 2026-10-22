@@ -152,7 +152,8 @@ def test_authz_probe_skips_public_static_resource(multiuser_server):
         "params": {"url": f"{multiuser_server}/assets/app.js", "expected_private": True},
     }
     result = runner.run(step, _tool())
-    assert result["observations"] == []
+    assert [o["type"] for o in result["observations"]] == ["probe_declined"]
+    assert result["observations"][0]["reason"] == "public or non-private resource"
     assert "public or non-private" in result["stdout"]
 
 
@@ -211,7 +212,8 @@ def test_authz_probe_noop_without_identities(multiuser_server):
     step = {"tool": "authz_probe", "target": f"{multiuser_server}/doc?id=7", "params": {"url": f"{multiuser_server}/doc?id=7"}}
     result = runner.run(step, _tool())
     assert result["exit_code"] == 0
-    assert result["observations"] == []
+    assert [o["type"] for o in result["observations"]] == ["probe_declined"]
+    assert result["observations"][0]["reason"] == "no identities configured"
 
 
 def test_authz_probe_records_resolved_url_for_template_sourced_steps(multiuser_server):

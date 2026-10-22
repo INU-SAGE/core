@@ -11,7 +11,7 @@ from sage.core.response_evidence import canonical_body
 from sage.core.identity import ANONYMOUS, Identity
 from sage.core import authz_scorer
 from sage.core.authz_policy import authz_target_eligible, is_probable_spa_document, is_semantic_private
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 
 @register("authz_probe")
@@ -23,7 +23,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     not persisted. No-op when no identities are configured. params: ``method``, ``url``.
     """
     if not ctx.identities:
-        return {"observations": [], "stdout": "authz probe skipped: no identities configured", "stderr": "", "exit_code": 0, "runner": "builtin"}
+        return declined("authz_probe", "no identities configured",
+                        stdout="authz probe skipped: no identities configured")
 
     target = str(step.get("target", ""))
     timeout = int(step.get("timeout_sec", 60))
@@ -63,13 +64,10 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
         expected_private=expected_private,
         has_identifier=has_id_param,
     ):
-        return {
-            "observations": [],
-            "stdout": "authz probe skipped: public or non-private resource",
-            "stderr": "",
-            "exit_code": 0,
-            "runner": "builtin",
-        }
+        return declined(
+            "authz_probe", "public or non-private resource",
+            stdout="authz probe skipped: public or non-private resource",
+        )
     # A bare id in the path (has_id_param) makes the endpoint worth *testing* for IDOR, but
     # isn't evidence it should require auth in the first place — a public catalog item has an
     # id too. `expected_private` is no safer a signal here: every place that sets it

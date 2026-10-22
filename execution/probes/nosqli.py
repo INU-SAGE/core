@@ -8,7 +8,7 @@ import requests
 
 from sage.core.diff_scorer import ResponseSnapshot
 from sage.core import nosqli_scorer
-from sage.execution.probes.base import ProbeContext, register
+from sage.execution.probes.base import ProbeContext, declined, register
 
 
 @register("nosqli_probe")
@@ -29,7 +29,8 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     url = ctx.build_url(target, request_cfg)
     allowlist = ctx.scope_allowlist(step)
     if not param:
-        return {"observations": [], "stdout": "nosqli probe skipped: no param", "stderr": "", "exit_code": 0, "runner": "builtin"}
+        return declined("nosqli_probe", "no param", stdout="nosqli probe skipped: no param",
+                        needed=("param",), supplied=request_cfg)
     denial = ctx.scope_denial(url, allowlist)
     if denial is not None:
         return denial

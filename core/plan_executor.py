@@ -387,6 +387,20 @@ class PlanExecutor:
                         result.get("exit_code"),
                         len(observations),
                     )
+                    # A probe that declined to run reports it as an observation rather than
+                    # returning an empty result that reads as "ran, found nothing". Counting
+                    # them makes a scheduled capability that never evaluated anything visible
+                    # in the run's own metrics instead of only in that probe's stdout.
+                    for obs in observations:
+                        if obs.get("type") == "probe_declined":
+                            add_metric("probes_declined", 1)
+                            log.info(
+                                "probe_declined tool=%s reason=%s needed=%s supplied=%s",
+                                obs.get("tool") or tool_name,
+                                obs.get("reason"),
+                                obs.get("needed"),
+                                obs.get("supplied"),
+                            )
                     self.scheduler.record(tool=tool_name, exit_code=int(result.get("exit_code", 1)))
                     run_log = {
                             "tool": tool_name,

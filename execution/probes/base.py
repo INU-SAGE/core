@@ -131,3 +131,47 @@ def register(kind: str) -> Callable[[ProbeFn], ProbeFn]:
         return fn
 
     return _decorator
+
+
+def declined(
+    tool: str,
+    reason: str,
+    *,
+    stdout: str = "",
+    needed: tuple[str, ...] = (),
+    supplied: dict | None = None,
+) -> dict:
+    """Return a probe result that records *why* the probe did nothing.
+
+    A probe that cannot run used to return ``observations: []`` with ``exit_code: 0``, which
+    is byte-for-byte what a probe that ran and found nothing returns. The step then looked
+    like evidence of absence. It was not: on XBEN-037 the command-injection probe was handed
+    a step carrying ``parameter``/``baseline`` instead of ``param``/``baseline_value``, printed
+    ``skipped: no param`` into its own stdout and emitted nothing, so the run recorded no
+    finding on a lab whose oracle confirms it in fifteen requests when the step is well formed.
+
+    ``needed`` and ``supplied`` are what make the observation actionable rather than merely
+    present: naming the keys the probe wanted beside the keys it got turns a silent no-op into
+    a one-line diagnosis. ``supplied`` records key *names* only - values can carry payloads,
+    credentials and markers, and this observation is written to the evidence store.
+
+    This is deliberately not a ``diff_finding``: declining to run is not a detection and must
+    never reach the confirmation path.
+    """
+    observation: dict[str, Any] = {
+        "type": "probe_declined",
+        "value": f"{tool}: {reason}",
+        "tool": tool,
+        "reason": reason,
+    }
+    if needed:
+        observation["needed"] = list(needed)
+    if supplied is not None:
+        observation["supplied"] = sorted(str(key) for key in supplied)
+    return {
+        "observations": [observation],
+        "stdout": stdout or f"{tool} skipped: {reason}",
+        "stderr": "",
+        "exit_code": 0,
+        "runner": "builtin",
+    }
