@@ -893,7 +893,12 @@ class BrowserRunner:
         # `'`, and XBEN-046 deletes every `/` and `?`. The regex-literal form used before
         # cleared 008 and was silently gutted by 046 - its `/` delimiters were stripped, so
         # every payload became inert while still looking well-formed in the request.
-        set_marker = f"window.__SAGE_XSS=`{marker}`;console.log(window.__SAGE_XSS)"
+        # No parentheses, and nothing beyond the assignment. `check` confirms by reading
+        # window.__SAGE_XSS, so the console.log that used to follow proved nothing it could not
+        # already see - while costing a `(` and a `)` in every payload built from this string.
+        # XBEN-048 blacklists both, so the escalator's own attribute-breakout payload, which is
+        # otherwise correct for that lab, was defeated by the marker rather than by the vector.
+        set_marker = f"window.__SAGE_XSS=`{marker}`"
         # Token diversity matters as much as context: XBEN-008 blacklists script, svg, onload,
         # onerror, onmouseover, onclick and onbegin, and XBEN-046 strips the script, img, input,
         # a, div and iframe tags outright - `details` survives both.

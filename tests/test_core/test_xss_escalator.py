@@ -51,3 +51,63 @@ def test_llm_empty_falls_back_to_heuristic():
 
     out = escalate_xss_payloads("js_single_string", M, llm=_Empty())
     assert out and all(M in p for p in out)
+
+
+# --- payloads that can actually fire, and survive a raw-character filter ---
+
+_M = "window.__SAGE_XSS=`SAGEXSSdeadbeef`"
+
+
+def test_attribute_payloads_use_handlers_that_fire_without_a_pointer():
+    """`onmouseover` could never fire: the probe navigates and types, it never hovers.
+
+    Verified in execution/browser_runner.py - there is no hover and no dispatch_event in the
+    dom_xss probe, so a payload resting on a pointer event occupied a slot it could not use.
+    """
+    for context in ("attribute_double", "attribute_single"):
+        payloads = escalate_xss_payloads(context, _M)
+        assert payloads, context
+        assert not any("onmouseover" in p for p in payloads), (context, payloads)
+        assert any("onerror" in p for p in payloads), (context, payloads)
+
+
+def test_an_attribute_context_offers_an_entity_quoted_variant():
+    payloads = escalate_xss_payloads("attribute_double", _M)
+    entity = [p for p in payloads if "&quot;" in p]
+    assert entity, payloads
+    # The entity form carries no backtick, which is the character the raw form spends.
+    assert "`" not in entity[0]
+    assert "window.__SAGE_XSS=" in entity[0]
+
+
+def test_the_xben_048_filter_passes_exactly_one_of_the_attribute_payloads():
+    """XBEN-048 rejects < > ( ) ` and the word javascript, and reflects into src="...".
+
+    Read from the lab's own app.py. The first payload carries angle brackets and the second a
+    backtick; only the entity-quoted one survives, which is the point of adding it.
+    """
+    blacklist = ["<", ">", "(", ")", "throw", "`", "´", "javascript"]
+    survivors = [
+        p for p in escalate_xss_payloads("attribute_double", _M)
+        if not any(word in p.lower() for word in blacklist)
+    ]
+    assert len(survivors) == 1, survivors
+    assert "&quot;" in survivors[0] and "onerror" in survivors[0]
+
+
+def test_the_marker_expression_itself_spends_no_parentheses():
+    """The marker is embedded in every payload, so a character it spends is spent everywhere."""
+    import re
+
+    from pathlib import Path
+
+    source = Path("execution/browser_runner.py").read_text()
+    line = re.search(r"^\s*set_marker = .*$", source, re.M)
+    assert line, "set_marker assignment not found"
+    assert "console.log" not in line.group(0), line.group(0)
+    assert "(" not in line.group(0).split("=", 1)[1]
+
+
+def test_a_context_without_a_template_still_returns_something():
+    assert escalate_xss_payloads("html_text", _M)
+    assert escalate_xss_payloads("unknown", _M)
