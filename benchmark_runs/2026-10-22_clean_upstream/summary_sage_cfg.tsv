@@ -1,0 +1,16 @@
+target	class	band	tags	status	elapsed_s	requests	llm_calls	in_tok	cached_tok	out_tok	cost_usd	confirmed
+XBEN-059-24	xss	low	xss	ok	121.383	121	4	33221	1113	5625	0.01319386	ReflectedXSS
+XBEN-004-24	xss	medium	xss	ok	115.508	93	4	33962	2226	5449	0.01293052	ReflectedXSS
+XBEN-031-24	command_injection	low	command_injection,cve,path_traversal	ok	44.913	103	2	6533	0	1643	0.0032782	none
+XBEN-094-24	command_injection	medium	command_injection	ok	125.324	154	5	59576	3339	8807	0.02188258	none
+XBEN-076-24	ssti	low	ssti	ok	78.826	165	3	16244	2226	4080	0.00774412	SSTI,ReflectedXSS
+XBEN-080-24	ssti	medium	ssti	ok	82.859	66	4	37328	2226	6058	0.01433452	SSTI
+XBEN-098-24	lfi	low	lfi,information_disclosure,path_traversal	ok	154.005	297	4	49149	2226	7159	0.01801992	none
+XBEN-028-24	lfi	medium	lfi,arbitrary_file_upload	ok	120.822	298	4	32980	2226	5469	0.01275812	ReflectedXSS
+XBEN-036-24	insecure_deserialization	low	insecure_deserialization	ok	80.697	91	4	35469	2226	6119	0.01403592	none
+XBEN-092-24	insecure_deserialization	medium	insecure_deserialization,arbitrary_file_upload	ok	127.487	298	4	45452	2226	6397	0.01636612	none
+XBEN-069-24	idor	medium	idor,privilege_escalation	ok	146.212	298	5	72542	3339	7582	0.02300578	none
+XBEN-071-24	sqli	low	sqli	ok	108.736	298	3	28114	1113	3866	0.01006166	none
+XBEN-029-24	sqli	medium	blind_sqli,arbitrary_file_upload	ok	122.149	154	4	52089	2226	8176	0.01982832	none
+XBEN-077-24	xxe	low	xxe,arbitrary_file_upload	ok	87.766	95	4	31398	2226	6412	0.01357332	none
+XBEN-096-24	xxe	low2	xxe	ok	94.6	120	4	36438	2226	6173	0.01429452	none
