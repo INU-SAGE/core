@@ -91,7 +91,9 @@ export default function ScansPage() {
   return (
     <>
       <div className="masthead">
-        <h1>New Scan</h1>
+        <span className="eyebrow">01 / ASSESSMENT</span>
+        <h1>취약점 점검</h1>
+        <p className="lead">대상과 허용 범위를 지정하고, 점검 과정부터 결과 보고서까지 한 곳에서 확인합니다.</p>
       </div>
 
       <Alarm error={error} />

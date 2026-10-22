@@ -34,7 +34,7 @@ export default function TargetsPage() {
   return (
     <>
       <div className="masthead">
-        <div className="page-title"><h1>Target <small>{loading ? "" : total.toLocaleString()}</small></h1><Link to="/scans" className="act go">New Scan</Link></div>
+        <div className="page-title"><h1>대상 자산 <small>{loading ? "" : total.toLocaleString()}</small></h1><Link to="/scans" className="act go">새 점검 시작 →</Link></div>
       </div>
 
       <div className="bar-row target-toolbar">

@@ -9,11 +9,13 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="rail">
-        <Link to="/targets" className="rail-brand" aria-label="SAGE 홈">SAGE</Link>
+        <Link to="/targets" className="rail-brand" aria-label="SAGE 홈"><span className="rail-symbol">S</span><span><strong>SAGE</strong><small>SECURITY WORKSPACE</small></span></Link>
+        <div className="rail-caption">WORKSPACE</div>
         <nav className="rail-nav" aria-label="주 메뉴">
-          <NavLink to="/targets" className="rail-link">Target</NavLink>
-          <NavLink to="/scans" className="rail-link">스캔</NavLink>
+          <NavLink to="/targets" className="rail-link">대상 자산</NavLink>
+          <NavLink to="/scans" className="rail-link">취약점 점검</NavLink>
         </nav>
+        <div className="rail-foot"><span className="local-dot" /> 로컬 분석 환경<small>Scope · Evidence · Report</small></div>
       </aside>
       <main className="workspace">
         <div className="canvas">

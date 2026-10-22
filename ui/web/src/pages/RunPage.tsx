@@ -4,12 +4,13 @@ import { api, type Candidate, type Confirmation, type Finding, type RunDetail } 
 import EvidenceRecord from "../EvidenceRecord";
 import ReportView from "../ReportView";
 import GraphView from "../GraphView";
+import ProofLadder from "../ProofLadder";
 import {
   Alarm, Blank, Mark, Record, State, Strip,
   TIER_MEANING, fmtDuration, fmtNum, isTier, type Tier,
 } from "../util";
 
-type TabId = "result" | "evidence" | "queue" | "graph" | "review" | "facts";
+type TabId = "result" | "report" | "evidence" | "queue" | "graph" | "review" | "facts";
 
 export default function RunPage() {
   const { target = "", run = "" } = useParams();
@@ -42,7 +43,8 @@ export default function RunPage() {
     <>
       <div className="masthead">
         <Link to={`/targets/${encodeURIComponent(decoded)}`} className="backlink">← 실행 기록</Link>
-        <h1>{run}</h1>
+        <span className="eyebrow">03 / FINDINGS & REPORT</span>
+        <h1>점검 결과</h1>
         <div className="subject">{detail?.summary.url ?? decoded}</div>
       </div>
 
@@ -51,11 +53,18 @@ export default function RunPage() {
 
       {detail && (
         <>
+          <div className="result-hero">
+            <div><span>실행 ID</span><strong className="machine">{run}</strong></div>
+            <div><span>확인된 취약점</span><strong>{counts.confirmed.toLocaleString()}</strong></div>
+            <div><span>검토할 후보</span><strong>{candidates.length.toLocaleString()}</strong></div>
+            <div><span>HTTP 요청</span><strong>{fmtNum(detail.summary.http_requests)}</strong></div>
+          </div>
           <Strip<TabId>
             active={tab}
             onSelect={setTab}
             tabs={[
-              { id: "result", label: "결과", count: counts.confirmed },
+              { id: "result", label: "검증 결과", count: counts.confirmed },
+              { id: "report", label: "최종 보고서" },
               { id: "evidence", label: "증거", count: detail.findings.length },
               { id: "queue", label: "후보", count: candidates.length },
               { id: "graph", label: "흐름" },
@@ -64,10 +73,8 @@ export default function RunPage() {
             ]}
           />
 
-          {tab === "result" && <div className="result-layout">
-            <section><h2>검증 결과</h2><Claims confirmations={confirmations} onEvidence={(id) => { setEvidenceId(id); setTab("evidence"); }} /></section>
-            <section className="report-panel"><h2>보고서</h2><Report target={decoded} run={run} /></section>
-          </div>}
+          {tab === "result" && <section className="result-summary"><ProofLadder counts={counts} /><div className="section-heading"><h2>취약점 판정</h2><span className="quiet">각 항목의 근거에서 증거로 이동할 수 있습니다.</span></div><Claims confirmations={confirmations} onEvidence={(id) => { setEvidenceId(id); setTab("evidence"); }} /></section>}
+          {tab === "report" && <section className="report-page print-report"><Report target={decoded} run={run} /></section>}
           {tab === "queue" && <Queue candidates={candidates} />}
           {tab === "evidence" && <Evidence target={decoded} run={run} findings={detail.findings} focusId={evidenceId} />}
           {tab === "graph" && <GraphView target={decoded} run={run} />}
@@ -392,7 +399,11 @@ function Report({ target, run }: { target: string; run: string }) {
 
   return (
     <>
-      <div className="bar-row">
+      <div className="report-toolbar">
+        <div><span className="eyebrow">SAGE / DOCUMENT</span><h2>{DOCS.find((doc) => doc.id === name)?.label}</h2><p>검증 근거와 실행 결과를 읽기 좋은 문서로 정리했습니다.</p></div>
+        <button className="act go" type="button" onClick={() => window.print()} disabled={text === null || !!error}>인쇄 · PDF 저장</button>
+      </div>
+      <div className="bar-row report-controls">
         {DOCS.map((doc) => (
           <button
             key={doc.id}
