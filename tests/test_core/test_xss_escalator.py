@@ -111,3 +111,24 @@ def test_the_marker_expression_itself_spends_no_parentheses():
 def test_a_context_without_a_template_still_returns_something():
     assert escalate_xss_payloads("html_text", _M)
     assert escalate_xss_payloads("unknown", _M)
+
+
+def test_the_deterministic_templates_run_even_when_a_model_answers():
+    """They were a fallback, so with a model wired they never ran - see the docstring."""
+
+    class _Model:
+        def generate_json(self, system, user):
+            return {"payloads": [f'<x-llm-{n} onx="{_M}">' for n in range(6)]}
+
+    payloads = escalate_xss_payloads("attribute_double", _M, llm=_Model())
+    assert any("&quot;" in p for p in payloads), payloads
+    assert any("x-llm" in p for p in payloads), "model proposals must still get a share"
+    assert payloads[0].startswith('">'), "the measured-context templates come first"
+
+
+def test_the_union_does_not_raise_the_payload_budget():
+    class _Model:
+        def generate_json(self, system, user):
+            return {"payloads": [f'<x-{n} onx="{_M}">' for n in range(20)]}
+
+    assert len(escalate_xss_payloads("attribute_double", _M, llm=_Model())) <= 6

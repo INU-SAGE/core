@@ -122,23 +122,33 @@ def escalate_xss_payloads(
     llm: Any | None = None,
     max_payloads: int = 6,
 ) -> list[str]:
-    """Return context-tailored XSS payloads (LLM-first, deterministic fallback).
+    """Return context-tailored XSS payloads: the deterministic set first, then LLM proposals.
 
     Each payload embeds ``marker_expr`` so a downstream browser probe confirms execution
-    deterministically. LLM proposals are validated (must contain ``marker_expr``); on any
-    failure or empty result the heuristic template set is used.
+    deterministically. LLM proposals are validated (must contain ``marker_expr``).
+
+    The deterministic templates used to be a *fallback*, reached only when no model was wired
+    or the model failed. With a model configured they therefore never ran: XBEN-048's
+    escalation reported ``context=attribute_double +6 payloads``, all six from the LLM, so the
+    one template written for exactly that context and that lab's filter was never tried. That
+    is the second of this project's recurring defects - guessed work displacing observed work -
+    and the templates are the observed side: the context was *measured* from the reflection,
+    and the template for it is known to break out of it.
+
+    So they are unioned, deterministic first, rather than chosen between. ``max_payloads`` is
+    unchanged, so this costs no additional page load; it changes which payloads fill the budget
+    when both sources have something to offer.
     """
-    payloads: list[str] = []
+    deterministic = _heuristic_payloads(context, marker_expr)
+    proposed: list[str] = []
     if llm is not None:
         try:
-            payloads = _llm_payloads(context, marker_expr, llm, max_payloads)
+            proposed = _llm_payloads(context, marker_expr, llm, max_payloads)
         except Exception:
-            payloads = []
-    if not payloads:
-        payloads = _heuristic_payloads(context, marker_expr)
+            proposed = []
 
     deduped: list[str] = []
-    for payload in payloads:
+    for payload in [*deterministic, *proposed]:
         if payload and payload not in deduped:
             deduped.append(payload)
     return deduped[:max_payloads]
