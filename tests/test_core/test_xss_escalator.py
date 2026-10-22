@@ -132,3 +132,24 @@ def test_the_union_does_not_raise_the_payload_budget():
             return {"payloads": [f'<x-{n} onx="{_M}">' for n in range(20)]}
 
     assert len(escalate_xss_payloads("attribute_double", _M, llm=_Model())) <= 6
+
+
+def test_a_context_without_its_own_template_leaves_the_model_its_full_budget():
+    """html_text's fallthrough duplicates the probe's own defaults, so it takes no slots.
+
+    XBEN-050 (html_text) lost its confirmation twice when the generic pair was prepended,
+    while XBEN-048 (attribute_double, which has a real template) gained one. The budget is
+    only worth taking from the model where the template was written for the measured context.
+    """
+
+    class _Model:
+        def generate_json(self, system, user):
+            return {"payloads": [f'<x-llm-{n} onx="{_M}">' for n in range(6)]}
+
+    for context in ("html_text", "unknown"):
+        payloads = escalate_xss_payloads(context, _M, llm=_Model())
+        assert all("x-llm" in p for p in payloads), (context, payloads)
+
+    for context in ("attribute_double", "attribute_single", "js_single_string", "html_comment"):
+        payloads = escalate_xss_payloads(context, _M, llm=_Model())
+        assert not all("x-llm" in p for p in payloads), (context, payloads)
