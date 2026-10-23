@@ -137,9 +137,14 @@ def test_the_union_does_not_raise_the_payload_budget():
 def test_a_context_without_its_own_template_leaves_the_model_its_full_budget():
     """html_text's fallthrough duplicates the probe's own defaults, so it takes no slots.
 
-    XBEN-050 (html_text) lost its confirmation twice when the generic pair was prepended,
-    while XBEN-048 (attribute_double, which has a real template) gained one. The budget is
-    only worth taking from the model where the template was written for the measured context.
+    The reason is the duplication, which is visible in the code: the generic pair is already
+    in the probe's `default_payloads`, so prepending it spends the model's slots on payloads
+    that were going to be tried anyway.
+
+    It is *not* the XBEN-050 flip that first suggested this. That reading was wrong and is
+    retracted: across six runs 050 confirms in two, in both arms, so it is an unstable lab and
+    not evidence about the budget. XBEN-048 is the evidence that taking slots helps where a
+    real template exists - 0/1 before, 3/3 after.
     """
 
     class _Model:
