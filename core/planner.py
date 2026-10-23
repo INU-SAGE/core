@@ -1027,7 +1027,15 @@ class AdaptivePlannerSelfCorrection:
                     )
                 # Builtin content brute-force remains the fallback for undocumented apps. The
                 # executor prunes it when any earlier spec request yields OpenAPI operations.
-                dir_brute_paths = {"quick": 40, "balanced": 90, "deep": 130}.get(scan_mode, 90)
+                # Measured over 33 development labs: dir_brute spent 1483 requests - 23.7% of
+                # every request those runs made, the single largest consumer - and emitted 20
+                # endpoints, of which 16 were already known from linked HTML in the same run.
+                # The six distinct paths it ever found (admin, login, logout, register, console,
+                # dashboard) all sit in the first sixteen entries of a wordlist ordered by
+                # commonality; entries 17-40 produced nothing on any lab. Quick mode therefore
+                # takes a 20-path slice, which keeps every discovery the evidence contains and
+                # halves the spend. balanced and deep are left alone: no run has measured them.
+                dir_brute_paths = {"quick": 20, "balanced": 90, "deep": 130}.get(scan_mode, 90)
                 plan.append(
                     {
                         "tool": "dir_brute",

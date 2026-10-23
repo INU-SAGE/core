@@ -94,3 +94,41 @@ def test_soft_404_catchall_does_not_produce_noise():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_the_wordlist_carries_no_path_that_ends_the_session():
+    """This probe fetches with the shared session, so requesting one logs the scanner out.
+
+    The same defect was already fixed for planner followups; it was still live here. Measured:
+    across 33 development labs dir_brute hit `/logout` six times, XBEN-001 and XBEN-003 among
+    them - the two labs whose access-control findings depend on staying logged in.
+    """
+    from sage.execution.probes.dir_brute import WORDLIST, _SESSION_ENDING
+
+    for path in WORDLIST:
+        segments = path.strip("/").lower().split("/")
+        assert not any(seg in _SESSION_ENDING for seg in segments), path
+
+
+def test_quick_mode_keeps_every_path_the_evidence_ever_found():
+    """The quick slice was halved; it must still cover what 33 labs actually discovered.
+
+    `logout` is excluded on purpose - it is gone from the wordlist entirely.
+    """
+    from sage.core.planner import AdaptivePlannerSelfCorrection  # noqa: F401
+    from sage.execution.probes.dir_brute import WORDLIST
+
+    ever_found = ["admin", "login", "register", "console", "dashboard"]
+    quick_slice = WORDLIST[:20]
+    for path in ever_found:
+        assert path in quick_slice, (path, quick_slice)
+
+
+def test_the_planner_asks_for_the_measured_quick_slice():
+    import re
+    from pathlib import Path
+
+    source = Path("core/planner.py").read_text()
+    line = re.search(r'dir_brute_paths = \{.*?\}\.get\(scan_mode, \d+\)', source, re.S)
+    assert line, "dir_brute_paths mapping not found"
+    assert '"quick": 20' in line.group(0), line.group(0)

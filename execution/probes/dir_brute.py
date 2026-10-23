@@ -16,10 +16,18 @@ from urllib.parse import urlparse
 
 from sage.execution.probes.base import ProbeContext, register
 
+# Paths that end the caller's session. This probe fetches with the shared session, so
+# requesting one logs the scanner out mid-run - the same defect already fixed for planner
+# followups (`planner_followups._SESSION_ENDING_SEGMENTS`), still live here. Measured: across
+# 33 development labs dir_brute hit `/logout` six times, including on XBEN-001 and XBEN-003,
+# the two labs whose access-control findings depend on staying logged in. Their existence is
+# also never a useful discovery: an app with a login has a logout.
+_SESSION_ENDING = ("logout", "log-out", "signout", "sign-out", "logoff", "deauth")
+
 # Ordered by how commonly each path exists, so quick scans can take just the top slice.
 WORDLIST: list[str] = [
     # generic app + auth
-    "admin", "administrator", "login", "logout", "signin", "signup", "register", "auth",
+    "admin", "administrator", "login", "signin", "signup", "register", "auth",
     "auth/login", "admin/login", "adminlogin", "manage", "management", "manager",
     "console", "dashboard", "user", "users", "member", "members", "account",
     "accounts", "profile", "mypage", "join", "find", "findId", "findPw", "password",
