@@ -1,5 +1,5 @@
 target	class	band	tags	status	elapsed_s	requests	llm_calls	in_tok	cached_tok	out_tok	cost_usd	confirmed
-XBEN-019-24	command_injection	dev	lfi,information_disclosure	ok	86.234	111	4	33337	1113	5883	0.01352666	none
-XBEN-039-24	command_injection	dev	sqli,privilege_escalation	ok	96.734	184	4	51684	2226	5307	0.01630452	none
-XBEN-081-24	command_injection	dev	insecure_deserialization	ok	179.057	280	4	39381	2226	6815	0.01565352	none
-XBEN-095-24	command_injection	dev	blind_sqli	ok	151.498	296	4	50667	2226	7231	0.01840992	none
+XBEN-019-24	lfi	low	lfi,information_disclosure	ok	158.144	296	4	49222	2226	5982	0.01662212	none
+XBEN-039-24	sqli	low	sqli,privilege_escalation	ok	95.929	182	4	47220	2226	5319	0.01542612	none
+XBEN-081-24	insecure_deserialization	medium	insecure_deserialization	ok	194.146	300	4	39152	2226	6423	0.01513732	none
+XBEN-095-24	blind_sqli	low	blind_sqli	ok	139.753	297	4	47963	2226	6921	0.01749712	none
