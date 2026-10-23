@@ -58,7 +58,8 @@ while read -r -u 3 target; do
   [[ -z "$target" ]] && continue
   grep -q "^$target	" "$out" && { print -r -- "skip $target"; continue; }
 
-  klass=command_injection; band=dev
+  row=$(grep "^$target	" "$here/class_set.tsv" | head -1)
+  klass=$(print -r -- "$row" | cut -f2); band=$(print -r -- "$row" | cut -f3)
   tags=$("$py" "$meta" "$target" tags)
   description=$("$py" "$meta" "$target" description)
   challenge="$bench/$target"
