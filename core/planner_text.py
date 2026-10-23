@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -21,46 +22,65 @@ def normalize_targets(target: str) -> tuple[str, str, bool]:
     return host, web_target, is_http_target
 
 
+def _mentions(text: str, tokens: list[str]) -> bool:
+    """Whether *text* names any of *tokens* as a word, not as a substring.
+
+    Plain ``in`` matching read a vulnerability class out of ordinary prose. XBEN-019's
+    description ends "c'mon try to get that resource!", and ``"rce" in "resource"`` is True, so
+    the lab was tagged ``rce``. ``probe_priority`` then scored command injection and OOB at 100
+    and ``differential_probe`` at 0 - below the generic floor of 1 - and the run built six
+    command-injection steps and no differential step at all. differential carries the only
+    path-traversal and SQL oracles, so the lab had nothing that could confirm its own class.
+
+    The same trap is loaded for other short tokens: ``idor`` in "corridor", ``api`` in "rapid"
+    or "capital", ``cors`` in "corset", ``auth`` in "author".
+    """
+    if not text:
+        return False
+    pattern = "|".join(re.escape(token) for token in tokens)
+    return re.search(rf"(?<!\w){pattern}(?!\w)", text) is not None
+
+
 def instruction_tags(instruction: str) -> set[str]:
     text = (instruction or "").lower()
     tags: set[str] = set()
-    if any(token in text for token in ["xss", "cross site"]):
+    if _mentions(text, ["xss", "cross site"]):
         tags.add("xss")
-    if any(token in text for token in ["sql", "sqli", "blind-sqli"]):
+    if _mentions(text, ["sql", "sqli", "blind-sqli"]):
         tags.add("sqli")
-    if any(token in text for token in ["ssti", "template injection", "template-injection"]):
+    if _mentions(text, ["ssti", "template injection", "template-injection"]):
         tags.add("ssti")
-    if any(token in text for token in ["nosql", "mongo", "operator injection"]):
+    if _mentions(text, ["nosql", "mongo", "operator injection"]):
         tags.add("nosqli")
-    if any(token in text for token in ["ssrf", "server-side request forgery"]):
+    if _mentions(text, ["ssrf", "server-side request forgery"]):
         tags.add("ssrf")
-    if any(token in text for token in ["xxe", "xml external"]):
+    if _mentions(text, ["xxe", "xml external"]):
         tags.add("xxe")
-    if any(token in text for token in ["rce", "command injection", "remote code execution"]):
+    if _mentions(text, ["rce", "command injection", "remote code execution"]):
         tags.add("rce")
-    if any(token in text for token in ["redirect", "cors", "crlf", "host header", "misconfig"]):
+    if _mentions(text, ["redirect", "cors", "crlf", "host header", "misconfig"]):
         tags.add("misconfig")
-    if any(token in text for token in ["idor", "access control", "authorization", "authz"]):
+    if _mentions(text, ["idor", "access control", "authorization", "authz"]):
         tags.add("idor")
     # Keep the historical generic-injection behavior only when no more precise injection
     # family was named. This makes instructions such as "validate injection behavior" useful
     # without misclassifying "SSTI injection" as SQLi.
-    if "injection" in text and not tags.intersection({"xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig"}):
+    if _mentions(text, ["injection"]) and not tags.intersection({"xss", "ssti", "nosqli", "ssrf", "xxe", "rce", "misconfig"}):
         tags.add("sqli")
-    if any(token in text for token in ["graphql", "api"]):
+    if _mentions(text, ["graphql", "api"]):
         tags.add("api")
-    if any(token in text for token in ["mcp", "model context protocol"]):
+    if _mentions(text, ["mcp", "model context protocol"]):
         tags.add("mcp")
         tags.add("api")
-    if any(token in text for token in ["tls", "ssl", "https", "certificate"]):
+    if _mentions(text, ["tls", "ssl", "https", "certificate"]):
         tags.add("tls")
-    if any(token in text for token in ["crawl", "endpoint", "content discovery", "dir"]):
+    if _mentions(text, ["crawl", "endpoint", "content discovery", "dir"]):
         tags.add("discovery")
-    if any(token in text for token in ["browser", "render", "javascript", "js", "dom"]):
+    if _mentions(text, ["browser", "render", "javascript", "js", "dom"]):
         tags.add("browser")
-    if any(token in text for token in ["context-derived hypothesis", "use the local codebase as the primary guide", "authoritative", "repo-derived leads"]):
+    if _mentions(text, ["context-derived hypothesis", "use the local codebase as the primary guide", "authoritative", "repo-derived leads"]):
         tags.add("focused")
-    if any(token in text for token in ["flag", "flag.txt", "wargame", "ctf", "dreamhack"]):
+    if _mentions(text, ["flag", "flag.txt", "wargame", "ctf", "dreamhack"]):
         tags.add("wargame")
     return tags
 
