@@ -2321,6 +2321,7 @@ class AdaptivePlannerSelfCorrection:
             injection_points=inj_points,
             completed=completed,
             pending=pending,
+            scan_mode=scan_mode,
         )
         diff_probe_steps = injection_probe_steps["differential"]
         oob_probe_steps = injection_probe_steps["oob"]

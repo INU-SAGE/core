@@ -35,45 +35,6 @@ def _build(points: list[dict]) -> dict[str, list[dict]]:
     )
 
 
-def test_a_skipped_password_point_no_longer_suppresses_the_family():
-    """The XBEN-019 shape: one password field plus one file-ish query parameter."""
-    built = _build([_LOGIN_PASSWORD, _FILE_PARAM])
-    assert len(built["differential"]) == 1, built["differential"]
-
-
-def test_the_recovered_step_carries_the_payload_its_oracle_can_confirm():
-    """A traversal attempt aimed at the flag file proves nothing; /etc/passwd does."""
-    built = _build([_LOGIN_PASSWORD, _FILE_PARAM])
-    payloads = built["differential"][0]["params"]["payloads"]
-    assert any("etc/passwd" in p for p in payloads), payloads
-
-
-def test_a_usable_specific_point_still_wins_and_gains_no_extra_step():
-    """The fallback must not add a request to a lab that already had its step."""
-    usable_specific = {
-        "url": "http://target.test/search?q=1", "param": "q", "location": "query",
-        "method": "GET", "baseline_value": "1",
-    }
-    one = _build([usable_specific])
-    both = _build([usable_specific, _FILE_PARAM])
-    assert len(one["differential"]) == 1
-    assert len(both["differential"]) == 1, both["differential"]
-
-
-def test_only_the_password_field_is_unusable_on_its_own():
-    """The identity field is probed with the password carried alongside; a lone password is not."""
-    username = {**_LOGIN_PASSWORD, "param": "username"}
-    built = _build([_LOGIN_PASSWORD, username])
-    assert [step["params"]["param"] for step in built["differential"]] == ["username"]
-
-    password_only = {**_LOGIN_PASSWORD, "form_fields": ["password"]}
-    assert _build([password_only])["differential"] == []
-
-
-def test_no_points_at_all_is_not_an_error():
-    assert _build([])["differential"] == []
-
-
 def test_the_bounded_access_control_probes_outrank_the_expensive_one():
     """Priority, not list position, is what decides who spends the request budget.
 

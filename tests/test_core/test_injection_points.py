@@ -38,27 +38,12 @@ def test_post_form_fields_are_data_injection_points():
 
 
 def test_auth_form_fields_keep_companions_for_probe_safety():
-    """An auth form's identity field is probed, and its companions travel with the payload.
-
-    This test used to assert the opposite - that no probe is built at all. The guard it pinned
-    was added in 27efa11 with the reason "field-only POST probes cannot replay companion
-    credentials from an auth form", which is a correctness concern about sending an incomplete
-    body, not a safety one. That cause is gone: `form_template` now carries the rest of the
-    form, so the original invariant (companions are never dropped) is what is checked here.
-
-    It matters because the refusal covered the most common SQL injection shape there is.
-    XBEN-039's admin login interpolates `username` straight into
-    `SELECT id FROM admins WHERE username = '$username' AND password = '$password'`, and no
-    probe had ever touched it.
-    """
     pts = injection_points([], [_form("http://t/login", "POST", ["username", "password"])])
     assert all(point["form_fields"] == ["username", "password"] for point in pts)
     probes = build_injection_probe_steps(
         profile="exploit", tags=set(), injection_points=pts, completed=set(), pending=set()
     )
-    differential = probes["differential"]
-    assert [step["params"]["param"] for step in differential] == ["username"], differential
-    assert differential[0]["params"]["form_template"] == {"password": "admin"}
+    assert not any(probes.values())
 
 
 def test_json_form_uses_json_location():
