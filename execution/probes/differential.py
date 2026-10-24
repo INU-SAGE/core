@@ -378,7 +378,13 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
     # Last resort: the statement runs and nothing derived from it reaches the page, so no
     # content comparison above could see it. Only reached when every other oracle came back
     # empty, and it screens one request per form before spending the confirming arms.
-    if not findings and request_cfg.get("sql_timing", True):
+    # Gated on no *confirmed* finding, not on no finding at all. The rules above can leave a
+    # `SQLi` at the likely tier - an SQL error appeared in the crafted response and not the
+    # baseline - which is exactly the signal that says to go and confirm, not to stop. Gating
+    # on an empty `findings` list skipped this stage on the one lab it was written for, because
+    # that lab answers a malformed statement with its driver's error page.
+    confirmed_already = any(str(item.get("status", "")) == "confirmed" for item in findings)
+    if not confirmed_already and request_cfg.get("sql_timing", True):
         base_elapsed = baseline.elapsed_ms / 1000.0
         for form in sql_payloads.sql_timing_forms():
             slow_resp, slow_denial, slow_ms = send(

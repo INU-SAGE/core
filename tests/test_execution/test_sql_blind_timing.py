@@ -46,7 +46,17 @@ def _serve(mode: str):
                     seconds = float(lowered.split("sleep(", 1)[1].split(")", 1)[0])
                 except (ValueError, IndexError):
                     seconds = 0.0
-            if mode == "vulnerable" and "'" in value and seconds:
+            if mode == "vulnerable_with_error_page" and "'" in value and not seconds:
+                # A malformed statement: the driver's error page, which the rules above read as
+                # a likely-tier SQLi and which used to stop the timing stage from running.
+                payload = b"<html><body>Error in query: You have an error in your SQL syntax</body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if mode in ("vulnerable", "vulnerable_with_error_page") and "'" in value and seconds:
                 time.sleep(seconds)          # the engine evaluates the injected call
             elif mode == "slow_for_any_length" and len(value) > 12:
                 time.sleep(sql_payloads.sql_sleep_seconds())
@@ -152,3 +162,21 @@ def test_each_form_pairs_the_same_text_at_both_durations():
         assert slow.replace("SLEEP(5)", "SLEEP(0)") == fast, (form, slow, fast)
         assert slow.startswith("sage")
         assert " OR " in slow, "a conjunct can be short-circuited away; OR cannot"
+
+
+def test_a_likely_tier_finding_does_not_block_the_timing_stage():
+    """An SQL error at the likely tier says 'go and confirm', not 'stop'.
+
+    The stage was gated on an empty findings list. The rules above can leave a `SQLi` at the
+    likely tier - an error appeared in the crafted response and not the baseline - and the one
+    lab this stage was written for answers a malformed statement with exactly that. So the
+    stage was skipped on the lab it existed to reach.
+    """
+    server, base, _ = _serve("vulnerable_with_error_page")
+    try:
+        result = _probe(base)
+        assert "SQLi" in _confirmed(result), result["stdout"]
+        assert "sql blind timing" in result["stdout"]
+    finally:
+        server.shutdown()
+        server.server_close()
