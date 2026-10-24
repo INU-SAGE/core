@@ -110,7 +110,13 @@ class ObservationHTMLParser(HTMLParser):
                 "file_fields": [],
             }
             return
-        if tag in {"input", "textarea", "select"} and self._current_form is not None:
+        # `button` belongs here: a browser submits the clicked button's name and value with the
+        # rest of the form, and a PHP handler guarding on `isset($_POST['submit'])` is one of
+        # the most common shapes there is. Leaving it out meant the guard could never be
+        # satisfied, so no probe reached the statement behind it - one lab's whole contact
+        # handler redirects to its index page without it, which is what every probe measured
+        # there: a 73KB landing page, identical for every payload.
+        if tag in {"input", "textarea", "select", "button"} and self._current_form is not None:
             name = attr_map.get("name", "").strip()
             if name:
                 self._current_form["fields"].append(name)

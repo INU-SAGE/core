@@ -36,7 +36,7 @@ class _Parser(HTMLParser):
             self.links.append(values["href"])
         elif tag == "form":
             self._form = _Form(values.get("action", ""), values.get("method", "POST").upper(), {})
-        elif tag in {"input", "textarea", "select"} and self._form is not None and values.get("name"):
+        elif tag in {"input", "textarea", "select", "button"} and self._form is not None and values.get("name"):
             self._form.fields[values["name"]] = values.get("value", "")
 
     def handle_endtag(self, tag: str) -> None:
