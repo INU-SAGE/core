@@ -2098,24 +2098,16 @@ class AdaptivePlannerSelfCorrection:
 
         if tool in {"httpx", "whatweb", "katana", "ffuf"}:
             _push(next_steps, "testssl", host)
-        # Cheapest-with-a-fixed-ceiling first, most expensive last. The access-control probes
-        # confirm in a bounded 15 and ~12 requests and are the only thing that confirms their
-        # classes at all; differential_probe spends about 27 per step and takes up to six.
-        # Measured on two labs that sit at the 300-request cap: differential consumed 137 and
-        # 142 requests - 46% of each budget - and the probe that produces those labs' only
-        # confirmation never ran. Both lost findings they had held for days. Ordering them in
-        # front costs about 25 requests on a lab that schedules them and nothing at all on a lab
-        # that does not, because then they contribute no steps.
         deterministic_probes = (
-            object_id_probe_steps
-            + identity_header_steps
-            + authz_probe_steps
+            diff_probe_steps
+            + oob_probe_steps
             + misconfig_probe_steps
-            + command_injection_probe_steps
             + ssti_probe_steps
             + nosqli_probe_steps
-            + oob_probe_steps
-            + diff_probe_steps
+            + command_injection_probe_steps
+            + authz_probe_steps
+            + object_id_probe_steps
+            + identity_header_steps
             + dom_xss_probe_steps
             + xss_exfil_steps
         )

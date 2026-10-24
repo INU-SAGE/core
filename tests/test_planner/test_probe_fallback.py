@@ -61,11 +61,7 @@ def test_a_usable_specific_point_still_wins_and_gains_no_extra_step():
 
 
 def test_only_the_password_field_is_unusable_on_its_own():
-    """Written when every field of an auth form was refused; now only the password is.
-
-    The identity field is probed, with the password carried as a companion, so a login form is
-    no longer a dead end. A form that is *only* a password field still emits nothing.
-    """
+    """The identity field is probed with the password carried alongside; a lone password is not."""
     username = {**_LOGIN_PASSWORD, "param": "username"}
     built = _build([_LOGIN_PASSWORD, username])
     assert [step["params"]["param"] for step in built["differential"]] == ["username"]
@@ -78,20 +74,20 @@ def test_no_points_at_all_is_not_an_error():
     assert _build([])["differential"] == []
 
 
-def test_the_bounded_access_control_probes_are_ordered_before_differential():
-    """Order decides what survives the request cap, and differential is the expensive one.
+def test_the_bounded_access_control_probes_outrank_the_expensive_one():
+    """Priority, not list position, is what decides who spends the request budget.
 
-    object_id_probe confirms in a fixed 15 requests and identity_header_probe in about 12;
-    differential_probe spends roughly 27 per step and takes up to six of them. With
-    differential first, two labs sitting at the 300-request cap gave it 137 and 142 requests -
-    46% of the budget - and the probe that produces their only confirmation never ran.
+    differential_probe sat at priority 0, ahead of everything. Measured on three labs at the
+    300-request cap it took 133, 142 and 155 requests and the bounded probes queued behind it
+    never ran, costing all three the only confirmation they had. object_id_probe is fixed at
+    about 15 requests and identity_header_probe at about 11, so letting them go first spends
+    at most 26 before differential starts.
     """
-    import re
-    from pathlib import Path
+    from sage.core.plan_executor import _step_priority
 
-    source = Path("core/planner.py").read_text()
-    block = re.search(r"deterministic_probes = \((.*?)\n        \)", source, re.S)
-    assert block, "deterministic_probes tuple not found"
-    order = re.findall(r"(\w+_steps)", block.group(1))
-    assert order.index("object_id_probe_steps") < order.index("diff_probe_steps"), order
-    assert order.index("identity_header_steps") < order.index("diff_probe_steps"), order
+    bounded = [{"tool": "object_id_probe"}, {"tool": "identity_header_probe"}]
+    for step in bounded:
+        assert _step_priority(step) < _step_priority({"tool": "differential_probe"}), step
+    # Nothing else jumps ahead of differential.
+    for tool in ("ssti_probe", "nosqli_probe", "oob_probe", "misconfig_probe", "dom_xss_probe"):
+        assert _step_priority({"tool": tool}) >= _step_priority({"tool": "differential_probe"}), tool

@@ -43,6 +43,17 @@ _HIGH_VALUE_TOOLS = frozenset({
 
 def _step_priority(step: dict) -> int:
     tool = str(step.get("tool", ""))
+    # Ahead of differential_probe, and only these two. Both are bounded - about 15 and 11
+    # requests, and they cannot grow - and both confirm a class nothing else in the run can.
+    # differential_probe spends roughly 27 requests per step and takes up to six, so at
+    # priority 0 it drained the budget first: measured on three labs at the 300-request cap it
+    # took 133, 142 and 155 requests and the bounded probes behind it never ran, costing all
+    # three the only confirmation they had. Letting the bounded pair go first spends at most 26
+    # requests before differential starts, and nothing at all on a lab that does not schedule
+    # them. The note on _HIGH_VALUE_TOOLS already identified this starvation; promoting them to
+    # 1 was not enough while differential sat at 0.
+    if tool in {"object_id_probe", "identity_header_probe"}:
+        return -1
     if tool == "differential_probe":
         return 0
     # A dom_xss probe without a parameter is a fallback: it reaches a sink only through an
