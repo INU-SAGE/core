@@ -9,6 +9,7 @@ from typing import Any
 import requests
 
 from sage.core.diff_scorer import ResponseSnapshot, boolean_oracle, diff_signals, paired_boolean_oracle
+from sage.core import sql_payloads
 from sage.core.response_evidence import canonical_body
 from sage.core import adaptive_sql, sql_payloads
 from sage.core import waf_escalator
@@ -372,6 +373,54 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
                     "finding_classes": [finding["vuln_class"] for finding in oracle],
                 }
                 findings.extend(oracle)
+                break
+
+    # Last resort: the statement runs and nothing derived from it reaches the page, so no
+    # content comparison above could see it. Only reached when every other oracle came back
+    # empty, and it screens one request per form before spending the confirming arms.
+    if not findings and request_cfg.get("sql_timing", True):
+        base_elapsed = baseline.elapsed_ms / 1000.0
+        for form in sql_payloads.sql_timing_forms():
+            slow_resp, slow_denial, slow_ms = send(
+                sql_payloads.sql_timing_payload(baseline_value, form, sql_payloads.sql_sleep_seconds())
+            )
+            if slow_resp is None or slow_denial is not None:
+                continue
+            if not sql_payloads.sql_delay_is_interesting(slow_ms / 1000.0, base_elapsed):
+                continue
+            fast_pair: list[float] = []
+            slow_pair: list[float] = [slow_ms / 1000.0]
+            for _ in range(2):
+                fast_resp, fast_denial, fast_ms = send(
+                    sql_payloads.sql_timing_payload(baseline_value, form, 0)
+                )
+                if fast_resp is None or fast_denial is not None:
+                    break
+                fast_pair.append(fast_ms / 1000.0)
+            repeat_resp, repeat_denial, repeat_ms = send(
+                sql_payloads.sql_timing_payload(baseline_value, form, sql_payloads.sql_sleep_seconds())
+            )
+            if repeat_resp is not None and repeat_denial is None:
+                slow_pair.append(repeat_ms / 1000.0)
+            if len(fast_pair) < 2 or len(slow_pair) < 2:
+                stdout_lines.append(f"sql blind timing via {form}: arms incomplete")
+                continue
+            finding = sql_payloads.sql_blind_timing_signal(
+                form=form,
+                fast=(fast_pair[0], fast_pair[1]),
+                slow=(slow_pair[0], slow_pair[1]),
+                baseline=base_elapsed,
+            )
+            stdout_lines.append(
+                f"sql blind timing via {form}: SLEEP(0) -> "
+                f"{fast_pair[0]:.1f}s/{fast_pair[1]:.1f}s, "
+                f"SLEEP({sql_payloads.sql_sleep_seconds()}) -> "
+                f"{slow_pair[0]:.1f}s/{slow_pair[1]:.1f}s, baseline {base_elapsed:.1f}s"
+                f" -> {'CONFIRMED' if finding else 'refused'}"
+            )
+            if finding:
+                poc_evidence["sql_blind_timing"] = dict(finding.get("proof") or {})
+                findings.append(finding)
                 break
 
     observations = ctx.diff_findings_to_observations(findings)
