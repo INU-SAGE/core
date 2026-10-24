@@ -110,7 +110,15 @@ def run(ctx: ProbeContext, step: dict, request_cfg: dict[str, Any]) -> dict:
                 else:
                     json_body = {param: value}
             elif location == "data":
-                data = {param: value}
+                # Send the form's other fields alongside the one under test, exactly as the
+                # query path above retains companion parameters. Without this the probe posted
+                # `{param: value}` alone, so a login form could not be probed at all - the
+                # planner refused those points rather than send a body the app would reject.
+                # XBEN-039's SQL injection is `username` in an admin login form whose query
+                # interpolates both fields, so the companion password had to be present for the
+                # statement to be reached.
+                template = request_cfg.get("form_template")
+                data = {**template, param: value} if isinstance(template, dict) and template else {param: value}
             else:
                 params = {param: value}
         start = time.perf_counter()
