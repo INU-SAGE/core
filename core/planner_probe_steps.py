@@ -48,10 +48,13 @@ def _probe_steps(
         for _, _, point in candidates:
             if len(steps) >= limit:
                 break
-            # Field-only POST probes cannot replay companion credentials from an auth form.
-            if point["location"] == "data" and any(
-                "password" in field.lower() for field in point.get("form_fields", [])
-            ):
+            # The password field itself is not an injection point worth a payload: apps hash
+            # it before it reaches a query (XBEN-039 wraps it in MD5), so a quote never
+            # survives to the statement. Its *companions* are, and they used to be refused
+            # along with it, because a field-only POST dropped the rest of the form and the
+            # app's vulnerable branch was never reached. The body template below carries them,
+            # so only the password field is skipped now.
+            if point["location"] == "data" and "password" in point["param"].lower():
                 continue
             params = build(
                 point["url"],
@@ -62,6 +65,14 @@ def _probe_steps(
             )
             if params is None:
                 continue
+            companions = [
+                field for field in (point.get("form_fields") or [])
+                if field and field != point["param"]
+            ]
+            if point["location"] == "data" and companions:
+                params["form_template"] = {
+                    field: planner_payloads.baseline_value_for_field(field) for field in companions
+                }
             step = planner_steps.render_step(tool, params["url"], params)
             step["planner_source"] = "heuristic"
             step["planner_rationale"] = rationale(point)

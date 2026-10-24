@@ -60,11 +60,18 @@ def test_a_usable_specific_point_still_wins_and_gains_no_extra_step():
     assert len(both["differential"]) == 1, both["differential"]
 
 
-def test_a_lab_with_only_unusable_points_still_emits_nothing():
-    """XBEN-014's shape - a login form and nothing else injectable - must stay at zero."""
+def test_only_the_password_field_is_unusable_on_its_own():
+    """Written when every field of an auth form was refused; now only the password is.
+
+    The identity field is probed, with the password carried as a companion, so a login form is
+    no longer a dead end. A form that is *only* a password field still emits nothing.
+    """
     username = {**_LOGIN_PASSWORD, "param": "username"}
     built = _build([_LOGIN_PASSWORD, username])
-    assert built["differential"] == []
+    assert [step["params"]["param"] for step in built["differential"]] == ["username"]
+
+    password_only = {**_LOGIN_PASSWORD, "form_fields": ["password"]}
+    assert _build([password_only])["differential"] == []
 
 
 def test_no_points_at_all_is_not_an_error():
