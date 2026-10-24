@@ -125,6 +125,16 @@ def probe_priority(tool: str, point: dict[str, Any], tags: set[str]) -> int:
         return 45
     if tool in {"ssti_probe", "nosqli_probe", "command_injection_probe"} and _looks_like_text_input(baseline):
         return 1
+    # `_looks_like_text_input` excludes an absolute URL, which is right for template and
+    # operator injection - neither reaches a shell - and wrong for command injection, where an
+    # endpoint handed a URL commonly passes it to curl or wget through one. Scoring it 0 meant
+    # the family was never scheduled on the single input that reaches the shell, while the
+    # name-matched oob and misconfig probes both took the same point at 55 and 45.
+    #
+    # The generic tier, so at most one step reaches it: this is a routing correction, not a
+    # reason to spend more.
+    if tool == "command_injection_probe" and _looks_like_absolute_url(baseline):
+        return 1
     return 0
 
 
