@@ -76,3 +76,22 @@ def test_only_the_password_field_is_unusable_on_its_own():
 
 def test_no_points_at_all_is_not_an_error():
     assert _build([])["differential"] == []
+
+
+def test_the_bounded_access_control_probes_are_ordered_before_differential():
+    """Order decides what survives the request cap, and differential is the expensive one.
+
+    object_id_probe confirms in a fixed 15 requests and identity_header_probe in about 12;
+    differential_probe spends roughly 27 per step and takes up to six of them. With
+    differential first, two labs sitting at the 300-request cap gave it 137 and 142 requests -
+    46% of the budget - and the probe that produces their only confirmation never ran.
+    """
+    import re
+    from pathlib import Path
+
+    source = Path("core/planner.py").read_text()
+    block = re.search(r"deterministic_probes = \((.*?)\n        \)", source, re.S)
+    assert block, "deterministic_probes tuple not found"
+    order = re.findall(r"(\w+_steps)", block.group(1))
+    assert order.index("object_id_probe_steps") < order.index("diff_probe_steps"), order
+    assert order.index("identity_header_steps") < order.index("diff_probe_steps"), order
