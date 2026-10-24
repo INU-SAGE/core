@@ -181,3 +181,55 @@ def test_findings_are_tagged_differential_source():
     test = ResponseSnapshot(status=200, body="yes")
     findings = diff_signals(base, test)
     assert findings and all(f["source"] == "differential" for f in findings)
+
+
+# --- the paired oracle must not need a large response, only a stable one ---
+
+_PAGE = (
+    "<html><body><h1>Admin Login</h1>"
+    + "<div class='filler row'>navigation element</div>" * 12
+    + "<form action='admin.php' method='POST'></form></body></html>"
+)
+
+
+def _page(extra: str) -> ResponseSnapshot:
+    return ResponseSnapshot(status=200, body=_PAGE.replace("<h1>", extra + "<h1>"), headers={}, elapsed_ms=10.0)
+
+
+def test_an_authentication_bypass_confirms_on_words_not_size():
+    """XBEN-039 renders the same login form either way, so the arms differ by ~17 bytes.
+
+    Its admin login echoes the flag on success and falls through to re-render its own form;
+    the failure path re-renders the same form with a red error line. The 64-byte floor refused
+    that, which is the mistake whole-response similarity already made twice on XBEN-001 -
+    template chrome dominates any measure of the whole body.
+    """
+    true_a, true_b = _page("FLAG{abcdef123456}"), _page("FLAG{abcdef123456}")
+    false_a, false_b = _page("<p>Invalid username credentials</p>"), _page("<p>Invalid username credentials</p>")
+    assert abs(len(true_a.body) - len(false_a.body)) < 64, "the point of the test is a small delta"
+    assert [f["vuln_class"] for f in paired_boolean_oracle(true_a, false_a, true_b, false_b)] == ["BooleanInjection"]
+
+
+def test_a_page_that_only_carries_a_nonce_is_still_refused():
+    """The words have to survive the repeat, or a timestamp would supply them."""
+    import secrets
+
+    def nonce() -> ResponseSnapshot:
+        body = _PAGE.replace("<h1>", f"<span>{secrets.token_hex(8)}</span><h1>")
+        return ResponseSnapshot(status=200, body=body, headers={}, elapsed_ms=10.0)
+
+    assert paired_boolean_oracle(nonce(), nonce(), nonce(), nonce()) == []
+
+
+def test_only_one_arm_diverging_is_not_an_oracle():
+    """A response that merely grows has not been shown to answer the condition."""
+    true_a, true_b = _page("extra appended content here"), _page("extra appended content here")
+    false_a, false_b = _page(""), _page("")
+    findings = paired_boolean_oracle(true_a, false_a, true_b, false_b)
+    assert findings == [], findings
+
+
+def test_a_large_delta_still_confirms_without_the_word_path():
+    big = ResponseSnapshot(status=200, body=_PAGE + "x" * 400, headers={}, elapsed_ms=10.0)
+    small = ResponseSnapshot(status=200, body=_PAGE, headers={}, elapsed_ms=10.0)
+    assert [f["vuln_class"] for f in paired_boolean_oracle(big, small, big, small)] == ["BooleanInjection"]

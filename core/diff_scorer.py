@@ -14,6 +14,7 @@ It works on ``ResponseSnapshot`` pairs and emits findings in the same shape as
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
@@ -177,6 +178,14 @@ def diff_signals(
     return findings
 
 
+_CONTENT_WORD_RE = re.compile(r"[A-Za-z0-9_{}-]{4,}")
+
+
+def content_words(body: str) -> set[str]:
+    """Words long enough to carry content, as opposed to markup punctuation."""
+    return set(_CONTENT_WORD_RE.findall(str(body or "")))
+
+
 def boolean_oracle(
     baseline: ResponseSnapshot,
     true_test: ResponseSnapshot,
@@ -235,17 +244,40 @@ def paired_boolean_oracle(
         true_stability < min_repeat_similarity
         or false_stability < min_repeat_similarity
         or pair_similarity > max_pair_similarity
-        or length_delta < min_length_delta
     ):
         return []
+
+    # Size is one way for the two arms to differ, and it is the weaker one. An authentication
+    # bypass renders the same page either way and swaps a short success string for a short
+    # failure string, so the delta is tens of bytes: XBEN-039's admin login echoes the flag and
+    # then falls through to re-render its own login form, while the failure path re-renders the
+    # same form with a red error line. A 64-byte floor refuses that, which is the same mistake
+    # whole-response similarity made twice on XBEN-001 - template chrome dominates the measure.
+    #
+    # So words each arm carries and the other does not count as well, intersected across the
+    # two repeats so a nonce or a timestamp cannot supply them. Both arms must contribute: a
+    # page that only grows has not been shown to be answering the condition.
+    true_only = (content_words(true_test.body) & content_words(true_repeat.body)) - (
+        content_words(false_test.body) | content_words(false_repeat.body)
+    )
+    false_only = (content_words(false_test.body) & content_words(false_repeat.body)) - (
+        content_words(true_test.body) | content_words(true_repeat.body)
+    )
+    divergent_words = bool(true_only) and bool(false_only)
+    if length_delta < min_length_delta and not divergent_words:
+        return []
+    evidence = [
+        f"pair_similarity:{pair_similarity:.2f}",
+        f"true_repeat_similarity:{true_stability:.2f}",
+        f"false_repeat_similarity:{false_stability:.2f}",
+        f"length_delta:{int(length_delta)}",
+    ]
+    if divergent_words:
+        evidence.append(f"stable_words_true_only:{len(true_only)}")
+        evidence.append(f"stable_words_false_only:{len(false_only)}")
     return [_finding(
         "BooleanInjection", CONFIRMED, 0.92,
         "Repeated tautology and contradiction payloads produced stable but materially "
         "different responses, proving input-controlled query logic.",
-        [
-            f"pair_similarity:{pair_similarity:.2f}",
-            f"true_repeat_similarity:{true_stability:.2f}",
-            f"false_repeat_similarity:{false_stability:.2f}",
-            f"length_delta:{int(length_delta)}",
-        ],
+        evidence,
     )]
