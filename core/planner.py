@@ -2132,7 +2132,28 @@ class AdaptivePlannerSelfCorrection:
                 item for item in next_steps
                 if item.get("tool") == "browser_visit" and "js_api_call" in obs_types
             ]
-            return _merge_steps(browser_steps + llm_suggested, auth_forms + deterministic_probes, limit=merge_limit)
+            # Every probe that reached `next_steps` as a followup, kept for the same reason the
+            # auth forms above are: the LLM branch replaces the heuristic followups wholesale,
+            # and a probe is the only thing in a run that can *confirm*. The families built into
+            # `deterministic_probes` survive that already; a probe pushed by a followup builder
+            # did not, and `xxe_probe` is pushed only that way - so it was the one confirming
+            # family the LLM could displace by talking about the same surface.
+            #
+            # Measured: on one lab the first held-out run scheduled `xxe_probe` on the form at
+            # POST /addbook and confirmed both XmlEntityExpansion and XXE. A later run had the
+            # model name that very endpoint - "the strongest grounded candidate is XML external
+            # entity processing at POST /addbook" - and post four hand-written entity payloads
+            # through `form_submit`, which has no oracle. The payloads were right, the surface
+            # was right, and the run confirmed nothing because the probe had been dropped.
+            followup_probes = [
+                item for item in next_steps
+                if str(item.get("tool", "")).endswith("_probe")
+            ]
+            return _merge_steps(
+                browser_steps + llm_suggested,
+                auth_forms + followup_probes + deterministic_probes,
+                limit=merge_limit,
+            )
         if "js_api_call" in obs_types:
             browser_steps = [item for item in next_steps if item.get("tool") == "browser_visit"]
             next_steps = browser_steps + [item for item in next_steps if item.get("tool") != "browser_visit"]
