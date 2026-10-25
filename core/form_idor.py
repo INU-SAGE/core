@@ -86,6 +86,29 @@ def _session_url(origin: str, response: tuple[int, str, str, dict[str, str]]) ->
     return urljoin(origin, location) if location else response[2]
 
 
+def _submitting_call(body: str, page_url: str, action: str, payload: dict[str, str]) -> dict | None:
+    """The scripted request that submits this form, identified by the fields it carries.
+
+    Preference order: a call that posts to the form's own action, then any call whose body
+    names at least two of the form's inputs. The second case is what reaches a form with no
+    action attribute, where the browser would submit to the page itself and the script posts
+    somewhere else entirely.
+    """
+    wanted = set(payload)
+    candidates = []
+    for call in extract_js_call_specs(body, page_url):
+        fields = {str(name) for name in (call.get("body_fields") or [])}
+        if not fields or not fields <= wanted or len(fields & wanted) < 2:
+            continue
+        candidates.append(call)
+    if not candidates:
+        return None
+    for call in candidates:
+        if str(call.get("url")) == action:
+            return call
+    return candidates[0]
+
+
 def _login_or_register(
     request: Callable[[Any, str, str, dict[str, str] | None], tuple[int, str, str, dict[str, str]] | None],
     session: Any,
@@ -106,12 +129,21 @@ def _login_or_register(
             if payload is None:
                 continue
             action = _form_url(page[2], form)
-            matching_calls = [call for call in extract_js_call_specs(page[1], page[2])
-                              if call["url"] == action and set(call.get("body_fields", [])) <= set(payload)]
-            method = matching_calls[0]["method"] if matching_calls else form.method
+            # A form can carry no action at all - `<form id="registerForm">` - and be submitted
+            # by script. Matching a JS call on `call["url"] == action` then compares the call's
+            # real endpoint against the page's own URL and never agrees, so the credentials go
+            # to the page instead of the handler and registration silently does nothing.
+            #
+            # The fields are the reliable join: a call whose body carries this form's inputs is
+            # this form's submission, wherever it posts. The subset test alone is not enough -
+            # an empty `body_fields` is a subset of everything - so a match has to name at
+            # least two of the inputs, which a credential form always has.
+            call = _submitting_call(page[1], page[2], action, payload)
+            method = str(call["method"]).upper() if call else form.method
+            target = str(call["url"]) if call else action
             if method == "GET":
                 continue  # Credentials must never enter the query string.
-            result = request(session, method, action, payload)
+            result = request(session, method, target, payload)
             if _response_ok(result):
                 return result
     return None

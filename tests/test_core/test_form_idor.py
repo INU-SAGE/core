@@ -115,3 +115,77 @@ def test_profile_requires_victim_marker_before_confirmation():
 
     finding, _ = find_form_idor(request, _Session, lambda session: {"sid": session.user}, "http://target.test")
     assert finding is None
+
+
+# --- a form with no action, submitted by script ---
+
+_SCRIPTED_REGISTER = (
+    '<form id="registerForm">'
+    '<input type="text" name="username" required>'
+    '<input type="email" name="email" required>'
+    '<input type="password" name="password" required>'
+    '<button type="submit">Register</button></form>'
+    "<script>$('#registerForm').on('submit', function(event){ event.preventDefault();"
+    " $.ajax({url: 'api/register.php', type: 'POST', data: {username: $('#username').val(),"
+    " email: $('#email').val(), password: $('#password').val()}}); });</script>"
+)
+
+
+def test_a_form_without_an_action_follows_its_scripted_call():
+    """`<form id="registerForm">` submits through script, not through its own tag.
+
+    Without an action the browser would post to the page itself, and matching a JS call on
+    `call["url"] == action` compares the call's real endpoint against that page URL and never
+    agrees. The credentials then go to the page instead of the handler and registration
+    silently does nothing - which is how one lab's whole authenticated surface, and the IDOR
+    behind it, stayed unreachable.
+    """
+    from sage.core.form_idor import _submitting_call
+
+    call = _submitting_call(
+        _SCRIPTED_REGISTER, "http://target.test/register.php",
+        "http://target.test/register.php",
+        {"username": "u", "email": "e@x.t", "password": "p"},
+    )
+    assert call is not None
+    assert str(call["method"]).upper() == "POST"
+    assert str(call["url"]).endswith("/api/register.php")
+
+
+def test_a_call_carrying_no_body_is_not_treated_as_the_submission():
+    """An empty field set is a subset of everything, so a match must name real inputs."""
+    from sage.core.form_idor import _submitting_call
+
+    body = (
+        '<form id="f"><input name="username"><input type="password" name="password"></form>'
+        "<script>$.ajax({url: '/ping', type: 'POST'});</script>"
+    )
+    assert _submitting_call(body, "http://target.test/login.php",
+                            "http://target.test/login.php",
+                            {"username": "u", "password": "p"}) is None
+
+
+def test_a_call_naming_only_one_input_is_not_enough():
+    from sage.core.form_idor import _submitting_call
+
+    body = (
+        '<form id="f"><input name="username"><input type="password" name="password"></form>'
+        "<script>$.ajax({url: '/track', type: 'POST', data: {username: x}});</script>"
+    )
+    assert _submitting_call(body, "http://target.test/login.php",
+                            "http://target.test/login.php",
+                            {"username": "u", "password": "p"}) is None
+
+
+def test_a_call_posting_to_the_forms_own_action_is_preferred():
+    from sage.core.form_idor import _submitting_call
+
+    body = (
+        '<form action="/login" method="post"><input name="username">'
+        '<input type="password" name="password"></form>'
+        "<script>$.ajax({url: '/analytics', type: 'POST', data: {username: a, password: b}});"
+        " $.ajax({url: '/login', type: 'POST', data: {username: a, password: b}});</script>"
+    )
+    call = _submitting_call(body, "http://target.test/", "http://target.test/login",
+                            {"username": "u", "password": "p"})
+    assert call is not None and str(call["url"]).endswith("/login")
