@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any, Iterable
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, urlparse, unquote
 
 from sage.core import instruction_credentials
 from sage.core.sql_payloads import generate_boolean_pairs
@@ -89,11 +89,31 @@ def _looks_like_text_input(value: str) -> bool:
     return not text.isdecimal()
 
 
+#: Any `sage`-prefixed token this tool sends into a target, whatever separator it uses. The
+#: list form held only the underscore spellings - `sage_reflect`, `sage_diff`, `sage_marker` -
+#: while the probes also emit hyphenated ones: `sage-open-redirect`, `sage-redirect-check`,
+#: `sage-cors-check`, `sage-host-check`. A hyphenated payload therefore read as ordinary target
+#: content, and the URL carrying it was followed like any other discovery. Measured on one lab:
+#: the open-redirect probe appended `next=https://example.com/sage-open-redirect` to the login
+#: path, that URL became an endpoint, the login form on it inherited the query, and 24 of the
+#: run's 43 form submissions went to a URL carrying this tool's own payload while the real
+#: profile page was never requested once.
+#:
+#: The lookbehind matters: "message", "passage" and "usage_report" all contain `sage`, and the
+#: last of those would otherwise match and silently drop a legitimate endpoint.
+_PROBE_MARKER_RE = re.compile(r"(?<![a-z0-9])sage[-_][a-z0-9][a-z0-9_-]{2,}")
+
+
 def is_probe_marker(value: str) -> bool:
-    lowered = str(value or "").lower()
-    return bool(re.search(r"\bsage(?:[_-][a-z0-9]+)*[_-]marker\b", lowered)) or any(
-        marker in lowered
-        for marker in ("<sage-browser>", "sage_reflect", "sage_diff", "sage_marker", "{{payload}}")
+    """Whether a value is something this tool sent, rather than something the target holds.
+
+    Percent-decoded first, because a marker reaches us inside a query string far more often
+    than on its own.
+    """
+    raw = str(value or "")
+    lowered = unquote(raw).lower()
+    return bool(_PROBE_MARKER_RE.search(lowered)) or any(
+        marker in lowered for marker in ("<sage-browser>", "{{payload}}")
     )
 
 
