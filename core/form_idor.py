@@ -86,6 +86,19 @@ def _session_url(origin: str, response: tuple[int, str, str, dict[str, str]]) ->
     return urljoin(origin, location) if location else response[2]
 
 
+#: Extensionless first, then the `.php` spellings. The lists held only the extensionless form,
+#: so a PHP application serving `/register.php` and `/login.php` - which is most of them -
+#: answered 404 to every candidate and the whole form/session path aborted on its first step.
+#: Nothing behind the login was reachable after that, including the access-control classes this
+#: module exists to find.
+#:
+#: Each candidate costs one GET and the loop stops at the first page carrying a credential
+#: form, so the added cost is three requests per list and only on an application where the
+#: extensionless paths do not exist.
+_REGISTER_PATHS = ("/register", "/signup", "/sign-up", "/register.php", "/signup.php")
+_LOGIN_PATHS = ("/login", "/signin", "/sign-in", "/login.php", "/signin.php")
+
+
 def _submitting_call(body: str, page_url: str, action: str, payload: dict[str, str]) -> dict | None:
     """The scripted request that submits this form, identified by the fields it carries.
 
@@ -211,10 +224,10 @@ def find_form_idor(
         username = f"sage_{label}_{suffix}"
         email = f"{username}@test.local"
         session = new_session()
-        registered = _login_or_register(request, session, origin, ("/register", "/signup", "/sign-up"), username=username, password=password, email=email)
+        registered = _login_or_register(request, session, origin, _REGISTER_PATHS, username=username, password=password, email=email)
         if not registered:
             return None, []
-        logged_in = _login_or_register(request, session, origin, ("/login", "/signin", "/sign-in"), username=username, password=password, email=email)
+        logged_in = _login_or_register(request, session, origin, _LOGIN_PATHS, username=username, password=password, email=email)
         if not logged_in:
             return None, []
         accounts.append({"name": f"auto_idor_{label}", "cookies": cookies(session), "_session": session, "_username": username})

@@ -189,3 +189,53 @@ def test_a_call_posting_to_the_forms_own_action_is_preferred():
     call = _submitting_call(body, "http://target.test/", "http://target.test/login",
                             {"username": "u", "password": "p"})
     assert call is not None and str(call["url"]).endswith("/login")
+
+
+def test_the_php_spellings_are_tried_too():
+    """A PHP application serves /register.php and /login.php, which is most of them.
+
+    The lists held only the extensionless spellings, so such an application answered 404 to
+    every candidate and the form/session path aborted on its first step - leaving nothing
+    behind the login reachable, including the access-control classes this module exists to
+    find. Extensionless stays first, so an application that has both is unaffected.
+    """
+    from sage.core.form_idor import _LOGIN_PATHS, _REGISTER_PATHS
+
+    assert "/register.php" in _REGISTER_PATHS and "/login.php" in _LOGIN_PATHS
+    assert _REGISTER_PATHS[0] == "/register" and _LOGIN_PATHS[0] == "/login"
+
+
+def test_a_php_only_application_registers_and_logs_in():
+    """End to end on the shape that was unreachable: .php paths, action-less scripted forms."""
+    users: dict[str, str] = {}
+    seen: list[tuple[str, str]] = []
+
+    def page(body: str, url: str, status: int = 200, headers: dict[str, str] | None = None):
+        return status, body, url, headers or {}
+
+    form_html = (
+        '<form id="f"><input name="username"><input type="email" name="email">'
+        '<input type="password" name="password"></form>'
+        "<script>$.ajax({url: 'api/%s.php', type: 'POST', data: {username: a, email: b, password: c}});</script>"
+    )
+
+    def request(session: _Session, method: str, url: str, data: dict[str, str] | None):
+        path = url.removeprefix("http://target.test")
+        seen.append((method, path))
+        if method == "GET" and path == "/register.php":
+            return page(form_html % "register", url)
+        if method == "GET" and path == "/login.php":
+            return page(form_html % "login", url)
+        if method == "POST" and path == "/api/register.php" and data:
+            users[data["username"]] = str(len(users) + 1)
+            return page('{"success":true}', url)
+        if method == "POST" and path == "/api/login.php" and data and data["username"] in users:
+            session.user = data["username"]
+            return page("", url, 302, {"Location": "/profile.php"})
+        if method == "GET" and path == "/profile.php" and session.user:
+            return page(f"Welcome, {session.user}", url)
+        return page("not found", url, 404)
+
+    find_form_idor(request, _Session, lambda s: {"sid": s.user}, "http://target.test")
+    assert ("POST", "/api/register.php") in seen, seen
+    assert ("POST", "/api/login.php") in seen, seen
