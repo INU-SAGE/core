@@ -209,6 +209,7 @@ def find_form_idor(
     new_session: Callable[[], Any],
     cookies: Callable[[Any], dict[str, str]],
     origin: str,
+    on_landing: Callable[[str, str], None] | None = None,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """Create A/B accounts and prove whether B can read A's newly-created private object.
 
@@ -233,6 +234,18 @@ def find_form_idor(
         accounts.append({"name": f"auto_idor_{label}", "cookies": cookies(session), "_session": session, "_username": username})
         landing = request(session, "GET", _session_url(origin, logged_in), None)
         landings.append(landing if _response_ok(landing) else logged_in)  # type: ignore[arg-type]
+        # Hand the authenticated page to the caller. This module logs in, reads the landing
+        # page and then keeps it to itself, so the surface that only exists after login - the
+        # scripts and links an anonymous crawl can never see - was discarded. One lab's IDOR
+        # lives at a URL printed only in the profile page's own jQuery call, so nothing
+        # downstream could ever target it however well the probes worked.
+        if on_landing is not None:
+            page = landings[-1]
+            if _response_ok(page) and page is not None:
+                try:
+                    on_landing(str(page[2]), str(page[1]))
+                except Exception:
+                    pass
     marker = f"sage-idor-{suffix}"
     first_url, second_url = landings[0][2], landings[1][2]
     first_path, second_path = urlparse(first_url).path, urlparse(second_url).path

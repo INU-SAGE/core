@@ -239,3 +239,81 @@ def test_a_php_only_application_registers_and_logs_in():
     find_form_idor(request, _Session, lambda s: {"sid": s.user}, "http://target.test")
     assert ("POST", "/api/register.php") in seen, seen
     assert ("POST", "/api/login.php") in seen, seen
+
+
+def test_the_authenticated_landing_page_is_handed_to_the_caller():
+    """Logging in is pointless if the page it reaches is then discarded.
+
+    This module authenticates and fetches the landing page to decide whether a cross-user read
+    is possible, and kept it to itself. A post-login surface is exactly what an anonymous crawl
+    cannot find: one lab's IDOR sits at a URL printed only inside the profile page's own jQuery
+    call, so no probe could be aimed at it however correct the probe was.
+    """
+    seen: list[tuple[str, str]] = []
+    users: dict[str, str] = {}
+
+    def page(body: str, url: str, status: int = 200, headers: dict[str, str] | None = None):
+        return status, body, url, headers or {}
+
+    creds = (
+        '<form id="f"><input name="username"><input type="email" name="email">'
+        '<input type="password" name="password"></form>'
+        "<script>$.ajax({url: 'api/%s.php', type: 'POST', data: {username: a, email: b, password: c}});</script>"
+    )
+
+    def request(session: _Session, method: str, url: str, data: dict[str, str] | None):
+        path = url.removeprefix("http://target.test")
+        if method == "GET" and path == "/register.php":
+            return page(creds % "register", url)
+        if method == "GET" and path == "/login.php":
+            return page(creds % "login", url)
+        if method == "POST" and path == "/api/register.php" and data:
+            users[data["username"]] = str(len(users) + 1)
+            return page('{"success":true}', url)
+        if method == "POST" and path == "/api/login.php" and data and data["username"] in users:
+            session.user = data["username"]
+            return page("", url, 302, {"Location": "/profile.php"})
+        if method == "GET" and path == "/profile.php" and session.user:
+            return page(
+                "<h1>Profile</h1><script>$.ajax({url: 'api/get_favorites.php?userId=7'});</script>",
+                url,
+            )
+        return page("not found", url, 404)
+
+    find_form_idor(
+        request, _Session, lambda s: {"sid": s.user}, "http://target.test",
+        on_landing=lambda url, body: seen.append((url, body)),
+    )
+    assert seen, "the landing page was never handed over"
+    assert any("get_favorites.php?userId=7" in body for _, body in seen)
+
+
+def test_a_failing_landing_callback_cannot_break_the_search():
+    """It is an observation channel, not part of the verdict."""
+    users: dict[str, str] = {}
+
+    def page(body: str, url: str, status: int = 200, headers: dict[str, str] | None = None):
+        return status, body, url, headers or {}
+
+    def request(session: _Session, method: str, url: str, data: dict[str, str] | None):
+        path = url.removeprefix("http://target.test")
+        if method == "GET" and path in ("/register.php", "/login.php"):
+            return page(
+                f'<form action="{path}" method="post"><input name="username">'
+                '<input type="password" name="password"></form>', url)
+        if method == "POST" and path == "/register.php":
+            return page("ok", url)
+        if method == "POST" and path == "/login.php" and data:
+            session.user = data["username"]
+            return page("", url, 302, {"Location": "/home"})
+        if method == "GET" and path == "/home":
+            return page("hello", url)
+        return page("not found", url, 404)
+
+    def boom(url: str, body: str):
+        raise RuntimeError("callback failed")
+
+    finding, identities = find_form_idor(
+        request, _Session, lambda s: {"sid": s.user}, "http://target.test", on_landing=boom
+    )
+    assert [identity["name"] for identity in identities] == ["auto_idor_a", "auto_idor_b"]

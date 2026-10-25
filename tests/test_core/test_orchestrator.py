@@ -32,7 +32,7 @@ def test_add_auto_idor_identities_feeds_authz_probe_identity_list(monkeypatch):
 
 def test_auto_idor_uses_confirmed_form_flow_before_json_guess(monkeypatch):
     orchestrator = SAGECoreOrchestrator()
-    monkeypatch.setattr("sage.core.form_idor.find_form_idor", lambda *args: (
+    monkeypatch.setattr("sage.core.form_idor.find_form_idor", lambda *args, **kwargs: (
         {"vuln_class": "IDOR", "status": "confirmed", "endpoint": "http://target.test/profile/1"}, []
     ))
     monkeypatch.setattr("sage.core.bola.provision_bola_pair", lambda *args: pytest.fail("JSON registration must not run"))
@@ -42,7 +42,7 @@ def test_auto_idor_uses_confirmed_form_flow_before_json_guess(monkeypatch):
 
 def test_auto_idor_falls_back_to_json_when_no_forms_work(monkeypatch):
     orchestrator = SAGECoreOrchestrator()
-    monkeypatch.setattr("sage.core.form_idor.find_form_idor", lambda *args: (None, []))
+    monkeypatch.setattr("sage.core.form_idor.find_form_idor", lambda *args, **kwargs: (None, []))
     monkeypatch.setattr("sage.core.bola.provision_bola_pair", lambda *args: (
         {"token": "a-token", "user_id": 1}, {"token": "b-token", "user_id": 2}
     ))

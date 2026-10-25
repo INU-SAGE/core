@@ -407,6 +407,7 @@ class SAGECoreOrchestrator:
                 Session,
                 lambda session: utils.dict_from_cookiejar(session.cookies),
                 origin,
+                on_landing=self._seed_authenticated_surface,
             )
             added = identities_from_config(form_identities)
             if added:
@@ -431,6 +432,43 @@ class SAGECoreOrchestrator:
                 # later in the run (basket/order/whatever the app calls it) - not just
                 # bola's own fixed template list.
                 self._add_auto_idor_identities(attacker, victim)
+
+    def _seed_authenticated_surface(self, url: str, body: str) -> None:
+        """Record the endpoints a post-login page names, so discovery can reach them.
+
+        The form/session path above authenticates and fetches the landing page in order to
+        decide whether a cross-user read is possible. Everything that page names was then
+        thrown away, and a post-login surface is exactly what an anonymous crawl cannot find:
+        one lab's IDOR sits at a URL that appears only inside the profile page's own jQuery
+        call, so no probe could be pointed at it however correct the probe was.
+        """
+        from sage.core.deterministic import extract_endpoints_from_text
+
+        try:
+            found = extract_endpoints_from_text(body or "", url, limit=40)
+        except Exception:
+            return
+        observations = [
+            {"type": "endpoint", "value": endpoint, "confidence": 0.7, "source": "auto_idor_landing"}
+            for endpoint in found
+            if endpoint
+        ]
+        if not observations:
+            return
+        step = {
+            "tool": "auto_idor_landing",
+            "target": url,
+            "params": {"url": url},
+            "planner_source": "autonomous",
+            "planner_rationale": "endpoints named by an authenticated landing page",
+        }
+        result = {
+            "observations": observations,
+            "stdout": f"authenticated surface at {url}: {len(observations)} endpoints",
+            "stderr": "", "exit_code": 0, "runner": "builtin",
+        }
+        evidence_item = self.evidence.add(step, result, observations)
+        self.kg.apply_evidence(evidence_item)
 
     def _seed_finding(self, finding: dict, target: str) -> None:
         """Inject an externally-obtained confirmed finding (e.g. autonomous IDOR/mass assignment)
