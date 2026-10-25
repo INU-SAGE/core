@@ -317,3 +317,61 @@ def test_a_failing_landing_callback_cannot_break_the_search():
         request, _Session, lambda s: {"sid": s.user}, "http://target.test", on_landing=boom
     )
     assert [identity["name"] for identity in identities] == ["auto_idor_a", "auto_idor_b"]
+
+
+def test_the_pages_own_scripted_redirect_is_followed_after_login():
+    """An API-style login answers with JSON and no Location; the move happens in script.
+
+    The HTTP path then sees only the API reply, so the landing page it reads is that reply and
+    the authenticated surface is never reached. Reading the redirect the login page itself
+    performs beats guessing a landing path: it is observed rather than invented.
+    """
+    from sage.core.form_idor import _scripted_redirect
+
+    assert _scripted_redirect(
+        "<script>if(r.success){ window.location.href = 'profile.php'; }</script>",
+        "http://target.test/login.php",
+    ) == "http://target.test/profile.php"
+    assert _scripted_redirect('<script>location.replace("/dashboard")</script>',
+                              "http://target.test/login.php") == "http://target.test/dashboard"
+    assert _scripted_redirect('<script>window.location.href="#top"</script>',
+                              "http://target.test/login.php") == ""
+    assert _scripted_redirect("<p>nothing</p>", "http://target.test/login.php") == ""
+
+
+def test_a_json_login_reaches_the_scripted_landing_page():
+    """End to end on the shape: .php paths, action-less scripted form, JSON reply, JS redirect."""
+    seen: list[str] = []
+    users: dict[str, str] = {}
+
+    def page(body: str, url: str, status: int = 200, headers: dict[str, str] | None = None):
+        return status, body, url, headers or {}
+
+    def creds(kind: str) -> str:
+        return (
+            '<form id="f"><input name="username"><input type="email" name="email">'
+            '<input type="password" name="password"></form>'
+            f"<script>$.ajax({{url: 'api/{kind}.php', type: 'POST', data: "
+            "{username: a, email: b, password: c}, success: function(r){ "
+            "window.location.href = 'profile.php'; }});</script>"
+        )
+
+    def request(session: _Session, method: str, url: str, data: dict[str, str] | None):
+        path = url.removeprefix("http://target.test")
+        if method == "GET" and path == "/register.php":
+            return page(creds("register"), url)
+        if method == "GET" and path == "/login.php":
+            return page(creds("login"), url)
+        if method == "POST" and path == "/api/register.php" and data:
+            users[data["username"]] = "1"
+            return page('{"success":true}', url)
+        if method == "POST" and path == "/api/login.php" and data and data["username"] in users:
+            session.user = data["username"]
+            return page('{"success":true}', url)          # JSON, no Location header
+        if method == "GET" and path == "/profile.php":
+            return page("<script>$.ajax({url:'api/get_favorites.php?userId=3'})</script>", url)
+        return page("not found", url, 404)
+
+    find_form_idor(request, _Session, lambda s: {"sid": s.user}, "http://target.test",
+                   on_landing=lambda url, body: seen.append(body))
+    assert any("get_favorites.php?userId=3" in body for body in seen), seen

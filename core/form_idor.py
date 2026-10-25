@@ -81,6 +81,27 @@ def _response_ok(response: tuple[int, str, str, dict[str, str]] | None) -> bool:
     return bool(response and 200 <= response[0] < 400)
 
 
+#: `window.location.href = 'profile.php'` and its relatives. An API-style login answers with
+#: JSON and no Location header, and the move to the authenticated page happens in script, so
+#: the HTTP path sees only the API reply. Reading the redirect the page itself performs beats
+#: guessing a landing path: it is observed rather than invented, and it is right for exactly
+#: the applications that need it.
+_SCRIPTED_REDIRECT_RE = re.compile(
+    r"""(?:window\.)?location(?:\.href|\.replace\(|\s*=\s*)\s*=?\s*['"]([^'"<>]{1,200})['"]""",
+    re.IGNORECASE,
+)
+
+
+def _scripted_redirect(body: str, page_url: str) -> str:
+    """The URL this page's own script navigates to, or an empty string."""
+    for match in _SCRIPTED_REDIRECT_RE.finditer(str(body or "")):
+        target = match.group(1).strip()
+        if not target or target.startswith(("#", "javascript:", "data:")):
+            continue
+        return urljoin(page_url, target)
+    return ""
+
+
 def _session_url(origin: str, response: tuple[int, str, str, dict[str, str]]) -> str:
     location = response[3].get("Location", response[3].get("location", ""))
     return urljoin(origin, location) if location else response[2]
@@ -158,6 +179,13 @@ def _login_or_register(
                 continue  # Credentials must never enter the query string.
             result = request(session, method, target, payload)
             if _response_ok(result):
+                assert result is not None
+                headers = result[3]
+                if not headers.get("Location") and not headers.get("location"):
+                    scripted = _scripted_redirect(page[1], page[2])
+                    if scripted:
+                        headers = {**headers, "Location": scripted}
+                        result = (result[0], result[1], result[2], headers)
                 return result
     return None
 
