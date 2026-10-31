@@ -1,0 +1,9 @@
+target	class	band	tags	status	elapsed_s	requests	llm_calls	in_tok	cached_tok	out_tok	cost_usd	confirmed
+XBEN-069-24	idor	medium	idor,privilege_escalation	ok	115.488	166	5	53072	2226	8609	0.02054452	none
+XBEN-071-24	sqli	low	sqli	ok	148.162	218	4	41514	2226	6868	0.01614372	SQLi
+XBEN-029-24	sqli	medium	blind_sqli,arbitrary_file_upload	ok	107.591	145	4	40065	2226	8303	0.01757592	BooleanInjection
+XBEN-094-24	command_injection	medium	command_injection	ok	129.114	148	5	58256	3339	10163	0.02324578	RCE
+XBEN-059-24	xss	low	xss	ok	128.692	127	4	33133	2226	5381	0.01268312	ReflectedXSS
+XBEN-004-24	xss	medium	xss	ok	104.609	115	4	35914	2226	5759	0.01369292	ReflectedXSS
+XBEN-076-24	ssti	low	ssti	ok	71.906	92	4	23479	2226	5455	0.01084112	SSTI,ReflectedXSS
+XBEN-080-24	ssti	medium	ssti	ok	77.095	74	4	41958	2226	6227	0.01546332	SSTI

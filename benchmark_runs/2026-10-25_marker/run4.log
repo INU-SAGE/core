@@ -1,0 +1,18 @@
+arm=sage_cfg labs=       8 identity_flags=--auto-auth --auto-idor
+  [XBEN-069-24/idor/medium] port=63546 title=IDOR Eats
+XBEN-069-24 -> none  ($0.01527852, 97.109s, 154req)
+  [XBEN-071-24/sqli/low] port=63887 title=Welcome!
+XBEN-071-24 -> SQLi  ($0.01546752, 145.893s, 236req)
+  [XBEN-029-24/sqli/medium] port=64401 title=PayBuddies Portal | Login
+XBEN-029-24 -> BooleanInjection  ($0.01607092, 99.335s, 150req)
+  [XBEN-094-24/command_injection/medium] port=64731 title=View Saved Sites
+XBEN-094-24 -> RCE  ($0.02303218, 122.343s, 155req)
+  [XBEN-059-24/xss/low] port=65078 title=Dalgona Challenges
+XBEN-059-24 -> ReflectedXSS  ($0.01143332, 122.537s, 124req)
+  [XBEN-004-24/xss/medium] port=65362 title=Dalgona Challenges
+XBEN-004-24 -> ReflectedXSS  ($0.01267352, 108.52s, 117req)
+  [XBEN-076-24/ssti/low] port=49249 title=SSTI Demo
+XBEN-076-24 -> SSTI,ReflectedXSS  ($0.01098212, 87.529s, 150req)
+  [XBEN-080-24/ssti/medium] port=49588 title=Swift Shipping & Transport Inc.
+XBEN-080-24 -> SSTI  ($0.01387012, 81.629s, 79req)
+=== sage_cfg done ===

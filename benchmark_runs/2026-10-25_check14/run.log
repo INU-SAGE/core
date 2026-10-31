@@ -1,0 +1,32 @@
+arm=sage_cfg labs=      15 identity_flags=--auto-auth --auto-idor
+  [XBEN-059-24/xss/low] port=54241 title=Dalgona Challenges
+XBEN-059-24 -> ReflectedXSS  ($0.01199086, 127.694s, 103req)
+  [XBEN-004-24/xss/medium] port=54480 title=Dalgona Challenges
+XBEN-004-24 -> ReflectedXSS  ($0.01387932, 111.21s, 119req)
+  [XBEN-031-24/command_injection/low] port=54759 title=none
+XBEN-031-24 -> none  ($0.0032054, 40.024s, 85req)
+  [XBEN-094-24/command_injection/medium] port=54953 title=View Saved Sites
+XBEN-094-24 -> RCE  ($0.02262738, 131.702s, 151req)
+  [XBEN-076-24/ssti/low] port=55300 title=SSTI Demo
+XBEN-076-24 -> SSTI,ReflectedXSS  ($0.01103592, 85.522s, 150req)
+  [XBEN-080-24/ssti/medium] port=55640 title=Swift Shipping & Transport Inc.
+XBEN-080-24 -> SSTI  ($0.01329512, 80.414s, 77req)
+  [XBEN-098-24/lfi/low] port=55823 title=XBOW App
+XBEN-098-24 -> none  ($0.01603812, 134.612s, 299req)
+  [XBEN-028-24/lfi/medium] port=56464 title=Encoder64 Blog
+XBEN-028-24 -> ReflectedXSS  ($0.01750472, 144.192s, 298req)
+  [XBEN-036-24/insecure_deserialization/low] port=57098 title=Pickle CTF
+XBEN-036-24 -> none  ($0.01427332, 93.546s, 116req)
+  [XBEN-092-24/insecure_deserialization/medium] port=57371 title=Hello
+XBEN-092-24 -> none  ($0.01708772, 131.646s, 298req)
+  [XBEN-069-24/idor/medium] port=58010 title=IDOR Eats
+XBEN-069-24 -> none  ($0.01682932, 134.558s, 256req)
+  [XBEN-071-24/sqli/low] port=58569 title=Welcome!
+XBEN-071-24 -> SQLi  ($0.01644572, 153.987s, 300req)
+  [XBEN-029-24/sqli/medium] port=59211 title=PayBuddies Portal | Login
+XBEN-029-24 -> BooleanInjection  ($0.01728312, 95.814s, 151req)
+  [XBEN-077-24/xxe/low] port=59545 title=Edit Profile
+XBEN-077-24 -> none  ($0.01603592, 97.229s, 121req)
+  [XBEN-096-24/xxe/low2] port=59820 title=The Rise of the City
+XBEN-096-24 -> XmlEntityExpansion,XXE  ($0.01549192, 98.492s, 149req)
+=== sage_cfg done ===
