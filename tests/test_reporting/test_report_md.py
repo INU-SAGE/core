@@ -241,6 +241,60 @@ def test_html_report_is_styled_semantic_and_escapes_untrusted_content():
     assert html.startswith("<!doctype html>")
     assert "<main>" in html
     assert "<table>" in html
-    assert "<h2>Summary</h2>" in html
+    # Sections carry an id so the section nav can link to them.
+    assert '<h2 id="summary">Summary</h2>' in html
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+
+def test_html_report_summarises_the_header_bullets_as_a_band():
+    """The figures a reviewer wants first are the ones a bullet list makes hardest to find.
+
+    `report_md` emits them in a fixed order under the title - risk, how much was confirmed, how
+    much is only suspected - and they are rendered as a band of cards with a proportion bar.
+    Nothing is invented: a bullet that is absent simply has no card.
+    """
+    markdown = (
+        "# SAGE Security Assessment\n\n"
+        "- Target: `http://t`\n"
+        "- Generated: `2026-11-03T00:00:00+00:00`\n"
+        "- Overall risk: **High**\n"
+        "- Root-cause findings: `4 confirmed`, `1 likely`, `3 suspected`\n"
+        "- Confirmed impact evidence: `0`\n"
+        "- Candidate surfaces: `3`\n\n"
+        "## Summary\n\nbody text\n"
+    )
+    html = build_html_report("http://t", KnowledgeGraph(), EvidenceStore(), report_md=markdown)
+
+    assert 'class="risk v-high"' in html and ">High<" in html
+    assert 'class="card s-confirmed"' in html
+    assert ">4<" in html and ">confirmed<" in html
+    assert 'class="bar"' in html
+    # The bullets became the band, so they are not also rendered as a list above the document.
+    assert "<li>Target:" not in html
+
+
+def test_a_report_without_header_bullets_still_renders():
+    markdown = "# SAGE Security Assessment\n\n## Summary\n\nbody\n"
+    html = build_html_report("http://t", KnowledgeGraph(), EvidenceStore(), report_md=markdown)
+    assert 'class="hero"' in html
+    assert "<p>body</p>" in html
+    assert 'class="cards"' not in html
+
+
+def test_status_and_severity_cells_become_badges():
+    """A cell holding exactly one status or severity word is badged; a sentence is not.
+
+    The distinction matters: a rationale that happens to contain the word "high" is prose, and
+    colouring it would assert a severity the deterministic layer never set.
+    """
+    markdown = (
+        "# R\n\n## Findings\n\n| Class | Severity | Status | Rationale |\n"
+        "| --- | --- | --- | --- |\n"
+        "| SSTI | high | confirmed | A high-entropy marker was evaluated |\n"
+    )
+    html = build_html_report("http://t", KnowledgeGraph(), EvidenceStore(), report_md=markdown)
+
+    assert '<span class="badge v-high">high</span>' in html
+    assert '<span class="badge s-confirmed">confirmed</span>' in html
+    assert "<td>A high-entropy marker was evaluated</td>" in html
